@@ -18,6 +18,14 @@ the original's initialisation and its other code run the replacements
 too, and a replacement can be entered before initialisation has
 finished.
 
+**Meaning (not normative).** `--wrap` is a standard GNU linker feature
+(**Known**). It is used instead of removing objects from the library
+because the five functions share object files with code that must
+stay; wrapping replaces them one symbol at a time (**Likely**). A call
+that the compiler resolved inside one section without going through
+the symbol would not be redirected; the statement above says where
+redirection does apply.
+
 ## Entry points taken over in M1
 
 | Link name | Signature | Does |
@@ -49,6 +57,19 @@ pointer to a map that is valid for the life of the program.
 The original gives no protection against two tasks being inside these
 entry points at once, and none is added.
 
+**Meaning (not normative).**
+
+- The two frequency-switching functions are in the set because the
+  channel set calls them and because `librtc.a` and the original's
+  I2C path call them too; taking them over exercises ours from many
+  more call sites than CedarMAC alone would (**Likely**).
+- The import/run/export pattern keeps the portable code free of the
+  original's memory layout: only the shim knows addresses (**Known**
+  from the design).
+- No locking: the original relies on its callers (one Wi-Fi task plus
+  short critical sections inside), and so does the replacement
+  (**Likely**).
+
 ## Hardware layer on the target
 
 | HAL function | Target implementation |
@@ -78,3 +99,24 @@ includes no ESP-IDF header, so it also builds outside ESP-IDF.
 
 None of this code has to be in RAM: the original's versions of these
 entry points call into flash-resident code themselves.
+
+**Meaning (not normative).**
+
+- "Register read" against "raw register read": the first is the
+  erratum-safe read for the 0x3ff4xxxx..0x3ff7xxxx view; the second is
+  used for the single access to 0x60033c00, the other bus view of the
+  same peripheral space, where the original does a plain load
+  (**Likely**; `spec/glossary.md` 1.1).
+- Kept ROM entries: 11 is a clamp, 24 programs one spur notch, 61 is
+  the slow tune-with-calibration used before the frequency memory is
+  ready, 99 subtracts a capped backoff from six power levels
+  (**Known** for 11 and 99, **Likely** for 24 and 61;
+  `spec/rom_table.md`).
+- Entries 38, 40, 41, 42 are thin ROM wrappers that end up in the
+  replaced low-level entries 37 and 39, so in a hybrid build every I2C
+  access made by our code goes through the original's sequencer-safe
+  access routines (**Known** for the wrappers, read in ROM).
+- "None of this code has to be in RAM": the original keeps some of
+  these functions in IRAM, **Likely** for speed or for callers that
+  run with the flash cache off; since those functions call flash code
+  anyway, the constraint is not real for the M1 set.

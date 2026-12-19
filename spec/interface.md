@@ -61,6 +61,38 @@ The layout inside the opaque parts is defined by the library and is
 specified separately (`spec/init_data.md`, `spec/cal_data.md`, to be
 written).
 
+**Meaning (not normative).**
+
+- `register_chipv7_phy`: the one-time bring-up: copy the board
+  parameters, install the ROM table replacements, initialise the
+  analogue and baseband registers, then calibrate or restore
+  calibration according to the mode (**Likely**). "chipv7" is
+  **Guess** the vendor's internal generation name of the ESP32 radio.
+  The return value reports whether the stored calibration data passed
+  the library's check: `phy_init.c` compares it with
+  `ESP_CAL_DATA_CHECK_FAIL` and, on that value, repeats the call with
+  full calibration (**Known**).
+- `phy_wakeup_init`: re-initialise registers that lost their contents
+  while the modem was powered down, from the saved calibration block,
+  without calibrating (**Likely**).
+- `phy_close_rf`: stop the AGC, power the RF down (**Likely**).
+- `phy_init_param_set`: an option byte consulted during init
+  (**Guess**).
+- `phy_wifi_enable_set`: tells the receiver front end whether Wi-Fi is
+  in use; it sets or clears bits 7:6 of 0x3ff5c080 (**Likely**).
+- `phy_get_rf_cal_version`: a format/version number that the
+  `esp_phy` component compares with the one in stored calibration
+  data to decide whether the data can be reused (**Known** from
+  `phy_init.c`).
+- `ant_dft_cfg`, `ant_tx_cfg`, `ant_rx_cfg`: antenna diversity:
+  default antenna, TX antenna, RX antenna or automatic selection
+  between two (**Known** from the `esp_phy` API that calls them).
+- Calibration modes (**Known**, `esp_phy_init.h`): partial after a
+  power-on reset, none after deep sleep, full "once".
+- The 1894 opaque bytes are **Likely** the saved calibration block of
+  `spec/state.md` (196 bytes), the RX DC tables, and the 85 frequency
+  memory records of 12 bytes (1020 bytes), plus other tables.
+
 ### 2.2 Used by CedarMAC
 
 Declared in CedarMAC's `main/esp32_radio.c`.
@@ -77,6 +109,40 @@ Declared in CedarMAC's `main/esp32_radio.c`.
 | `bb_wdt_int_enable` | `void (uint8_t enable)` | radio setup and teardown |
 | `bb_wdt_timeout_clear` | `void (void)` | baseband watchdog interrupt |
 
+**Meaning (not normative).**
+
+- `chip_v7_set_chan_nomac(center, side)`: `center` is the channel to
+  tune to (for 40 MHz the centre channel) and `side` the bandwidth
+  configuration 0..3 (**Known** from `spec/channel_change.md`).
+- `disable_wifi_agc`, `enable_wifi_agc`: receiver gating around
+  anything that disturbs the radio (**Likely**).
+- `phy_disable_low_rate`: turns off the receiver and rate-table
+  support for the vendor's long-range mode; it clears bits in
+  0x3ff5c860 and 0x3ff5c87c and rewrites the per-rate slot table
+  (**Likely**).
+- `noise_check_loop(enable, update)`: one step of noise floor
+  tracking: read the hardware's measurement, accept it only inside a
+  plausible window (about -100.75..-85.25 dBm), smooth it 3:1 with
+  the previous estimate, and with `update` set write the result back
+  as the receiver's noise floor when it moved by more than 1 dB
+  (**Likely**). The first argument is not used by this library version
+  (**Likely**).
+- `read_hw_noisefloor`: returns the 10-bit field 0x3ff5c018 [14:5]
+  minus 1024, which for the negative values that occur is its
+  two's-complement reading: the noise floor in force in 0.25 dBm
+  (**Likely**).
+- `tx_pwctrl_background(enable, update)`: closed-loop TX power
+  tracking: when a power detector sample of a recently sent frame is
+  available, compare it with the target of that frame's rate class
+  and nudge the gains; then run the synthesiser capacitor tracking.
+  The first argument enables the correction; the second is **Likely**
+  a diagnostic-print switch in the original, not an "update" flag
+  (CedarMAC passes 0).
+- `bb_wdt_int_enable`, `bb_wdt_timeout_clear`: the baseband has a
+  watchdog that raises an interrupt when its receive state machine
+  hangs; these enable the interrupt and acknowledge it (0x3ff5d040
+  bit 29) (**Likely**).
+
 ### 2.3 Imported by `librtc.a`
 
 | Symbol | Kind | Note |
@@ -91,6 +157,19 @@ Declared in CedarMAC's `main/esp32_radio.c`.
 The importing object is linked into the Wi-Fi-only image but these calls
 belong to Bluetooth paths. Signatures to be specified when needed; until
 then the symbols must exist for the link to succeed.
+
+**Meaning (not normative).** All **Likely**.
+
+- `g_phyFuns`: `librtc.a` reaches the internal I2C accessors through
+  the ROM table, for its own analogue blocks (clock PLLs).
+- `phy_dis_hw_set_freq`, `phy_en_hw_set_freq`: pause and resume the
+  hardware channel sequencer (`spec/channel_change.md` 6) around I2C
+  traffic on the shared bus masters.
+- `phy_force_wifi_chan`, `phy_unforce_wifi_chan`: pin the radio to
+  the Wi-Fi channel while Bluetooth is not allowed to hop, and
+  release it.
+- `phy_get_fetx_delay`: the front-end TX delay (0 or 40) that
+  Bluetooth timing must allow for (`spec/bandwidth.md` 4).
 
 ## 3. What the library imports
 
@@ -110,6 +189,25 @@ From ROM (addresses in `esp_rom/esp32/ld/`): `phy_get_romfuncs`,
 `ets_delay_us`, `memcpy`, `sprintf`, `__divdf3`, `__divdi3`,
 `__floatunsidf`, `__truncdfsf2`.
 
+**Meaning (not normative).**
+
+- `phy_enter_critical`, `phy_exit_critical`: interrupt lock around
+  multi-step register sequences (**Known** from `esp_phy`).
+- `esp_dport_access_reg_read`: on dual-core ESP32 revisions a read of
+  certain peripheral registers can return wrong data when the other
+  core accesses the bus at the same moment; this function reads
+  safely (**Known**, ESP-IDF documents the erratum).
+- `rtc_get_xtal`: crystal frequency in MHz (**Known**).
+- `temprature_sens_read`: the on-chip temperature sensor, used as the
+  reference for temperature compensation of TX power (**Likely**).
+- `set_xpd_sar`: power control of the SAR ADC, shared with the ADC
+  driver, which is why `esp_phy` overrides it to keep reference
+  counts (**Known** from `phy_override.c`).
+- `__divsf3`, `__divdf3`, `__floatunsidf`, `__truncdfsf2`: floating
+  point, used only by the synthesiser divider calculation
+  (**Likely**). `__divdi3`: 64-bit division in calibration arithmetic
+  (**Guess**).
+
 ## 4. The ROM function table
 
 Most ROM PHY code is reached through a table of function pointers that
@@ -127,6 +225,11 @@ A replacement library therefore has three choices per entry: leave the
 ROM function, install its own, or (for entries only it calls) bypass the
 table. Which entries are replaced, by index, with each entry's signature
 and the public ROM symbol behind it: `spec/rom_table.md` (to be written).
+
+**Meaning (not normative).** What each entry does:
+`spec/rom_table.md`, "Meaning of the entries". 106 entries of 4 bytes
+are the 424 bytes (**Known** arithmetic). Two entries (72 and 96) are
+empty.
 
 ## 5. How much code stands behind the interface
 
