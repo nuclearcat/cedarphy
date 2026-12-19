@@ -1,0 +1,82 @@
+# Analysis method
+
+How the original library is examined, written so that anyone can repeat
+it. Only the scripts and this description are in the repository. What the
+scripts produce (disassembly, symbol lists, declarations recovered from
+debug info) is other people's work in another form, so it is written to
+`build/`, which git ignores, and is never committed.
+
+## Inputs
+
+- ESP-IDF v6.1.1 checked out next to this repository (`../esp-idf`) or
+  pointed to by `IDF_PATH`. The library is
+  `components/esp_phy/lib/<target>/libphy.a`; ROM symbol addresses come
+  from `components/esp_rom/<target>/ld/*.ld`.
+- Espressif GNU toolchain (binutils and gdb) on `PATH` or under
+  `~/.espressif/tools`, as installed by ESP-IDF's `install.sh`.
+- Python 3, standard library only.
+
+The exact library the notes in this repository refer to is pinned by
+SHA-256 in `ref/<target>/libphy.a.sha256`. `extract.py` refuses to run
+on a different file unless told to re-pin with `--pin`.
+
+## Steps
+
+Run from the repository root. Each step reads the previous step's output.
+
+1. `analysis/extract.py esp32`
+   - checks the hash;
+   - unpacks the archive members with `ar x`;
+   - lists symbols the archive leaves undefined and splits them into
+     those the ROM linker scripts define and those the rest of the
+     firmware must supply;
+   - links all members into one ELF at ESP32-like addresses (IRAM
+     sections at 0x4008xxxx, flash text at 0x400dxxxx, data at
+     0x3ffbxxxx), giving ROM symbols their real addresses and other
+     externals placeholder addresses. Linking applies relocations, so
+     literal loads and calls show their targets;
+   - writes `libphy.elf`, `libphy.dis` (`objdump -d`),
+     `symbols.txt` (`nm -S -n`), `externals.txt`.
+
+2. `analysis/dwarf_dump.py esp32`
+   - reads the debug info of the linked ELF via
+     `readelf --debug-dump=info` (the esp32 library is the only one
+     shipped with debug info);
+   - writes `phy_decls.h` (types, structure layouts with offsets, global
+     variables, function prototypes with parameter names) and
+     `dwarf.json` (the same plus local variable names).
+
+3. `analysis/inventory.py esp32`
+   - walks the disassembly once per function with a small register
+     tracker: literal loads, constants, moves, and loads through the ROM
+     function-table pointer;
+   - resolves direct calls, calls through literals, and calls through
+     ROM-table slots (slot names come from the table's struct in the
+     debug info);
+   - records constants passed to the internal-I2C accessors (block,
+     host, register), and literals that fall in the peripheral address
+     ranges 0x3ff00000-0x3ff7ffff and 0x60000000-0x6003ffff;
+   - writes `inventory.json` and a readable `inventory.txt` with
+     callers and callees per function.
+
+Interactive inspection uses the same ELF: `xtensa-esp32-elf-gdb
+build/ref/esp32/libphy.elf` with `info functions`, `ptype /o struct
+...`, `info scope <function>`, `disassemble /s`.
+
+## Known limits of the scripts
+
+- The register tracker is linear, not flow-sensitive. A value set on one
+  branch and used after a join can be missed or misattributed; calls it
+  cannot resolve are counted per function as "unresolved indirect calls".
+- I2C arguments are reported only when they are compile-time constants.
+- Addresses in the linked ELF are for reading only. They are not the
+  addresses the code has in a real firmware image.
+
+## From analysis to specification
+
+Findings leave this side only as specifications under `spec/`, following
+the clean-room rules in the top-level README. A spec statement cites
+where it was observed as an address range in the reference ELF built
+from the pinned library (or the exported symbol, when it has one), so a
+reader can run the steps above and check it. Internal names from the
+original are not copied into specs.
