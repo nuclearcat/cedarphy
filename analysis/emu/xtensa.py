@@ -132,6 +132,7 @@ class Cpu:
         self.lcount = 0
         self.steps = 0
         self.max_steps = 5_000_000
+        self.on_call = None   # fn(target address, depth), for call tracing
 
     # -- loading -------------------------------------------------------
 
@@ -350,6 +351,8 @@ class Cpu:
                 n = int(re.sub(r"\D", "", op))
                 target = g(0) if op.startswith("callx") else o[0]
                 hook = self.func_hooks.get(target)
+                if self.on_call:
+                    self.on_call(target, len(self.frames))
                 if hook:
                     res = hook(self, [r[n + 2 + i] for i in range(6)])
                     if isinstance(res, tuple):       # 64-bit result: low, high

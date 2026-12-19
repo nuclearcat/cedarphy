@@ -105,6 +105,18 @@ Run from the repository root. Each step reads the previous step's output.
    - the trace is the reference a reimplementation is compared against,
      driven by the same model with the same seed and state.
 
+8. `analysis/emu/compare.py [--seeds N] CASE [ARG...]`
+   - builds `src/` for the host as a shared library whose hardware
+     layer calls back into the same register model;
+   - for each seed: fills the original's variables with seed-derived
+     bytes (brought inside the value ranges of `spec/state.md`), runs
+     the original entry point in the interpreter, runs ours from the
+     same state through the hybrid import and export, and requires the
+     two access traces and the two final states to be identical;
+   - `-v` shows the accesses around the first difference. A difference
+     is resolved by the analyst correcting the spec, never by editing
+     `src/` from what the trace shows.
+
 Interactive inspection uses the same ELF: `xtensa-esp32-elf-gdb
 build/ref/esp32/libphy.elf` with `info functions`, `ptype /o struct
 ...`, `info scope <function>`, `disassemble /s`.

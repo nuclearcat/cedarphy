@@ -60,7 +60,10 @@ Observed at 0x40082064..0x400820c8.
    of the four backoff anchors at the current channel.
 2. Call ROM-table entry 99 (`rom_target_power_add_backoff`) with
    (output `T[0..5]`, the six calibrated target powers, `b`).
-3. `T[0] <- T[0] + supply-voltage offset - user backoff`, 8-bit.
+3. For every level k = 0..5:
+   `T[k] <- (T[k] + offset - (user backoff & 0xff)) mod 256`, where
+   `offset` is the supply-voltage offset (both callers pass it) and
+   only the low byte of the user backoff is used.
 
 ## 2. Level per rate class
 

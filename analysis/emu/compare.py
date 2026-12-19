@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from cedar import env  # noqa: E402
 from emu.machine import Machine, format_trace  # noqa: E402
 
-SRC = os.path.join(env.REPO, "src")
+SRC = os.environ.get("CEDAR_SRC") or os.path.join(env.REPO, "src")
 OUT = os.path.join(env.REPO, "build", "host")
 SCRATCH = 0x3FFC0000  # free RAM in the model, for ROM calls that take pointers
 
@@ -159,6 +159,32 @@ class Ours:
         L.cedar_hybrid_export(self.phy, ptrs)
 
 
+CAL, BOARD = 0x3FFB0058, 0x3FFB01A8  # blocks of spec/state.md
+
+
+def constrain(m, seed):
+    """Bring the random state inside the value ranges of spec/state.md."""
+    mem = m.mem
+
+    def mod(addr, n, count=1, base=0):
+        for i in range(count):
+            mem.write(addr + i, 1, base + mem.read(addr + i, 1) % n)
+
+    mod(CAL + 81, 14, base=1)            # current channel
+    mod(CAL + 83, 4)                     # bandwidth configuration
+    mod(BOARD + 1, 3)                    # crystal select
+    mod(BOARD + 20, 6, 8)                # per-rate levels
+    mod(BOARD + 29, 6, 2)                # 11b power indexes
+    mem.write(BOARD + 31, 1, (0, 2, 3)[mem.read(BOARD + 31, 1) % 3])  # limit mode
+    mod(0x3FFB0045, 6)                   # floor level
+    mod(0x3FFB0264, 6, 17)               # level per rate class
+    mod(0x3FFB02C0, 28, 11)              # channel data source map
+    mem.write(0x3FFB003E, 1, 0)          # CCA threshold correction: never set
+    rx_max = 30 + mem.read(CAL + 176, 1) % 90
+    mem.write(CAL + 176, 1, rx_max)
+    mem.write(0x3FFB0012, 1, mem.read(0x3FFB0012, 1) % 29)
+
+
 ORIG_ENTRY = {  # case -> exported symbol of the original, or None when it has none
     "set_channel": "chip_v7_set_chan_nomac",
     "agc_disable": "disable_wifi_agc",
@@ -174,6 +200,7 @@ def one_seed(lib, case, args, seed, verbose):
     def prepare():
         m = Machine(seed=seed)
         m.randomise_state(seed)
+        constrain(m, seed)
         m.install_rom_table()
         m.mem.write(flags_addr, 4, m.mem.read(flags_addr, 4) | 0x10)
         m.per.trace.clear()
