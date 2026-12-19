@@ -364,8 +364,8 @@ Observed at 0x400808bc..0x4008091d. Input: `noise`, int16_t, in units of
    value.
 3. Same register: bit 4 <- 1.
 4. If the CCA threshold correction (int8_t state, default 0) is non-zero:
-   apply RX sensitivity with that value. Not reachable in the target
-   firmware; see `spec/rx_gain.md`.
+   apply RX sensitivity with that value (`spec/runtime.md` section 10,
+   with the correction sign-extended as its argument).
 
 **Meaning (not normative).**
 

@@ -156,11 +156,12 @@ To be completed with the RX calibration spec.
 
 ## RX sensitivity
 
-The original also has an "RX sensitivity" procedure reached from the
-noise-floor setter when a CCA threshold correction is non-zero. That
-correction is only ever set by the sensitivity procedure itself, which
-is an exported entry point no code in a CedarMAC image calls. It is
-therefore unreachable in the target firmware and not specified.
+The "RX sensitivity" procedure, reached from the noise-floor setter
+when the CCA threshold correction is non-zero, is specified in
+`spec/runtime.md` section 10 (`set_rx_sense`). An earlier version of
+this file called it unreachable; that was wrong: CedarMAC calls
+`set_rx_sense` when built with its ESP-IDF API, and from then on every
+noise-floor set runs the procedure again.
 
 **Meaning (not normative).** `set_rx_sense` is the exported entry point
 (CedarMAC declares it for its optional ESP-IDF API layer and reports
@@ -168,3 +169,4 @@ that the stock firmware never called it in its measurements). It
 **Likely** trades sensitivity for immunity by raising detection
 thresholds; the "CCA threshold correction" then shifts the noise-floor
 based thresholds by the same amount.
+

@@ -270,7 +270,8 @@ Input: `p`, int8_t.
 3. Comparisons here take `Pmax` as a signed 8-bit value and `T[]` as
    unsigned 8-bit values, both widened to int.
    If `Pmax < T[5]` (below the lowest level): "tracking disabled" <- 1.
-   With `diff = T[5] - Pmax` pick a PA code:
+   With `diff = (T[5] - Pmax) mod 256` (an unsigned 8-bit value) pick a
+   PA code:
 
    | `diff` | PA low nibble | effective maximum |
    |---------|--------------:|-------------------|

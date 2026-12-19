@@ -237,5 +237,5 @@ comparison harness only generates values inside them.
 | limit mode | 0, 2 or 3 |
 | channel data source map entries | 0..27 |
 | `n_bb` | 0..28, and `n_bb + 2 <=` RX gain maximum `+ 1` |
-| CCA threshold correction | 0 (only the unreachable RX sensitivity procedure sets it; `spec/rx_gain.md`) |
+| CCA threshold correction | any int8_t (`set_rx_sense` sets it; `spec/runtime.md` 10) |
 | current PA code | any; see `spec/tx_power.md` section 9 |

@@ -114,7 +114,7 @@ class Ours:
             "reg_read": lambda a: per.read(a),
             "reg_read_raw": lambda a: per.read(a),
             "reg_write": lambda a, v: per.write(a, 4, v),
-            "delay_us": lambda us: per.trace.append(("D", None, us)),
+            "delay_us": lambda us: (per.trace.append(("D", None, us)), setattr(per, "usec", (per.usec + us) & 0xFFFFFFFF)) and None,
             "i2c_read": lambda b, h, r: per.i2c_read(b, h, r),
             "i2c_write": lambda b, h, r, d: per.i2c_write(b, h, r, d),
             "i2c_read_mask": i2c_rd_mask,

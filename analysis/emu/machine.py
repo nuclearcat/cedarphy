@@ -29,6 +29,7 @@ from emu.xtensa import Cpu, Memory, load_elf, M32  # noqa: E402
 MMIO = ((0x3FF00000, 0x3FF80000), (0x60000000, 0x60040000))
 ROM_PHY = (0x40002F00, 0x40006800)   # PHY code in ROM
 FSW, MRD, MWR, FST = 0x3FF4E0C4, 0x3FF4E0C0, 0x3FF4E148, 0x3FF4E168
+USEC = 0x60033C00                    # free-running microsecond counter (MAC block)
 
 
 class Peripherals:
@@ -41,6 +42,7 @@ class Peripherals:
         self.i2c = {}
         self.trace = []
         self.fixed = {}       # addr -> (mask, value) forced on reads
+        self.usec = self._default("reg", USEC)   # advances on reads and delays
 
     def _default(self, kind, key):
         h = hashlib.sha256(f"{self.seed}:{kind}:{key}".encode()).digest()
@@ -48,7 +50,10 @@ class Peripherals:
 
     # memory-mapped registers
     def read(self, addr, size=4):
-        if addr == MRD:
+        if addr == USEC:
+            self.usec = (self.usec + 9) & M32      # time passes between reads
+            v = self.usec
+        elif addr == MRD:
             idx = self.regs.get(FSW, 0) & 0xFF
             v = self.freq_mem.get(idx)
             if v is None:
@@ -152,7 +157,11 @@ class Machine:
             c.func_hooks[self.addr[name]] = fn
 
         ext("esp_dport_access_reg_read", lambda cpu, a: self.mem.read(a[0], 4))
-        ext("ets_delay_us", lambda cpu, a: t.append(("D", None, a[0])))
+        def delay(cpu, a):
+            t.append(("D", None, a[0]))
+            per.usec = (per.usec + a[0]) & M32
+
+        ext("ets_delay_us", delay)
         ext("phy_enter_critical", lambda cpu, a: 0)
         ext("phy_exit_critical", lambda cpu, a: 0)
         ext("phy_printf", lambda cpu, a: 0)
