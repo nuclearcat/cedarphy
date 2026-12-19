@@ -41,7 +41,7 @@ Field meanings are inferred from use and are provisional.
 | current bandwidth configuration | int8_t | last value applied, see section 3 |
 | calibration-done flags | uint32_t bit set | bit 4: per-channel synthesiser data has been prepared at init |
 | frequency offset | int16_t | correction applied to the synthesiser |
-| crystal select | uint8_t | from init data byte 1 |
+| crystal select | uint8_t | board parameter block offset 1, resolved to 0..2 |
 | skip-power-detect-once | bool | set by every channel change, consumed by TX power tracking |
 | software retune in progress | bool | true during section 5 |
 | hold Wi-Fi channel | bool | set by a Bluetooth-side entry point |
@@ -77,6 +77,7 @@ Steps, in order:
    - else nothing.
 6. Configure the spur filter (ROM-table entry 25, replaced by the
    library; `spec/spur.md`) with `(channel, frequency MHz, bw_cfg)`.
+   This is the `bw_cfg` argument as passed, even when it is 4 or more.
 7. Per-channel settings (section 7).
 8. Leave the critical section.
 9. If ch-14 filter handling is enabled: configure it (section 9) with
@@ -129,7 +130,7 @@ following applies.
 2. If `BBSEL` bit 29 is 0: software retune (section 5) with
    `(c, frequency offset, crystal select)`.
 3. Otherwise, hardware retune:
-   1. wait until `FST` bit 31 is 0;
+   1. read `FST` repeatedly, with no delay, until bit 31 is 0;
    2. load the per-channel synthesiser data for `c`
       (`spec/synthesiser.md` section 2);
    3. `FSW[7:0] <- 2*c`.
@@ -142,7 +143,8 @@ Observed at 0x400dad14..0x400daecd.
 Inputs: channel code `c`, frequency offset, crystal select.
 
 1. Set "software retune in progress".
-2. Save `FSW[19:16]` and `FSW[23:20]`.
+2. Save `FSW[19:16]`, then `FSW[23:20]`, with one read of `FSW` for
+   each.
 3. Turn hardware switching off (section 6).
 4. `FSW` bit 8 <- 0.
 5. `FSW[28:27] <- 2`.
@@ -154,7 +156,8 @@ Inputs: channel code `c`, frequency offset, crystal select.
 9. `FSW[7:0] <- 2*c`.
 10. Lock loop, at most 12 passes. `prev` starts at 0.
     1. `FSW` bit 8 <- 1; delay 2 us.
-    2. Wait until `FSW` bit 31 is 1 or `FSW` bit 8 reads 0.
+    2. Wait: read `FSW`; if bit 31 is 1, done. Otherwise read `FSW`
+       again; if bit 8 is 0, done; else repeat from the first read.
     3. `FSW` bit 8 <- 0; delay 40 us.
     4. Run the tuning-capacitor correction (`spec/synthesiser.md`
        section 4) for `c` with "Wi-Fi channel" true. It returns -1, 0 or +1: the direction it
@@ -175,7 +178,8 @@ Exported as `phy_dis_hw_set_freq()` and `phy_en_hw_set_freq()`
 
 Off, observed at 0x4008336c..0x400833c3:
 
-1. Wait until `FST` bit 31 is 0, or `FSW` bit 8 is 1.
+1. Wait: read `FST`; if bit 31 is 0, done. Otherwise read `FSW`; if
+   bit 8 is 1, done; else repeat from the read of `FST`.
 2. `FSW` bit 25 <- 1.
 3. `FSW` bit 8 <- 0.
 4. Delay 2 us.
@@ -286,7 +290,9 @@ Off:
 
 1. Register 0x3ff5c400: `[14:13] <- 3`
 2. I2C register 3 `[6:0] <- F[0] - 2` in 20 MHz mode, `F[2] - 1` in
-   40 MHz mode
+   40 MHz mode. The mode is the "40 MHz mode" flag of
+   `spec/bandwidth.md` section 1, so after configuration 1 this writes
+   the 40 MHz codes although the 20 MHz filter is in use. As observed.
 3. I2C register 4 `[6:0] <- F[0]` in 20 MHz mode, `F[2]` in 40 MHz mode
 4. Set the maximum TX power (`spec/tx_power.md` section 5) to the normal limit (int8_t
    state, initial value 78).

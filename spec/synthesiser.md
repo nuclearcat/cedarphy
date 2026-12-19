@@ -26,9 +26,13 @@ The hardware holds a small memory with three 32-bit words per 1 MHz step.
 For channel code `c` (MHz above 2400, 0..84) the words are at addresses
 `3c`, `3c+1`, `3c+2`.
 
-- Read: `FSW[7:0] <- address`, then read `MRD`.
-- Write: `FSW[7:0] <- address`, write `MWR`, `FSW` bit 9 <- 1,
-  `FSW` bit 9 <- 0.
+- Select: `FSW[7:0] <- address` (one read-modify-write of `FSW`).
+- Read: select, then read `MRD`.
+- Store: write `MWR`, `FSW` bit 9 <- 1, `FSW` bit 9 <- 0 (each strobe
+  step is its own read-modify-write of `FSW`). Stores to the selected
+  address; it does not select again.
+- Modify: select once, read `MRD`, compute, store. This is the only
+  form of write used below.
 
 Known contents:
 
@@ -55,8 +59,13 @@ State: a 20-byte channel data image `D[0..19]` kept in RAM, and an
    twelve bytes `B[16..27]`, little-endian (`B[16]` is `m0[7:0]`,
    `B[27]` is `m2[31:24]`).
 2. Derive the two RX capacitor codes from `m0[7:0]` (section 3).
-3. For `i` in 0..10: if `S[i] > 15` then `D[i] <- B[S[i]]`; otherwise
-   `D[i]` keeps its previous value.
+3. For `i` in 0..10, with `a = S[i]`:
+   - `a <= 15`: `D[i]` keeps its previous value
+   - `16..19`: `D[i] <-` byte `a - 16` of `m0`
+   - `20..23`: `D[i] <-` byte `a - 20` of `m1`
+   - `24` and above: `D[i] <-` byte `a mod 4` of `m2`
+
+   (so values above 27 wrap within `m2`; they do not occur in practice).
 4. `t <- (D[9] & 0xf0) | first RX code`; `D[9] <- t`;
    `D[10] <- (t & 0xf0) | second RX code`.
 
@@ -86,14 +95,17 @@ Inputs: channel code `c`; "Wi-Fi channel" flag. Outputs: return value
 -1, 0 or +1; the new capacitor code (only meaningful when non-zero is
 returned).
 
-1. Read synthesiser I2C register 0, bit 7. If 0, return 0.
-2. Read synthesiser I2C register 5 (whole byte) as `s`.
+1. Read synthesiser I2C register 0, bit 7 (masked read, msb 7, lsb 7).
+   If 0, return 0.
+2. Read synthesiser I2C register 5 as `s` (masked read, msb 7, lsb 0).
    - bit 1 set: `step = -1`
    - else bit 0 set: `step = +1`
    - else return 0.
-3. Read memory word 0 for `c` as `w`.
-4. `lo = (w[7:0] + step) mod 256`, `hi = (w[31:24] + step) mod 256`.
-   Write back `(w & 0x00ffff00) | lo | hi << 24`.
+3. Modify memory word 0 for `c` (address `3c`): with `w` the value
+   read, `lo = (w[7:0] + step) mod 256`,
+   `hi = (w[31:24] + step) mod 256`, store
+   `(w & 0x00ffff00) | lo | hi << 24`.
+4. (merged into step 3)
 5. Output capacitor code `lo`.
 6. If "Wi-Fi channel": `CHD0[15:8] <- lo` (channel data byte 1).
 7. Return `step`.
@@ -117,8 +129,9 @@ State: the correction currently applied, `applied` (int16_t, initially
    (arithmetic shifts).
 2. If target equals `applied`, return.
 3. `diff = target - applied`.
-4. For each memory entry in the list below: read word 1 as `w`; write
-   back `((w & 0x00ffffff) + diff) | (w & 0xff000000)`.
+4. For each memory entry in the list below: modify it, storing
+   `((w & 0x00ffffff) + diff) | (w & 0xff000000)` for the value `w`
+   read.
 
    The sum is not masked to 24 bits before the OR. Reproduce as observed.
 5. `applied <- target`.

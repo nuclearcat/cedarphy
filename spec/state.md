@@ -54,6 +54,18 @@ Fields specified so far:
 | 1 | uint8_t | crystal select, resolved to 0..2 |
 | 2 | int8_t[3] | RX gain compensation `C[g]` |
 | 11 | int8_t[3] | Bluetooth RX offset `B[g]` |
+| 14 | uint8_t[6] | target TX power table (init data 44..49) |
+| 20 | uint8_t[8] | per-rate level table `R[0..7]` (50..57) |
+| 28 | uint8_t | 11b override enable (58) |
+| 29 | uint8_t[2] | 11b power indexes (59..60) |
+| 31 | uint8_t | regulatory limit mode (61) |
+| 32 | uint8_t[14] | first 20 MHz limit table, channels 1..14 (62..75) |
+| 46 | uint8_t[5] | first 40 MHz limit table (76..80) |
+| 51 | uint8_t | power-detector option (81) |
+| 52 | uint8_t[4] | second 40 MHz limit table (82..85) |
+| 78 | uint8_t | forced frequency offset enable (105) |
+| 79 | int8_t | forced frequency offset (106) |
+| 80 | uint8_t[14] | second 20 MHz limit table, channels 1..14 (107..120) |
 | 60, 62, 64 | uint16_t, uint8_t, uint16_t | spur source 1: numerator, denominator, enable mask |
 | 66, 68, 70 | same | spur source 2 |
 | 72, 74, 76 | same | spur source 3 |
@@ -114,3 +126,24 @@ The portable code keeps its own state structure. A hybrid shim copies
 the values in from these locations before calling an entry point and
 copies changed values back afterwards, so that the original's later
 code (tracking, sleep, calibration data export) sees them.
+
+Copy-back must not disturb anything the entry point did not change: a
+byte that was imported and not modified is written back with exactly
+the value it had (a flag stored as 0x9c stays 0x9c). Flags the entry
+point sets or clears are written as 1 or 0.
+
+## Value ranges
+
+The original does not check these; outside them it reads past its own
+tables. An implementation may do anything memory-safe there, and the
+comparison harness only generates values inside them.
+
+| Item | Range |
+|------|-------|
+| current channel, channel arguments | 1..14 |
+| bandwidth configuration (stored) | 0..3 |
+| per-rate levels, 11b power index, floor level `M` | 0..5 |
+| limit mode | 0, 2 or 3 |
+| channel data source map entries | 0..27 |
+| `n_bb` | 0..28, and `n_bb + 2 <=` RX gain maximum `+ 1` |
+| current PA code | any; see `spec/tx_power.md` section 9 |

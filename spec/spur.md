@@ -59,7 +59,8 @@ Also crystal select (init data byte 1). Positions in the init data:
 Inputs: `f` MHz, half bandwidth `h` MHz, `num`, `den`. Output: signed
 offset in units of 0.1 MHz, or 0 for "none in band".
 
-1. `p = (den * f) mod 65536` (the product is taken in 16 bits).
+1. `p = den * f` (exact; both operands fit in 16 bits and the product
+   is 32-bit).
 2. `lo = (p / num) * num`, the largest multiple of `num` not above `p`.
 3. `below = 10*f - (10*lo) / den`
 4. If `below < 10*h`: return `-below`.
@@ -75,5 +76,5 @@ A harmonic exactly at the centre gives 0, which the caller treats as
 ## Open points
 
 - What ROM-table entry 24 writes (kept as a ROM function).
-- The 16-bit product in step 1 overflows for `den * f > 65535`
-  (`den >= 27` at 2.4 GHz). Reproduce as observed.
+- Step 2 tests the stored crystal select, which init has already
+  resolved to 0..2, so the call never happens in practice.

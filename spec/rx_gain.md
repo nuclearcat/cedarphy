@@ -18,8 +18,10 @@ carries a gain code plus the DC-offset corrections that go with it. The
 RF DC correction for the highest gains depends on the channel, so those
 entries are rewritten on every channel change.
 
-A gain code is 16 bits: bits [2:0] a fine step 0..5, bits [8:3] a
-thermometer-style baseband stage code, bits [15:8] the RF gain setting.
+A gain code is 16 bits: bits [2:0] a fine step 0..5, bits [7:3] a
+baseband stage code, bits [15:8] the RF gain setting. (The general
+form below counts set bits in [8:3], one bit into the RF field. As
+observed.)
 
 ## Inputs
 

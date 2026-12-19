@@ -67,8 +67,9 @@ Observed at 0x40082064..0x400820c8.
 Observed at 0x400823b0..0x40082425.
 
 - `IDX[i] = max(R[i mod 8], M)` for i = 0..15
-- `IDX[16] = max(o, M)` where `o` is the 11b override value if its
-  enable is non-zero, else 0
+- `IDX[16] = max(o, M)` where `o` is the first 11b power index (init
+  data byte 59) if the override enable (byte 58) is non-zero, else 0.
+  The second index (byte 60) is not used on this path.
 
 ## 3. Per-channel digital gain
 
@@ -146,7 +147,9 @@ Input: `p`, int8_t.
 
 1. `Pmax <- p`.
 2. `T` = target power per level.
-3. If `Pmax < T[5]` (below the lowest level): "tracking disabled" <- 1.
+3. Comparisons here take `Pmax` as a signed 8-bit value and `T[]` as
+   unsigned 8-bit values, both widened to int.
+   If `Pmax < T[5]` (below the lowest level): "tracking disabled" <- 1.
    With `diff = T[5] - Pmax` pick a PA code:
 
    | `diff` | PA low nibble | effective maximum |
@@ -191,10 +194,10 @@ bits `[4n+3:4n]`.
    fields 0..2 = `IDX[2q]`, field 3 = `IDX[2q + 8]`,
    fields 4..6 = `IDX[2q + 1]`, field 7 = `IDX[2q + 9]`.
 
-"Fixed" (used elsewhere, when rate-dependent selection is turned off):
-0x3ff4506c <- 0xfedcba98; 0x3ff45070, 0x3ff45074, 0x3ff45078 <-
-0xffffffff; 0x3ff4503c, 0x3ff45040, 0x3ff45044, 0x3ff45048 <-
-0x77777777.
+"Fixed" (used elsewhere, when rate-dependent selection is turned off),
+eight writes in this order: 0x3ff4506c <- 0xfedcba98; 0x3ff45070,
+0x3ff45074, 0x3ff45078 <- 0xffffffff; 0x3ff4503c, 0x3ff45040,
+0x3ff45044, 0x3ff45048 <- 0x77777777.
 
 Slot 7 in the first group is what makes class 16 (and long range) use
 `GT[7]`.
@@ -206,10 +209,12 @@ Observed at 0x400825c0..0x40082663.
 1. `base = correction power - accumulated attenuation correction`
    (offsets 184 and 182).
 2. `x = base + GT[5] + 20`.
-3. Analogue gain selection (section 9) with `x` and the current
-   analogue gain pair, Wi-Fi mode. It returns the adjusted `x'` and a
-   new pair.
-4. `delta = base - x'`.
+3. Analogue gain selection (section 9) with `x` and a copy of the
+   current analogue gain pair, Wi-Fi mode. It returns the adjusted `x'`
+   and a new pair. The new pair is used in step 6.2 only; the stored
+   current pair is not changed.
+4. `delta = base - x'`, kept as a 16-bit value; `delta + GT[k]` is
+   taken as a signed 16-bit value before clamping.
 5. For k = 0..7: `DG[k] = clamp(delta + GT[k], -127, 30)`, through
    ROM-table entry 11 (value, 30, -127).
 6. Unless "gain forced" is set:
@@ -274,8 +279,14 @@ Fixed table of 17 PA codes with their gain:
 | 8 | 0x74 | -55 | | | |
 
 1. `ref` = gain of the first entry whose PA code equals the current
-   PA code. (If none matches the original uses an uninitialised value;
-   callers always pass a code from the table.)
+   PA code (compared as 16-bit values). If none matches, use 0.
+
+   The original leaves `ref` uninitialised in that case: it uses
+   whatever an unrelated register held. The case is reachable: section
+   5 step 3 produces codes such as 0x5e that are not in the table, for
+   instance on channel 14 with the default limits. What the original
+   then does on real hardware is not determined by its code and needs
+   measurement.
 2. `rel[i] = gain[i] - ref`.
 3. Find the first i with `rel[i] < x`. Select `j = i - 1`, or 0 if
    i is 0, or 15 if there is no such i (entry 16 is never selected).
