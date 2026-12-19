@@ -161,15 +161,15 @@ then the symbols must exist for the link to succeed.
 **Meaning (not normative).** All **Likely**.
 
 - `g_phyFuns`: `librtc.a` reaches the internal I2C accessors through
-  the ROM table, for its own analogue blocks (clock PLLs).
+  the ROM table, for its own analogue blocks (clock PLLs). (**Likely**)
 - `phy_dis_hw_set_freq`, `phy_en_hw_set_freq`: pause and resume the
   hardware channel sequencer (`spec/channel_change.md` 6) around I2C
-  traffic on the shared bus masters.
+  traffic on the shared bus masters. (**Likely**)
 - `phy_force_wifi_chan`, `phy_unforce_wifi_chan`: pin the radio to
   the Wi-Fi channel while Bluetooth is not allowed to hop, and
-  release it.
+  release it. (**Likely**)
 - `phy_get_fetx_delay`: the front-end TX delay (0 or 40) that
-  Bluetooth timing must allow for (`spec/bandwidth.md` 4).
+  Bluetooth timing must allow for (`spec/bandwidth.md` 4). (**Likely**)
 
 ## 3. What the library imports
 

@@ -101,6 +101,7 @@ class `TP[0..16]`, slot gains `GT[0..7]`.
   (**Likely** the entry point behind section 5), 0.25 dBm.
 - Floor level `M`: the highest-power level that still respects `Pmax`.
   No class may use a level with a smaller number.
+  (**Known** from section 5)
 - "Long range": the vendor's proprietary low-rate mode
   (`WIFI_PROTOCOL_LR`), switched by the public
   `phy_disable_low_rate` and its counterpart (**Likely**).
@@ -355,14 +356,14 @@ the table these registers form (**Likely**).
 - Sixteen registers hold 128 four-bit entries, indexed by the 7-bit
   hardware rate code `rate * 4 + sub`. One register covers two
   consecutive `rate` values; within it, field `sub` belongs to the
-  even rate and field `4 + sub` to the odd one.
+  even rate and field `4 + sub` to the odd one. (**Likely**)
 - Step 1 covers rates 8..15, the 802.11g rates in hardware order 48,
   24, 12, 6, 54, 36, 18, 9 Mbit/s. `m` converts that order into the
   MCS of equal modulation, so each 802.11g rate uses the slot of its
-  MCS twin. All four `sub` fields get the same slot.
+  MCS twin. All four `sub` fields get the same slot. (**Likely**)
 - Step 3 covers rates 16..23, HT MCS0..7. `sub` 0..2 use the 20 MHz
   class and `sub` 3 the 40 MHz class, which is how `sub` = 3 is known
-  to mean 40 MHz.
+  to mean 40 MHz. (**Likely**)
 - "Fixed" covers rates 0..7 (802.11b) with 0x77777777: slot 7 for
   every 802.11b rate. These four registers are written only by the
   "fixed" form; in the "normal" form they keep that value from init
@@ -411,9 +412,10 @@ TX/RX force off, register 0x3ff460a0 field `[11:8]`, observed at
 - Total TX gain is split between an analogue part (PA code and
   baseband gain, coarse steps, common to all rates) and a digital part
   (per slot, 0.25 dB). This procedure chooses the analogue part once
-  and puts the remainder in the digital gains.
+  and puts the remainder in the digital gains. (**Likely**)
 - `base`: the closed-loop correction minus the user backoff, i.e. the
   amount by which all gains must move from their calibrated values.
+  (**Likely**)
 - `x = base + GT[5] + 20`: the analogue gain is chosen for the lowest
   level, with 20 units (5 dB) of margin. Section 9 returns the
   smallest table gain not below `x`, so afterwards
@@ -425,6 +427,7 @@ TX/RX force off, register 0x3ff460a0 field `[11:8]`, observed at
 - The clamp -127..30: -31.75..+7.5 dB. +7.5 dB is the most digital
   boost the DAC headroom allows (**Guess**).
 - "Gain forced" is a test facility that freezes the registers.
+  (**Guess**)
 - TX/RX force off: the analogue gain entries and the digital gains
   are changed together while the radio is parked, so no frame goes out
   with a mixture of old and new settings. The field `[11:8]` of

@@ -28,11 +28,11 @@ writes to retune the radio (**Likely**; register-level detail in
 
 The I2C blocks involved (**Likely**):
 
-| Block, host | Role |
-|-------------|------|
-| 0x62, 1 | synthesiser VCO: tuning-capacitor code, calibration engine, tracking comparator |
-| 0x63, 0 | synthesiser fractional-N divider (the block `rom_write_rfpll_sdm` writes) |
-| 0x64, 0 | receive front end: tank capacitor codes of the LNA and the following stage |
+| Block, host | Role | Confidence |
+|-------------|------|------------|
+| 0x62, 1 | synthesiser VCO: tuning-capacitor code, calibration engine, tracking comparator | **Likely** |
+| 0x63, 0 | synthesiser fractional-N divider (the block `rom_write_rfpll_sdm` writes) | **Likely** |
+| 0x64, 0 | receive front end: tank capacitor codes of the LNA and the following stage | **Likely** |
 
 ## 1. Frequency memory
 
@@ -72,18 +72,18 @@ One record is twelve bytes, three words. What init puts in them
 (**Likely**; taken from the init path, which is not yet specified
 normatively):
 
-| Word | Bits | Content | Goes to |
-|------|------|---------|---------|
-| 0 | [7:0] | VCO tuning-capacitor code found by calibrating at this frequency | block 0x62 register 1 |
-| 0 | [15:8] | second VCO setting: bit 7 set, bits 6:4 copied from the block's register 2, low nibble a second calibration result (**Guess**: VCO bias or amplitude code) | block 0x62 register 2 |
-| 0 | [23:16] | 0, unused | |
-| 0 | [31:24] | 0 after calibration. The tuning-capacitor correction adds its step here as well as to [7:0], so this byte is the net number of steps taken since calibration, modulo 256: a drift counter, not a second copy of the code. | not sent to hardware |
-| 1 | [23:16] | integer part of the divider, minus 32 | block 0x63 register 3 |
-| 1 | [15:8], [7:0] | fraction of the divider, high and low byte | block 0x63 registers 4 and 5 |
-| 1 | [31:24] | 0, unused | |
-| 2 | [7:0] | LNA tank capacitor code for Bluetooth reception | block 0x64 register 4 |
-| 2 | [15:8] | second-stage tank capacitor code for Bluetooth reception | block 0x64 register 7 |
-| 2 | [31:16] | copies of two unrelated analogue registers (**Guess**: kept for diagnostics or to validate restored data) | not sent to hardware |
+| Word | Bits | Content | Goes to | Confidence |
+|------|------|---------|---------|------------|
+| 0 | [7:0] | VCO tuning-capacitor code found by calibrating at this frequency | block 0x62 register 1 | **Likely** |
+| 0 | [15:8] | second VCO setting: bit 7 set, bits 6:4 copied from the block's register 2, low nibble a second calibration result (**Guess**: VCO bias or amplitude code) | block 0x62 register 2 | **Likely** |
+| 0 | [23:16] | 0, unused | | **Likely** |
+| 0 | [31:24] | 0 after calibration. The tuning-capacitor correction adds its step here as well as to [7:0], so this byte is the net number of steps taken since calibration, modulo 256: a drift counter, not a second copy of the code. | not sent to hardware | **Likely** |
+| 1 | [23:16] | integer part of the divider, minus 32 | block 0x63 register 3 | **Likely** |
+| 1 | [15:8], [7:0] | fraction of the divider, high and low byte | block 0x63 registers 4 and 5 | **Likely** |
+| 1 | [31:24] | 0, unused | | **Likely** |
+| 2 | [7:0] | LNA tank capacitor code for Bluetooth reception | block 0x64 register 4 | **Likely** |
+| 2 | [15:8] | second-stage tank capacitor code for Bluetooth reception | block 0x64 register 7 | **Likely** |
+| 2 | [31:16] | copies of two unrelated analogue registers (**Guess**: kept for diagnostics or to validate restored data) | not sent to hardware | **Likely** |
 
 The divider word (**Likely**, from the arithmetic of ROM-table entry
 60, which the library replaces): the VCO runs at 4/3 of the carrier,
@@ -140,19 +140,19 @@ State: a 20-byte channel data image `D[0..19]` kept in RAM, and an
 What the sequencer does with the data (**Likely**; this is the content
 of the source map `S` and of the step table that init programs):
 
-| Step i | I2C target | Data | `S[i]` |
-|-------:|------------|------|-------:|
-| 0 | block 0x63 reg 0 | constant 0 | 15 |
-| 1 | block 0x62 reg 1 | record byte 0: VCO capacitor code | 16 |
-| 2 | block 0x62 reg 2 | record byte 1: second VCO setting | 17 |
-| 3 | block 0x63 reg 0 | constant 7: open the divider for writing | 0 |
-| 4 | block 0x63 reg 3 | record byte 6: divider integer | 22 |
-| 5 | block 0x63 reg 5 | record byte 4: divider fraction low | 20 |
-| 6 | block 0x63 reg 4 | record byte 5: divider fraction high | 21 |
-| 7 | block 0x63 reg 0 | constant 0x17: latch the divider | 1 |
-| 8 | block 0x62 reg 0 | constant: restart the loop with the tracking comparator on | 2 |
-| 9 | block 0x64 reg 4 | record byte 8: LNA capacitor code | 24 |
-| 10 | block 0x64 reg 7 | record byte 9: second-stage capacitor code | 25 |
+| Step i | I2C target | Data | `S[i]` | Confidence |
+|-------:|------------|------|-------:|------------|
+| 0 | block 0x63 reg 0 | constant 0 | 15 | **Likely** |
+| 1 | block 0x62 reg 1 | record byte 0: VCO capacitor code | 16 | **Likely** |
+| 2 | block 0x62 reg 2 | record byte 1: second VCO setting | 17 | **Likely** |
+| 3 | block 0x63 reg 0 | constant 7: open the divider for writing | 0 | **Likely** |
+| 4 | block 0x63 reg 3 | record byte 6: divider integer | 22 | **Likely** |
+| 5 | block 0x63 reg 5 | record byte 4: divider fraction low | 20 | **Likely** |
+| 6 | block 0x63 reg 4 | record byte 5: divider fraction high | 21 | **Likely** |
+| 7 | block 0x63 reg 0 | constant 0x17: latch the divider | 1 | **Likely** |
+| 8 | block 0x62 reg 0 | constant: restart the loop with the tracking comparator on | 2 | **Likely** |
+| 9 | block 0x64 reg 4 | record byte 8: LNA capacitor code | 24 | **Likely** |
+| 10 | block 0x64 reg 7 | record byte 9: second-stage capacitor code | 25 | **Likely** |
 
 So `S[i]` is "where step i gets its data byte": 0..15 name one of
 sixteen constant bytes held in the sequencer, 16..27 name a byte of the
@@ -237,19 +237,20 @@ valid", "capacitor too high", "capacitor too low". Provisional names.
   voltage shows whether the loop is being held near one end of its
   range. Register 0 bit 7 says the comparator is switched on;
   register 5 bit 1 means the capacitor code is too high (step down),
-  bit 0 too low (step up).
+  bit 0 too low (step up). (**Likely**)
 - One step per call: the caller re-runs the sequencer and asks again,
-  so the code walks toward the centre one unit at a time.
+  so the code walks toward the centre one unit at a time. (**Likely**)
 - Writing the new code into the frequency memory makes the correction
   stick for later visits to this channel and for the hardware-driven
   path. Writing it to channel data byte 1 makes the next software
   trigger use it; byte 1 is the step that writes block 0x62 register 1.
+  (**Likely**)
 - Word 0 bits [31:24] receive the same step, so they count the net
-  drift since calibration (see section 1).
+  drift since calibration (see section 1). (**Likely**)
 - "Runs from IRAM": it is also called from the periodic tracking that
-  runs with the flash cache possibly disabled.
+  runs with the flash cache possibly disabled. (**Guess**)
 - When the flag "Wi-Fi channel" is false the caller is the Bluetooth
-  tracking, which must not disturb the Wi-Fi channel data.
+  tracking, which must not disturb the Wi-Fi channel data. (**Likely**)
 
 ## 5. Frequency-offset correction
 
@@ -300,7 +301,7 @@ The flag is re-read on every pass of the loop.
   tens of kHz at most, so it does not matter.
 - Only the difference from the correction already applied is added, so
   the stored words always carry the full current correction and the
-  procedure can be called at any time.
+  procedure can be called at any time. (**Known** from the steps)
 - "Wi-Fi channels only": **Likely** set when Bluetooth is not in use;
   init then calibrates and stores only the 14 Wi-Fi frequencies, and
   only those records exist to be corrected. `37 + 15*k` is word 1 of

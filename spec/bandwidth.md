@@ -159,7 +159,7 @@ Values are truncated to 8 bits.
   coarse bandwidth switch (set = 20 MHz range). The other bits, and
   register 10 = 16, are fixed bias or mode settings (**Guess**).
 - The order, transmit codes first and the range switch last, is as
-  observed; no reason is known for it.
+  observed; no reason is known for it. (**Known** that it is observed)
 
 ## 4. TX delay
 

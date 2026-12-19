@@ -278,14 +278,14 @@ Inputs: channel code `c`, frequency offset, crystal select.
 - Step 5 and 13: `FSW[28:27]` = 2 selects "Wi-Fi channel" mode, in
   which each I2C step takes its data byte from the channel data
   registers instead of straight from the frequency memory. 0 is the
-  normal, memory-driven mode.
+  normal, memory-driven mode. (**Likely**)
 - Step 7: the crystal correction is applied to the stored divider words
   before the record is copied out in step 8, so the copy is already
-  corrected.
+  corrected. (**Likely**)
 - Step 10.1: bit 8 is "go"; the 2 us delay gives the hardware time to
-  clear the done flag from the previous run.
+  clear the done flag from the previous run. (**Likely**)
 - Step 10.2: bit 31 is "done". The alternative exit (bit 8 read back as
-  0) covers hardware that clears the request itself.
+  0) covers hardware that clears the request itself. (**Likely**)
 - Step 10.3: 40 us is the PLL settling time allowed before the VCO
   comparator is read (**Guess**: a few loop time constants).
 - Step 10.4 and 10.5: the VCO's switched-capacitor code found at init
@@ -295,7 +295,9 @@ Inputs: channel code `c`, frequency offset, crystal select.
   code. Stopping on a sign reversal prevents hunting between two
   adjacent codes. Twelve passes bound the time: twelve steps is far
   more drift than temperature produces between two channel changes.
+  (**Likely**)
 - The whole loop costs about 45 us per pass plus the register traffic.
+  (**Known** arithmetic from the delays)
 
 ## 6. Hardware frequency switching on/off
 
@@ -321,15 +323,15 @@ On, observed at 0x40083550..0x4008359a:
   (`FST` bit 31 = 0), or until it sees that software itself has a
   request pending (bit 8), then sets the inhibit bit 25 and withdraws
   any pending request. The 2 us delay lets an I2C transfer that had
-  just started finish.
+  just started finish. (**Likely**)
 - "On" clears the inhibit unless Bluetooth-side code asked for it to
-  stay.
+  stay. (**Likely**)
 - `AGC_E[23:16] <- 0x9c`: 0x9c is -100 as a signed byte. **Guess**: a
   receiver level (dBm) that some path with hardware switching off
   changes and that must be back at -100 for normal operation.
 - These two are exported because `librtc.a` and the internal I2C
   write path also need to stop the sequencer before they use the same
-  I2C masters by hand.
+  I2C masters by hand. (**Likely**)
 
 ## 7. Per-channel settings
 

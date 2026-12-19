@@ -85,7 +85,7 @@ column are the ones the specs use.
 |---------|--------|---------|------|
 | 0x3ff46000 | [25:18] | **Likely** address in the gain memory of the TX gain entries (110). The hardware reads its TX analogue settings from there. | tx_power 8 |
 | 0x3ff46004 | four bytes | **Likely** digital TX gain of slots 0..3, signed, 0.25 dB per step | tx_power 7 |
-| 0x3ff46008 | four bytes | same for slots 4..7 | tx_power 7 |
+| 0x3ff46008 | four bytes | **Likely** the same for slots 4..7 | tx_power 7 |
 | 0x3ff460a0 | [11:8] | **Likely** two "force off" pairs for the transmitter and the receiver. The sequence 8, 0xa parks first one then both; 2, 0 releases them in the same order. **Guess**: bit 11 = TX off, bit 9 = RX off. | tx_power 7 |
 | | [15:14], [17:16] | **Likely** RX and TX sample clock enables (written by ROM-table entries 16 and 15) | not used in M1 |
 
@@ -128,6 +128,7 @@ column are the ones the specs use.
 | 0x3ff5c01c (`AGC_A`) | [7:0] | **Likely** CCA energy threshold in dBm, signed; the library's default is 0xbf = -65 dBm | not used in M1 |
 | | [23:16] | **Likely** a detection threshold. 0x0c (12) in normal operation, 0x7f (largest positive value) while AGC is disabled, which makes it unreachable so nothing is detected during a retune. **Guess**: dB above the noise floor needed to start packet detection. | channel_change 2 |
 | 0x3ff5c02c | [7:0] | **Likely** RX gain offset (RSSI calibration) for the OFDM path, signed | channel_change 7.2 |
+| | bit 23, [31:24] | **Likely** force the RX gain table index: enable and index (written by ROM-table entry 14) | not used in M1 |
 | 0x3ff5c030 (`AGC_B`) | [5:4] | **Likely** AGC run mode: 1 = running, 0 = stopped | channel_change 2 |
 | 0x3ff5c038 (`AGC_C`) | bit 26 | **Guess** AGC restart or "reload settings" request. It is set on both disable and enable and never cleared by this code, so it is either self-clearing or a level that only matters the first time. | channel_change 2 |
 | 0x3ff5c050 | [9:0] | **Likely** measured noise floor, same format as 0x3ff5c018[14:5] | not used in M1 |
@@ -167,6 +168,24 @@ column are the ones the specs use.
 |---------|--------|---------|------|
 | 0x60033c00 | [31:0] | **Likely** free-running microsecond counter. Elsewhere the library reads it twice and compares the difference with timeouts such as 10000 (10 ms). The read at the start of a channel change is a leftover time stamp that nothing uses. | channel_change 1 |
 | 0x60033c6c (`BW_C`) | bit 27 | **Likely** the MAC-side copy of "20 MHz frame inside a 40 MHz clocked baseband", set together with `BB0` bit 6. CedarMAC's own setup writes other bits of this word. | bandwidth 5 |
+
+### 1.4 Registers outside the M1 specs, for orientation
+
+Seen in ROM functions and in procedures not yet specified. All
+**Likely**; none of this is normative.
+
+| Address | What |
+|---------|------|
+| 0x3ff46094 | parallel bus force control: bit 0 forced mode, bit 1 strobe, then bus number, word index and a 9-bit value |
+| 0x3ff460a8..0x3ff460b4 | read-back of the parallel bus words |
+| 0x3ff460dc..0x3ff460e4 | results of the baseband DC/IQ estimator |
+| 0x3ff4e050, 0x3ff4e05c | TX power detector and SAR ADC control |
+| 0x3ff4e060 | [30:24] hardware rate code of the last transmitted frame; bit 1 arms background power tracking |
+| 0x3ff4e080..0x3ff4e09c | eight SAR ADC results |
+| 0x3ff5c074 | CCA overrides |
+| 0x3ff5c860, 0x3ff5c87c | long-range receiver enables |
+| 0x3ff5d03c, 0x3ff5d040 | baseband watchdog: reset enable, interrupt enable (bit 30), interrupt clear (bit 29) |
+| 0x3ff5d044, 0x3ff5d050 | noise measurement gate and re-arm |
 
 ## 2. Internal I2C blocks
 
@@ -235,9 +254,10 @@ bit field msb..lsb) and 42 (write a bit field).
 ### 3.3 Signedness and width
 
 - Channel and bandwidth arguments arrive as 8-bit and are treated as
-  signed.
+  signed. (**Known** from the specs)
 - Register fields are replaced with the low bits of the value: a
   negative number is stored as two's complement of the field width.
+  (**Known** from the specs)
 - "Truncated to 8 bits" arithmetic wraps; "clamp" saturates.
   ROM-table entry 11 is `clamp(value, upper, lower)` (**Known**, it is
   four instructions in ROM).
@@ -262,12 +282,12 @@ bit field msb..lsb) and 42 (write a bit field).
   Mbit/s has no HT twin and shares 6 Mbit/s' entry.)
 - So the 17 rate classes of `spec/tx_power.md` are: 0..7 = MCS0..7 at
   20 MHz and the 802.11g rates mapped onto them; 8..15 = MCS0..7 at
-  40 MHz; 16 = all 802.11b rates.
+  40 MHz; 16 = all 802.11b rates. (**Likely**)
 - The sixteen registers 0x3ff4503c..0x3ff45078 form a table of 128
   four-bit entries indexed by that 7-bit code: register
   `0x3ff4503c + 4 * (rate div 2)`, field `4 * (rate mod 2) + sub`. The
   entry names one of the gain slots whose digital gain is in
-  0x3ff46004/0x3ff46008.
+  0x3ff46004/0x3ff46008. (**Likely**)
 
 ## 4. A channel change, end to end
 
