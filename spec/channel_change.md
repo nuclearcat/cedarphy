@@ -5,7 +5,8 @@ Addresses in "Observed at" are in the reference ELF built by
 `analysis/extract.py`.
 
 Status: top level, AGC gating, baseband reset and the synthesiser
-retune sequence are specified. Sub-procedures marked **(pending)** have
+retune sequence are specified; the retune helpers are in
+`spec/synthesiser.md`. Sub-procedures marked **(pending)** have
 their inputs listed here and get their own section or file later.
 
 ## Conventions
@@ -129,7 +130,8 @@ following applies.
    `(c, frequency offset, crystal select)`.
 3. Otherwise, hardware retune:
    1. wait until `FST` bit 31 is 0;
-   2. load the per-channel synthesiser data for `c` **(pending)**;
+   2. load the per-channel synthesiser data for `c`
+      (`spec/synthesiser.md` section 2);
    3. `FSW[7:0] <- 2*c`.
 4. Return `f`.
 
@@ -145,16 +147,17 @@ Inputs: channel code `c`, frequency offset, crystal select.
 4. `FSW` bit 8 <- 0.
 5. `FSW[28:27] <- 2`.
 6. `FSW[19:16] <- 0`, then `FSW[23:20] <- 0`.
-7. Apply the frequency-offset correction **(pending)** with
-   `(frequency offset, crystal select)`.
-8. Load the per-channel synthesiser data for `c` **(pending)**.
+7. Apply the frequency-offset correction (`spec/synthesiser.md`
+   section 5) with `(frequency offset, crystal select)`.
+8. Load the per-channel synthesiser data for `c` (`spec/synthesiser.md`
+   section 2).
 9. `FSW[7:0] <- 2*c`.
 10. Lock loop, at most 12 passes. `prev` starts at 0.
     1. `FSW` bit 8 <- 1; delay 2 us.
     2. Wait until `FSW` bit 31 is 1 or `FSW` bit 8 reads 0.
     3. `FSW` bit 8 <- 0; delay 40 us.
-    4. Run the tuning-capacitor correction **(pending)** for `c` with
-       "Wi-Fi channel" true. It returns -1, 0 or +1: the direction it
+    4. Run the tuning-capacitor correction (`spec/synthesiser.md`
+       section 4) for `c` with "Wi-Fi channel" true. It returns -1, 0 or +1: the direction it
        stepped the capacitor, or 0 when no step was needed.
     5. Stop if the result is 0, or if it is the opposite sign of
        `prev` (the setting is oscillating around the target).
@@ -212,9 +215,6 @@ In rough order of the work they need:
 
 | Procedure | Used in | Notes |
 |-----------|---------|-------|
-| per-channel synthesiser data load | 4, 5 | internal-I2C writes to the synthesiser block |
-| tuning-capacitor correction | 5 | reads lock indication, steps a capacitor code |
-| frequency-offset correction | 5 | |
 | bandwidth configuration, digital and analogue | 1 | |
 | spur filter coefficients (table entry 25) | 1 | 486 bytes of code in the original |
 | set noise floor (table entry 33) | 7 | |
