@@ -357,3 +357,39 @@ values come from the saved calibration block produced at init
 (`spec/state.md`), which is why a channel change takes on the order of
 a hundred microseconds rather than milliseconds (**Guess** for the
 figure: the fixed delays add up to about 45 us per lock pass).
+
+## 5. Modulations the PHY has to serve
+
+The bandwidth configuration (`spec/bandwidth.md`) only chooses between
+20 MHz and 40 MHz operation. Which modulation is on the air is a
+separate matter:
+
+| Modulation | Rates | Where it shows in these specs |
+|------------|-------|-------------------------------|
+| 802.11b (DSSS/CCK) | 1 to 11 Mbit/s | rate class 16; its own power index (init data 58..60) |
+| 802.11g (OFDM) | 6 to 54 Mbit/s | rate classes 0..7, shared with HT20 by modulation |
+| 802.11n HT20 | MCS0..7 | rate classes 0..7 |
+| 802.11n HT40 | MCS0..7 | rate classes 8..15; bandwidth configurations 2 and 3 |
+| Long range (LR) | 250 and 500 kbit/s | the "long range" flag of `spec/tx_power.md` 6; `phy_disable_low_rate`; registers 0x3ff5c860 and 0x3ff5c87c |
+| Bluetooth | | channel data for the Bluetooth side, IFS and RX offsets |
+
+Long range is Espressif's own modulation, selected in the Wi-Fi API
+with `WIFI_PROTOCOL_LR`; its two rates are `WIFI_PHY_RATE_LORA_250K`
+(0x29) and `WIFI_PHY_RATE_LORA_500K` (0x2a) in `wifi_phy_rate_t`
+(**Known**, public headers). It is not a third channel width: it runs
+in a normal 20 MHz channel, so a channel change treats it like any
+other 20 MHz operation (**Likely**; nothing in the channel-change path
+tests the flag except the rate-to-slot registers). What the PHY does
+for it, as far as specified:
+
+- with the flag set, the two hardware rate codes used for the LR rates
+  are pointed at gain slot 7, the slot 802.11b uses, so LR frames go
+  out at the 802.11b power (**Likely**, `spec/tx_power.md` 6);
+- the receiver has separate enables for LR detection, which
+  `phy_disable_low_rate` clears (**Likely**).
+
+Open: whether bandwidth configuration 1 (40 MHz flag set, 20 MHz
+analogue filter) has anything to do with LR. Nothing observed connects
+them; mentioned only because both are unexplained corners (**Guess**).
+The LR receive path (detection thresholds, the enable side) is not
+specified yet; it belongs to the init work of M3.
