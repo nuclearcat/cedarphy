@@ -62,13 +62,26 @@ static void import_cal(struct cedar_cal *cal, const uint8_t *blk)
     cal->cal_bb_gain = get16(blk + 190);
 }
 
-/* "Board parameter block".
- * SPEC-GAP: spec/state.md gives offsets only for crystal select, the
- * RX gain compensation, the Bluetooth RX offset and the spur sources.
- * The TX power parameters (target table, per-rate levels, 11b
- * override, limit mode and tables) that spec/tx_power.md reads "via
- * the board parameter block" have no specified offset, so they cannot
- * be imported; they must come from cedar_parse_init_data(). */
+/* "Board parameter block": TX power parameters. */
+static void import_board_tx(struct cedar_board *b, const uint8_t *blk)
+{
+    memcpy(b->target_power, blk + 14, sizeof(b->target_power));
+    memcpy(b->rate_level, blk + 20, sizeof(b->rate_level));
+    b->dsss_override_en = blk[28];
+    memcpy(b->dsss_override, blk + 29, sizeof(b->dsss_override));
+    b->limit_mode = blk[31];
+    memcpy(b->limit_20_first, blk + 32, sizeof(b->limit_20_first));
+    memcpy(b->limit_40_first, blk + 46, sizeof(b->limit_40_first));
+    b->pwdet_option = blk[51];
+    memcpy(b->limit_40_second, blk + 52, sizeof(b->limit_40_second));
+    b->force_freq_offset_en = blk[78];
+    b->force_freq_offset = s8(blk[79]);
+    memcpy(b->limit_20_second, blk + 80, sizeof(b->limit_20_second));
+}
+
+/* "Board parameter block".  The parameter version and the second and
+ * third RX compensation triples have no offset in spec/state.md; no
+ * specified procedure reads them, and they are left as they are. */
 static void import_board(struct cedar_board *b, const uint8_t *blk)
 {
     b->xtal_sel = blk[1];
@@ -76,6 +89,7 @@ static void import_board(struct cedar_board *b, const uint8_t *blk)
         b->rx_comp[g] = s8(blk[2 + g]);
         b->bt_rx_offset[g] = s8(blk[11 + g]);
     }
+    import_board_tx(b, blk);
     for (unsigned k = 0; k < 3; k++) {
         const uint8_t *src = blk + 60 + 6 * k;
 
@@ -122,15 +136,15 @@ static void import_tx_vars(struct cedar_phy *phy,
     if (map->user_backoff)
         phy->user_backoff = s16(map->user_backoff);
     if (map->limit_changed)
-        phy->limit_changed = *map->limit_changed != 0;
+        phy->limit_changed = *map->limit_changed;      /* raw byte */
     if (map->tracking_disabled)
-        phy->tracking_disabled = *map->tracking_disabled != 0;
+        phy->tracking_disabled = *map->tracking_disabled;  /* raw byte */
     if (map->effective_max_power)
         phy->effective_max_power = s8(*map->effective_max_power);
     if (map->gain_forced)
         phy->gain_forced = *map->gain_forced != 0;
     if (map->skip_power_detect)
-        phy->skip_power_detect_once = *map->skip_power_detect != 0;
+        phy->skip_power_detect_once = *map->skip_power_detect; /* raw */
     if (map->vdd_offset)
         phy->vdd_offset = s8(*map->vdd_offset);
     if (map->class_level)
@@ -158,7 +172,7 @@ static void import_chan_vars(struct cedar_phy *phy,
     if (map->freq_corr_applied)
         phy->freq_corr_applied = s16(map->freq_corr_applied);
     if (map->sw_retune_active)
-        phy->sw_retune_active = *map->sw_retune_active != 0;
+        phy->sw_retune_active = *map->sw_retune_active;    /* raw byte */
     if (map->hold_wifi_channel)
         phy->hold_wifi_channel = *map->hold_wifi_channel != 0;
     if (map->wifi_channels_only)
@@ -182,6 +196,14 @@ void cedar_hybrid_import(struct cedar_phy *phy,
     import_tx_vars(phy, map);
     import_chan_vars(phy, map);
 }
+
+/*
+ * Copy-back (spec/state.md): only items the channel-change path can
+ * write are exported.  Each is held in the state exactly as imported
+ * until an entry point assigns it, so an untouched item goes back
+ * byte for byte (flags included: they are kept as raw bytes and only
+ * become 1 or 0 when set or cleared).
+ */
 
 /* Saved calibration block: current channel, 40 MHz flag, bandwidth
  * configuration are the fields the channel-change path writes. */

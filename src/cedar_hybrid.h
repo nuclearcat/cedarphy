@@ -54,13 +54,12 @@ struct cedar_orig_map {
     uint8_t *chan_src_map;        /* 0x3ffb02c0, 11 bytes */
 };
 
-/* Copy every item of spec/state.md from the original into phy.  Board
- * parameters whose position in the original's block is not specified
- * are left as they are in phy. */
+/* Copy every item of spec/state.md from the original into phy. */
 void cedar_hybrid_import(struct cedar_phy *phy,
                          const struct cedar_orig_map *map);
 
-/* Write back every item the channel-change path can modify. */
+/* Write back every item the channel-change path can modify.  Items
+ * imported and not modified since go back with the value they had. */
 void cedar_hybrid_export(const struct cedar_phy *phy,
                          const struct cedar_orig_map *map);
 
