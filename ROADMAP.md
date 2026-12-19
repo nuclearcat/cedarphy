@@ -112,7 +112,41 @@ now, so Phases 0 to 2 and the host-side part of Phase 3 are done without
 touching them. M5Stick has no exposed JTAG by default, so on-device tracing
 will go over UART rather than OpenOCD.
 
-## 4. Phases
+## 4. Milestones
+
+The consumer is CedarMAC (`../esp32-wifi-test`, an open Wi-Fi MAC for the
+classic ESP32), which calls the PHY through a small interface, listed in
+`spec/interface.md`. Of the 25 symbols its image imports, boot-time
+initialisation with calibration accounts for 151 of the 177 reachable
+functions. So the order is by how much of the original still runs, not
+by Wi-Fi feature.
+
+Acceptance test for every milestone: board A, running CedarMAC with the
+PHY under test, transmits a known frame on a fixed channel; board B, on
+stock firmware in monitor mode, receives it. Then the reverse direction.
+Later milestones add RSSI at a fixed distance and packet error rate as
+pass criteria, compared against the original library on the same boards.
+
+| # | Milestone | Original library still does | Ours |
+|---|-----------|-----------------------------|------|
+| M0 | Baseline and rig | everything | test firmware pair, register-trace capture of the original |
+| M1 | Channel change | init, calibration, tracking | `chip_v7_set_chan_nomac`, AGC enable/disable (about 44 functions) |
+| M2 | Runtime | init, calibration | plus noise floor, TX power tracking, watchdog, low-rate control, antenna config (about 25 more) |
+| M3 | Init from stored calibration | calibration, run once to produce the data | `register_chipv7_phy` in "no calibration" mode, wake and close paths |
+| M4 | Calibration | nothing in the Wi-Fi-only image | full and partial calibration; `libphy.a` removed from the link |
+| M5 | Bluetooth-side entry points | | the symbols `librtc.a` imports, coexistence paths |
+
+M1 and M2 are linked as replacements beside the original (Phase 2
+scaffold), so each can be tested on its own. M3 is the first point where
+a frame goes out with no original PHY code having run since boot, given
+a calibration blob captured earlier on the same board. M4 removes that
+dependency.
+
+Device-free work available now: specs for M1 (channel change, the ROM
+table, the analogue register blocks it touches) and the scaffold.
+M0's capture and every acceptance test need the boards.
+
+## 5. Phases
 
 ### Phase 0: project setup
 - git repo; licence to be chosen by the project owner.
@@ -191,7 +225,7 @@ register trace matching.
   the cleanest RISC-V one; c2 and c6 are small because ROM does most of the
   work). Add `libbtbb` if wanted.
 
-## 5. Clean-room process
+## 6. Clean-room process
 
 The rules are in README.md. How they are applied here:
 
@@ -203,9 +237,10 @@ The rules are in README.md. How they are applied here:
 - Verification compares behaviour (register traces, RF measurements),
   not code.
 - Naming. Committed files use only names that are public interface:
-  symbols that ESP-IDF's open sources, public headers or ROM linker
-  scripts already name, because the replacement must export or import
-  them to link. Internal names from the original (private functions,
+  symbols that open sources (ESP-IDF, CedarMAC), public headers or ROM
+  linker scripts already name, or that another binary staying in the
+  image imports, because the replacement must export or import them to
+  link. Internal names from the original (private functions,
   variables, structure members, object and source file names) are not
   written into this repository, not in specs, code, scripts or this
   roadmap. Specs refer to internal things by what they do; the trace
@@ -216,7 +251,7 @@ The rules are in README.md. How they are applied here:
   settle. Worth a lawyer's review before choosing a licence that depends
   on it.
 
-## 6. Risks
+## 7. Risks
 
 - Calibration algorithms are undocumented analogue procedures; behaviour
   equivalence can be shown by traces, RF quality only by measurement.
