@@ -132,6 +132,7 @@ class Cpu:
         self.lcount = 0
         self.steps = 0
         self.max_steps = 5_000_000
+        self.cover = None     # set of executed addresses, when not None
         self.on_call = None   # fn(target address, depth), for call tracing
 
     # -- loading -------------------------------------------------------
@@ -182,6 +183,8 @@ class Cpu:
                 raise EmuError(f"no instruction at {pc:#010x} ({self.where(pc)}); called from "
                                + " < ".join(self.backtrace()))
             self.steps += 1
+            if self.cover is not None:
+                self.cover.add(pc)
             if self.steps > self.max_steps:
                 raise EmuError(f"step limit reached at {pc:#010x} ({self.where(pc)})")
             op, o, length = ins

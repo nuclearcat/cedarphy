@@ -161,10 +161,19 @@ M3).
 
 An emulation harness (`analysis/emu/`) runs the original functions on
 the host against a register model and records every peripheral access.
-The original channel change runs end to end in it. Next: implement the
-channel-change path from the specs, build it for the host against the
-same model, and compare traces over many seeds. None of the specs has
-been checked against hardware.
+
+The channel-change path is implemented in `src/`, written from the
+specs alone, with host tests in `tests/`. `analysis/emu/compare.py`
+runs it beside the original from the same randomised state: channel set
+(channels 1..14, every bandwidth configuration), AGC gating and
+hardware frequency switching produce identical access traces and final
+state. The comparison found and fixed several spec errors on the way.
+
+Not covered by that comparison: the ROM retune path (needs floating
+point in the interpreter), RX sensitivity, channel arguments outside
+1..14, and anything about real hardware: the register model is our own.
+Next: the link scaffold and hybrid shim to build `src/` for the target
+beside the original. Nothing has been checked against hardware.
 
 ## 5. Phases
 

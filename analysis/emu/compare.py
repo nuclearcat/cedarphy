@@ -19,6 +19,7 @@ the original).
 import argparse
 import ctypes as ct
 import glob
+import hashlib
 import os
 import re
 import subprocess
@@ -180,6 +181,15 @@ def constrain(m, seed):
     mod(0x3FFB0264, 6, 17)               # level per rate class
     mod(0x3FFB02C0, 28, 11)              # channel data source map
     mem.write(0x3FFB003E, 1, 0)          # CCA threshold correction: never set
+    # Random bytes are almost never zero, which would leave the "flag
+    # clear" side of every test unexercised: clear each flag half the time.
+    flags = [0x3FFB0040, 0x3FFB0041, 0x3FFB0042, 0x3FFB0043, 0x3FFB0044, 0x3FFB0048,
+             0x3FFB0049, 0x3FFB0255, 0x3FFB0257, 0x3FFB02A5, 0x3FFB02A6, 0x3FFB02A7,
+             CAL + 82, BOARD + 28, BOARD + 78]
+    pick = hashlib.sha256(f"{seed}:flags".encode()).digest()
+    for i, addr in enumerate(flags):
+        if pick[i] & 1:
+            mem.write(addr, 1, 0)
     rx_max = 30 + mem.read(CAL + 176, 1) % 90
     mem.write(CAL + 176, 1, rx_max)
     mem.write(0x3FFB0012, 1, mem.read(0x3FFB0012, 1) % 29)
