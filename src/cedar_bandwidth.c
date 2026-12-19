@@ -108,11 +108,9 @@ void cedar_ch14_filter(struct cedar_phy *phy, bool on)
     }
 
     cedar_reg_set_field(CEDAR_REG_CH14, 14, 13, 3);
-    /* SPEC-GAP: spec/channel_change.md section 9 says "in 20 MHz mode"
-     * / "in 40 MHz mode" without naming the state consulted.  The
-     * "40 MHz mode" flag of spec/bandwidth.md section 1 is used; note
-     * that this flag is 1 for configuration 1, whose analogue filter is
-     * the 20 MHz one. */
+    /* Deliberate, "as observed": the mode is the "40 MHz mode" flag
+     * of spec/bandwidth.md section 1, so after configuration 1 the
+     * 40 MHz codes are written although the 20 MHz filter is in use. */
     if (!phy->cal.ht40) {
         filt_write_mask(3, (unsigned)f[0] - 2u);
         filt_write_mask(4, f[0]);

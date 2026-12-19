@@ -32,8 +32,8 @@ int8_t cedar_rom90_chan_interp(int8_t *anchors, uint8_t channel)
     int ch = channel;
     int v;
 
-    /* SPEC-GAP: spec/channel_change.md section 7.4 starts at channel
-     * 1; channel 0 is not specified and takes the first formula here. */
+    /* Channel 0 is outside spec/state.md "Value ranges"; it simply
+     * takes the first formula. */
     if (ch <= 6)
         v = d[0] + (d[1] - d[0]) * (ch - 1) / 5;
     else if (ch <= 11)
@@ -55,9 +55,8 @@ void cedar_rom91_set_txcap_reg(uint8_t *values, uint8_t channel)
     unsigned g = channel / 4u;
     const uint8_t *d;
 
-    /* SPEC-GAP: spec/channel_change.md section 7.3 has twelve bytes,
-     * groups 0..3; a channel of 16 or more would index past them and
-     * is not specified.  The last group is used. */
+    /* Channels above 14 are outside spec/state.md "Value ranges";
+     * the clamp is only for memory safety. */
     if (g > 3)
         g = 3;
     d = &values[3u * g];
@@ -105,10 +104,8 @@ void cedar_rom33_set_noise_floor(struct cedar_phy *phy, int16_t noise)
 /* Section 7.2: RX gain compensation                                   */
 /* ------------------------------------------------------------------ */
 
-/* Channel group: 0 for 1..3, 1 for 4..8, 2 for 9..14.
- * SPEC-GAP: spec/channel_change.md section 7.2 does not give the
- * group of a current channel outside 1..14; below 1 falls in group 0
- * and above 14 in group 2 here. */
+/* Channel group: 0 for 1..3, 1 for 4..8, 2 for 9..14.  Channels
+ * outside 1..14 are outside spec/state.md "Value ranges". */
 static unsigned rx_channel_group(int channel)
 {
     if (channel <= 3)
@@ -182,7 +179,7 @@ void cedar_set_channel(struct cedar_phy *phy, uint8_t channel_arg,
 
     (void)cedar_hal_reg_read_raw(CEDAR_REG_PROBE);   /* value unused */
     phy->cal.channel = channel;
-    phy->skip_power_detect_once = true;
+    phy->skip_power_detect_once = 1;
 
     cedar_agc_disable();
     level = cedar_hal_enter_critical();

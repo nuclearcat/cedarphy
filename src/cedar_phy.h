@@ -98,9 +98,13 @@ struct cedar_phy {
     uint8_t  class_power[CEDAR_NUM_CLASSES];  /* TP */
     bool     long_range;
     bool     gain_forced;
-    bool     tracking_disabled;
-    bool     limit_changed;
-    bool     skip_power_detect_once;
+    /* The next three, and sw_retune_active below, are flags that a
+     * hybrid build copies back to the original.  They are kept as the
+     * byte imported so that an untouched flag goes back unchanged
+     * (spec/state.md, copy-back rule); the code writes 1 or 0. */
+    uint8_t  tracking_disabled;
+    uint8_t  limit_changed;
+    uint8_t  skip_power_detect_once;
 
     /* Receiver */
     int8_t   cca_correction;
@@ -111,7 +115,7 @@ struct cedar_phy {
     bool     initialised;
     bool     keep_hw_switch_off;
     bool     hold_wifi_channel;
-    bool     sw_retune_active;
+    uint8_t  sw_retune_active;
 
     /* Synthesiser, spec/synthesiser.md */
     int16_t  freq_offset;
@@ -156,8 +160,9 @@ void cedar_rom91_set_txcap_reg(uint8_t *values, uint8_t channel);
 int8_t cedar_rom90_chan_interp(int8_t *anchors, uint8_t channel);
 
 /* spec/synthesiser.md */
+void cedar_freq_mem_select(uint8_t addr);
 uint32_t cedar_freq_mem_read(uint8_t addr);
-void cedar_freq_mem_write(uint8_t addr, uint32_t value);
+void cedar_freq_mem_store(uint32_t value);
 void cedar_synth_load_channel(struct cedar_phy *phy, uint8_t code);
 void cedar_synth_rx_cap_codes(uint8_t synth_cap, uint8_t *lna,
                               uint8_t *vga);
