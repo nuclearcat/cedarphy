@@ -28,6 +28,9 @@
  * Nothing is calibrated here.  Every value comes from calibration done
  * at init, which is why a channel change is quick.
  *
+ * The order of the steps is exact.  The reasons given for them are our
+ * reading of the sequence and are not documented anywhere.
+ *
  * spec/channel_change.md sections 1, 7 and 8.
  * Written from the specifications in spec/.
  */
@@ -145,9 +148,9 @@ int8_t cedar_rom90_chan_interp(int8_t *anchors, uint8_t channel)
  * Tune the transmitter's output network for a channel.
  *
  * values: twelve capacitor codes, three for each of four channel
- * groups (channels 1..3, 4..7, 8..11, 12..14), found at init by
- * maximising the detected power of a test tone.  The network is broad,
- * so one setting per 20 MHz or so is enough.
+ * groups (channels 1..3, 4..7, 8..11, 12..14).  They appear to be
+ * found at init by maximising the detected power of a test tone; the
+ * network is broad, so one setting per 20 MHz or so is enough.
  *
  * ROM-table entry 91 (rom_set_txcap_reg), void (uint8_t *, uint8_t).
  */
@@ -297,9 +300,10 @@ void cedar_channel_settings(struct cedar_phy *phy, int8_t channel)
 /* ------------------------------------------------------------------ */
 
 /*
- * Pulse the baseband reset.  Register contents survive it (the
- * settings just written are still in force afterwards); only state
- * machines and filter history from the old channel are cleared.
+ * Pulse the baseband reset.  Register contents evidently survive it
+ * (the settings just written are still in force afterwards); it most
+ * likely clears only state machines and filter history from the old
+ * channel.
  */
 void cedar_bb_reset(void)
 {

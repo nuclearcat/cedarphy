@@ -124,8 +124,8 @@
 /* ------------------------------------------------------------------ */
 
 /* After withdrawing a request: appears to let an I2C transfer that had
- * just started finish.  After "start": gives the hardware time to drop
- * the done flag of the previous run. */
+ * just started finish.  After "start": most likely gives the hardware
+ * time to drop the done flag of the previous run. */
 #define SEQ_SETTLE_US          2
 /* PLL settling time allowed before the comparator is read; unverified,
  * presumably a few loop time constants. */
@@ -297,8 +297,8 @@ void cedar_synth_load_channel(struct cedar_phy *phy, uint8_t code)
 /*
  * VCO tracking, one step.
  *
- * The capacitor code calibrated at init goes stale as the chip warms
- * up.  Once the PLL has settled, a window comparator on the VCO
+ * The capacitor code calibrated at init most likely goes stale as the
+ * chip warms up.  Once the PLL has settled, a window comparator on the VCO
  * control voltage appears to report whether the loop is being held
  * near one end of its range.  If so the code is moved one unit toward
  * the centre.  The caller fires the sequencer again and asks again, so
@@ -448,8 +448,8 @@ void cedar_synth_freq_correct(struct cedar_phy *phy, int16_t freq_offset,
  * Stop the baseband from triggering the sequencer (exported as
  * phy_dis_hw_set_freq).
  *
- * Needed before software uses the sequencer or the shared I2C masters
- * by hand.  It first waits until no hardware-triggered switch is in
+ * This appears to be needed before software uses the sequencer or the
+ * shared I2C masters by hand.  It first waits until no hardware-triggered switch is in
  * flight, or until it sees that software itself has a request pending,
  * then sets the inhibit and withdraws any pending request.  There is
  * no timeout: a stuck sequencer would hang here, as it would in the

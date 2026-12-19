@@ -21,8 +21,8 @@
  * exists only in Japan, allows 802.11b only and has a tighter spectral
  * mask than channels 1..13; a lower power ceiling goes with it.
  *
- * Field meanings are inferred from use; see cedar_reg.h for how sure
- * each one is.
+ * Field meanings, and the picture of the analogue filters given here,
+ * are inferred from use; see cedar_reg.h for how sure each one is.
  *
  * spec/bandwidth.md and spec/channel_change.md section 9.
  * Written from the specifications in spec/.
@@ -242,7 +242,7 @@ void cedar_bw_apply(struct cedar_phy *phy, int8_t cfg)
         cedar_bw_analog_filter(phy, true);
     }
     /* With the secondary below, the primary is the upper half.  The
-     * receiver needs this to find the legacy preamble. */
+     * receiver presumably needs this to find the legacy preamble. */
     cedar_reg_set_field(CEDAR_REG_NRX_PRIMARY, CEDAR_NRX_PRIMARY_UPPER,
                         cfg == BW_CFG_40_BELOW ? 1 : 0);
     cedar_bw_tx_delay(true);

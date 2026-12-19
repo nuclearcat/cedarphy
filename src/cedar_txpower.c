@@ -138,8 +138,8 @@ static uint8_t level_power(const uint8_t t[CEDAR_NUM_LEVELS], unsigned level)
  * Start from the targets calibration was made for, take off the
  * per-channel backoff (interpolated between the anchor channels; the
  * ROM routine caps it at 6 dB), then shift all levels together by the
- * supply-voltage offset (zero or negative: the PA cannot deliver full
- * power from a low rail) and the user's backoff.  The arithmetic is
+ * supply-voltage offset (most likely zero or negative: the PA cannot
+ * deliver full power from a low rail) and the user's backoff.  The arithmetic is
  * 8-bit and wraps, as in the reference; a wrap would take a user
  * backoff larger than the lowest target.
  */
