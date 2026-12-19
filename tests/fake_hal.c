@@ -1,0 +1,263 @@
+/*
+ * Host model of the HAL.  Behaviour modelled, all of it taken from the
+ * specs' descriptions of the hardware:
+ *  - registers hold what was written; unknown registers read 0;
+ *  - frequency memory (spec/synthesiser.md section 1): MRD reads the
+ *    word at FSW[7:0]; a write that sets FSW bit 9 stores MWR there;
+ *  - FSW reads back "done" (bit 31) while "start" (bit 8) is set, so
+ *    that the lock loop terminates;
+ *  - internal I2C blocks are byte arrays.
+ * ROM entries are stand-ins: entry 11 clamps (the behaviour the specs
+ * assume), entry 99 subtracts the backoff from each input (invented
+ * for the tests only; the real function is a black box), entry 61
+ * returns a marker value.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "cedar_hal.h"
+#include "fake_hal.h"
+
+#define MAX_CALLS 16384
+#define MAX_REGS  256
+
+#define REG_FSW 0x3ff4e0c4u
+#define REG_MRD 0x3ff4e0c0u
+#define REG_MWR 0x3ff4e148u
+
+static struct fake_call calls[MAX_CALLS];
+static size_t n_calls;
+static struct { uint32_t addr, value; } regs[MAX_REGS];
+static size_t n_regs;
+static uint32_t freq_mem[256];
+static uint8_t i2c_regs[256][256];
+static int xtal_mhz = 40;
+static unsigned crit_depth;
+
+static void record(enum fake_op op, uint32_t a0, uint32_t a1, uint32_t a2,
+                   uint32_t a3, uint32_t a4, uint32_t a5)
+{
+    if (n_calls >= MAX_CALLS) {
+        fprintf(stderr, "fake_hal: call log full\n");
+        abort();
+    }
+    calls[n_calls].op = op;
+    calls[n_calls].a[0] = a0;
+    calls[n_calls].a[1] = a1;
+    calls[n_calls].a[2] = a2;
+    calls[n_calls].a[3] = a3;
+    calls[n_calls].a[4] = a4;
+    calls[n_calls].a[5] = a5;
+    n_calls++;
+}
+
+void fake_reset(void)
+{
+    n_calls = 0;
+    n_regs = 0;
+    memset(freq_mem, 0, sizeof(freq_mem));
+    memset(i2c_regs, 0, sizeof(i2c_regs));
+    xtal_mhz = 40;
+    crit_depth = 0;
+}
+
+size_t fake_count(void)
+{
+    return n_calls;
+}
+
+const struct fake_call *fake_at(size_t index)
+{
+    if (index >= n_calls) {
+        fprintf(stderr, "fake_hal: call %zu out of range\n", index);
+        abort();
+    }
+    return &calls[index];
+}
+
+size_t fake_count_op(enum fake_op op)
+{
+    size_t n = 0;
+
+    for (size_t i = 0; i < n_calls; i++)
+        n += calls[i].op == op;
+    return n;
+}
+
+uint32_t fake_reg(uint32_t addr)
+{
+    for (size_t i = 0; i < n_regs; i++)
+        if (regs[i].addr == addr)
+            return regs[i].value;
+    return 0;
+}
+
+void fake_set_reg(uint32_t addr, uint32_t value)
+{
+    for (size_t i = 0; i < n_regs; i++) {
+        if (regs[i].addr == addr) {
+            regs[i].value = value;
+            return;
+        }
+    }
+    if (n_regs >= MAX_REGS) {
+        fprintf(stderr, "fake_hal: register map full\n");
+        abort();
+    }
+    regs[n_regs].addr = addr;
+    regs[n_regs].value = value;
+    n_regs++;
+}
+
+uint32_t fake_mem(uint8_t addr)
+{
+    return freq_mem[addr];
+}
+
+void fake_set_mem(uint8_t addr, uint32_t value)
+{
+    freq_mem[addr] = value;
+}
+
+uint8_t fake_i2c(uint8_t block, uint8_t reg)
+{
+    return i2c_regs[block][reg];
+}
+
+void fake_set_i2c(uint8_t block, uint8_t reg, uint8_t value)
+{
+    i2c_regs[block][reg] = value;
+}
+
+void fake_set_xtal(int mhz)
+{
+    xtal_mhz = mhz;
+}
+
+static uint32_t model_read(uint32_t addr)
+{
+    uint32_t v = fake_reg(addr);
+
+    if (addr == REG_MRD)
+        return freq_mem[fake_reg(REG_FSW) & 0xffu];
+    if (addr == REG_FSW && (v & (1u << 8)))
+        v |= 1u << 31;
+    return v;
+}
+
+uint32_t cedar_hal_reg_read(uint32_t addr)
+{
+    record(OP_READ, addr, 0, 0, 0, 0, 0);
+    return model_read(addr);
+}
+
+uint32_t cedar_hal_reg_read_raw(uint32_t addr)
+{
+    record(OP_READ_RAW, addr, 0, 0, 0, 0, 0);
+    return model_read(addr);
+}
+
+void cedar_hal_reg_write(uint32_t addr, uint32_t value)
+{
+    record(OP_WRITE, addr, value, 0, 0, 0, 0);
+    if (addr == REG_FSW && (value & (1u << 9))
+        && !(fake_reg(REG_FSW) & (1u << 9)))
+        freq_mem[value & 0xffu] = fake_reg(REG_MWR);
+    fake_set_reg(addr, value);
+}
+
+void cedar_hal_delay_us(uint32_t us)
+{
+    record(OP_DELAY, us, 0, 0, 0, 0, 0);
+}
+
+uint8_t cedar_hal_i2c_read(uint8_t block, uint8_t host, uint8_t reg)
+{
+    record(OP_I2C_READ, block, host, reg, 0, 0, 0);
+    return i2c_regs[block][reg];
+}
+
+void cedar_hal_i2c_write(uint8_t block, uint8_t host, uint8_t reg,
+                         uint8_t data)
+{
+    record(OP_I2C_WRITE, block, host, reg, data, 0, 0);
+    i2c_regs[block][reg] = data;
+}
+
+static uint8_t i2c_mask(uint8_t msb, uint8_t lsb)
+{
+    return (uint8_t)((0xffu >> (7u - msb)) & (0xffu << lsb));
+}
+
+uint8_t cedar_hal_i2c_read_mask(uint8_t block, uint8_t host, uint8_t reg,
+                                uint8_t msb, uint8_t lsb)
+{
+    record(OP_I2C_READ_MASK, block, host, reg, msb, lsb, 0);
+    return (uint8_t)((i2c_regs[block][reg] & i2c_mask(msb, lsb)) >> lsb);
+}
+
+void cedar_hal_i2c_write_mask(uint8_t block, uint8_t host, uint8_t reg,
+                              uint8_t msb, uint8_t lsb, uint8_t data)
+{
+    uint8_t mask = i2c_mask(msb, lsb);
+
+    record(OP_I2C_WRITE_MASK, block, host, reg, msb, lsb, data);
+    i2c_regs[block][reg] = (uint8_t)((i2c_regs[block][reg] & ~mask)
+                                     | ((data << lsb) & mask));
+}
+
+int32_t cedar_hal_rom11_get_data_sat(int32_t value, int32_t upper,
+                                     int32_t lower)
+{
+    record(OP_ROM11, (uint32_t)value, (uint32_t)upper, (uint32_t)lower,
+           0, 0, 0);
+    if (value > upper)
+        return upper;
+    return value < lower ? lower : value;
+}
+
+void cedar_hal_rom24_spur_write_one_tone(uint8_t notch, int coef)
+{
+    record(OP_ROM24, notch, (uint32_t)coef, 0, 0, 0, 0);
+}
+
+uint16_t cedar_hal_rom61_set_channel_freq(int8_t channel, uint8_t xtal_sel,
+                                          int16_t freq_offset)
+{
+    record(OP_ROM61, (uint32_t)channel, xtal_sel, (uint32_t)freq_offset,
+           0, 0, 0);
+    return 0x6161;
+}
+
+void cedar_hal_rom99_target_power_add_backoff(uint8_t *out, uint8_t *in,
+                                              int16_t backoff)
+{
+    record(OP_ROM99, (uint32_t)backoff, 0, 0, 0, 0, 0);
+    for (unsigned i = 0; i < 6; i++)
+        out[i] = (uint8_t)(in[i] - backoff);
+}
+
+uint32_t cedar_hal_enter_critical(void)
+{
+    record(OP_CRIT_ENTER, 0, 0, 0, 0, 0, 0);
+    crit_depth++;
+    return 0xc0de0000u + crit_depth;
+}
+
+void cedar_hal_exit_critical(uint32_t level)
+{
+    record(OP_CRIT_EXIT, level, 0, 0, 0, 0, 0);
+    crit_depth--;
+}
+
+int cedar_hal_rtc_get_xtal(void)
+{
+    record(OP_XTAL, 0, 0, 0, 0, 0, 0);
+    return xtal_mhz;
+}
+
+void cedar_hal_log(const char *msg)
+{
+    (void)msg;
+    record(OP_LOG, 0, 0, 0, 0, 0, 0);
+}

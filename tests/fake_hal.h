@@ -1,0 +1,37 @@
+/*
+ * Host model of the HAL for the cedarphy tests: a sparse register map,
+ * a model of the frequency memory and internal I2C, and a log of every
+ * HAL call in order.
+ */
+#ifndef FAKE_HAL_H
+#define FAKE_HAL_H
+
+#include <stdint.h>
+#include <stddef.h>
+
+enum fake_op {
+    OP_READ, OP_READ_RAW, OP_WRITE, OP_DELAY,
+    OP_I2C_READ, OP_I2C_WRITE, OP_I2C_READ_MASK, OP_I2C_WRITE_MASK,
+    OP_ROM11, OP_ROM24, OP_ROM61, OP_ROM99,
+    OP_CRIT_ENTER, OP_CRIT_EXIT, OP_XTAL, OP_LOG,
+};
+
+struct fake_call {
+    enum fake_op op;
+    uint32_t a[6];   /* arguments, in call order */
+};
+
+void fake_reset(void);
+size_t fake_count(void);
+const struct fake_call *fake_at(size_t index);
+size_t fake_count_op(enum fake_op op);
+
+uint32_t fake_reg(uint32_t addr);
+void fake_set_reg(uint32_t addr, uint32_t value);
+uint32_t fake_mem(uint8_t addr);
+void fake_set_mem(uint8_t addr, uint32_t value);
+uint8_t fake_i2c(uint8_t block, uint8_t reg);
+void fake_set_i2c(uint8_t block, uint8_t reg, uint8_t value);
+void fake_set_xtal(int mhz);
+
+#endif /* FAKE_HAL_H */
