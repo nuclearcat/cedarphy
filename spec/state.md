@@ -27,12 +27,20 @@ address in the reference ELF.
 | Offset | Type | Meaning | Spec |
 |-------:|------|---------|------|
 | 0 | uint32_t | calibration-done flags; bit 4: per-channel synthesiser data prepared | channel change 4 |
+| 4 | int16_t[4] | target power backoff anchors | tx power 1 |
+| 12 | uint16_t[5][4] | TX DC table | tx power 8 |
+| 52 | uint16_t[2] | TX IQ words | tx power 8 |
 | 64 | uint8_t[12] | TX capacitor values, 4 channel groups x 3 | channel change 7.3 |
 | 78 | int16_t | RX noise floor, 0.25 dBm | channel change 7.1 |
 | 81 | int8_t | current channel | channel change 1 |
 | 82 | uint8_t | 40 MHz mode flag | bandwidth 1 |
 | 83 | int8_t | current bandwidth configuration | channel change 1 |
 | 84 | uint8_t[4] | filter capacitor codes `F[0..3]` | bandwidth 3 |
+| 90 | uint8_t[6] | calibrated target power per level | tx power 1 |
+| 96 | int8_t[4][6] | TX attenuation, anchor x level | tx power 3 |
+| 182 | int16_t | tracking: accumulated attenuation correction | tx power 7 |
+| 184 | int8_t | tracking: correction power | tx power 7 |
+| 188 | uint16_t[2] | calibrated analogue gain: PA code, baseband gain | tx power 5 |
 
 ## Board parameter block
 

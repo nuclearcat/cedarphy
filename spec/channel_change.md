@@ -195,7 +195,7 @@ Observed at 0x400d24d0..0x400d254a. Input: `channel`.
 4. Set the TX capacitor registers (7.3) from the stored TX capacitor
    values and `channel`.
 5. Unless the PHY is being re-enabled: set per-channel digital gain
-   **(pending)** for `channel`.
+   (`spec/tx_power.md` section 3) for `channel`.
 
 ### 7.1 Set noise floor (ROM-table entry 33, replaced)
 
@@ -276,7 +276,7 @@ On:
 1. Register 0x3ff5c400: `[14:13] <- 1`
 2. I2C register 3 `[6:0] <- 76`
 3. I2C register 4 `[6:0] <- 78`
-4. Set the maximum TX power **(pending)** to the channel-14 limit
+4. Set the maximum TX power (`spec/tx_power.md` section 5) to the channel-14 limit
    (int8_t state, initial value 48).
 
 Off:
@@ -285,14 +285,10 @@ Off:
 2. I2C register 3 `[6:0] <- F[0] - 2` in 20 MHz mode, `F[2] - 1` in
    40 MHz mode
 3. I2C register 4 `[6:0] <- F[0]` in 20 MHz mode, `F[2]` in 40 MHz mode
-4. Set the maximum TX power **(pending)** to the normal limit (int8_t
+4. Set the maximum TX power (`spec/tx_power.md` section 5) to the normal limit (int8_t
    state, initial value 78).
 
 Power values are in 0.25 dBm (48 is 12 dBm, 78 is 19.5 dBm).
-"Set the maximum TX power" records the value, recomputes the power
-index, re-runs per-channel digital gain for the current channel and
-raises a "limit changed" flag; it belongs to the TX power spec.
-
 ## Pending sub-procedures
 
 In rough order of the work they need:
@@ -301,5 +297,3 @@ In rough order of the work they need:
 |-----------|---------|-------|
 | RX sensitivity | 7.1 | only when a CCA correction is set |
 | RX gain table rewrite | 7 | |
-| per-channel digital gain | 7 | largest piece, includes TX power tables |
-| set maximum TX power | 9 | part of TX power control |
