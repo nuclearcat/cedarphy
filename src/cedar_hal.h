@@ -2,12 +2,23 @@
  * cedarphy hardware abstraction layer.
  *
  * Everything the portable code does to the outside world goes through
- * the functions declared here.  The portable code never dereferences a
- * hardware address itself.  A target build supplies these on top of the
- * SoC and the ROM function table; a host build supplies a model.
+ * the functions declared here; it never dereferences a hardware address
+ * itself.  That keeps the radio logic testable on a host: a model of
+ * the registers can stand in for the chip and record every access in
+ * order.  On the target these map onto the SoC, the firmware and the
+ * mask ROM (target/esp32/cedar_hal_esp32.c).
+ *
+ * Three kinds of service are needed:
+ *  - memory-mapped registers and a microsecond delay;
+ *  - the internal I2C bus on which the analogue blocks sit, reached
+ *    through accessors that live in the ROM;
+ *  - a handful of ROM routines that are kept and used as they are.
+ * The ROM exposes its PHY code through a table of function pointers;
+ * "entry N" below is index N of that table (spec/rom_table.md).
  *
  * Specs: spec/channel_change.md "Conventions", spec/interface.md
- * section 3, spec/rom_table.md.
+ * section 3, spec/rom_table.md, spec/hybrid_link.md.
+ * Written from the specifications in spec/.
  */
 #ifndef CEDAR_HAL_H
 #define CEDAR_HAL_H
@@ -15,16 +26,30 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/* Peripheral register read through esp_dport_access_reg_read(). */
+/*
+ * Read a peripheral register.  On the target this is ESP-IDF's
+ * esp_dport_access_reg_read(): on dual-core chip revisions a plain
+ * load of these registers can return wrong data when the other core is
+ * on the bus at the same moment.
+ */
 uint32_t cedar_hal_reg_read(uint32_t addr);
-/* Plain 32-bit load; only where a spec says "plain load". */
+/*
+ * Plain 32-bit load with no protection.  Used for the single access
+ * made through the 0x6000xxxx view of the peripherals, which appears
+ * not to need the workaround.
+ */
 uint32_t cedar_hal_reg_read_raw(uint32_t addr);
 /* Plain 32-bit store. */
 void cedar_hal_reg_write(uint32_t addr, uint32_t value);
-/* ets_delay_us(). */
+/* Busy-wait for the given number of microseconds (ets_delay_us). */
 void cedar_hal_delay_us(uint32_t us);
 
-/* Internal I2C: ROM-table entries 38, 40, 41, 42. */
+/*
+ * Internal I2C.  A register of an analogue block is addressed by
+ * (block, host, reg); the masked forms read or replace bits msb..lsb of
+ * it.  These are ROM-table entries 38, 40, 41 and 42.  A masked write
+ * is a read-modify-write on the bus.
+ */
 uint8_t cedar_hal_i2c_read(uint8_t block, uint8_t host, uint8_t reg);
 void cedar_hal_i2c_write(uint8_t block, uint8_t host, uint8_t reg,
                          uint8_t data);
@@ -33,24 +58,45 @@ uint8_t cedar_hal_i2c_read_mask(uint8_t block, uint8_t host, uint8_t reg,
 void cedar_hal_i2c_write_mask(uint8_t block, uint8_t host, uint8_t reg,
                               uint8_t msb, uint8_t lsb, uint8_t data);
 
-/* Kept ROM-table entries, used as black boxes. */
-/* Entry 11, rom_get_data_sat: (value, upper bound, lower bound). */
+/* ROM routines kept and called as they are. */
+
+/* Entry 11, rom_get_data_sat: clamp value to lower..upper.  Note the
+ * argument order: upper bound before lower. */
 int32_t cedar_hal_rom11_get_data_sat(int32_t value, int32_t upper,
                                      int32_t lower);
-/* Entry 24, rom_spur_reg_write_one_tone: (notch number 1..3, coef). */
+/*
+ * Entry 24, rom_spur_reg_write_one_tone: program spur notch number
+ * 1..3 at the given offset from the carrier.  coef is the offset as a
+ * signed fraction of 40 MHz scaled by 4096 (so 32 units are one OFDM
+ * subcarrier, 312.5 kHz).
+ */
 void cedar_hal_rom24_spur_write_one_tone(uint8_t notch, int coef);
-/* Entry 61, rom_set_channel_freq: (channel, crystal select, offset). */
+/*
+ * Entry 61, rom_set_channel_freq: tune to a channel the slow way,
+ * calibrating the VCO on the spot.  Needed before the frequency memory
+ * has been filled.  Arguments are the channel number, the crystal
+ * select (0 = 40, 1 = 26, 2 = 24 MHz) and the frequency offset;
+ * returns the centre frequency in MHz.
+ */
 uint16_t cedar_hal_rom61_set_channel_freq(int8_t channel, uint8_t xtal_sel,
                                           int16_t freq_offset);
-/* Entry 99, rom_target_power_add_backoff: (out[6], in[6], backoff). */
+/*
+ * Entry 99, rom_target_power_add_backoff: out[k] = in[k] - min(backoff,
+ * 24) for the six power levels, in 0.25 dBm (so the backoff is capped
+ * at 6 dB).
+ */
 void cedar_hal_rom99_target_power_add_backoff(uint8_t *out, uint8_t *in,
                                               int16_t backoff);
 
-/* phy_enter_critical() / phy_exit_critical(). */
+/*
+ * Interrupt lock around multi-step register sequences
+ * (phy_enter_critical / phy_exit_critical).  The value returned by
+ * enter is handed back to exit.
+ */
 uint32_t cedar_hal_enter_critical(void);
 void cedar_hal_exit_critical(uint32_t level);
 
-/* rtc_get_xtal(): crystal frequency in MHz. */
+/* Crystal frequency in MHz (rtc_get_xtal). */
 int cedar_hal_rtc_get_xtal(void);
 
 /* The one error message of the channel-change path (phy_printf). */

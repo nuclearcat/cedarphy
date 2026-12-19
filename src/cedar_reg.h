@@ -1,10 +1,25 @@
 /*
- * Register addresses and bit-field helpers.
+ * Register map of the ESP32 radio, as far as a channel change uses it,
+ * and the helpers every register access goes through.
  *
- * Addresses are hardware facts taken from the "Registers" tables of the
- * specs named beside each group.  The helpers implement the conventions
- * of spec/channel_change.md: a field update is one read (through the
- * DPORT-safe read) followed by one plain store.
+ * The radio's digital side is a set of memory-mapped blocks.  ESP-IDF
+ * names some of their base addresses in soc/reg_base.h (DPORT, FE2, FE,
+ * BT, NRX, BB) and documents no fields; the others have no public name.
+ * Register and field names below are ours and say what the field
+ * appears to do.  Addresses and bit positions are exact.  Most meanings
+ * are inferred from how the fields are used and have not been confirmed
+ * against the silicon; where a comment says "appears to", "most likely"
+ * or "unverified", read it that way.  spec/glossary.md section 1 has
+ * the full table.
+ *
+ * The analogue side (synthesiser, filters, PA) is not memory mapped; it
+ * hangs off an internal I2C bus and is addressed by (block, host,
+ * register), see the CEDAR_I2C_ names at the end.
+ *
+ * A field is given as an "msb, lsb" pair so that it can be handed
+ * straight to cedar_reg_set_field() and cedar_reg_get_field().
+ *
+ * Written from the specifications in spec/.
  */
 #ifndef CEDAR_REG_H
 #define CEDAR_REG_H
@@ -12,58 +27,276 @@
 #include <stdint.h>
 #include "cedar_hal.h"
 
-/* spec/channel_change.md "Registers used" */
-#define CEDAR_REG_BBRST   0x3ff00024u
-#define CEDAR_REG_AGC_A   0x3ff5c01cu
-#define CEDAR_REG_AGC_B   0x3ff5c030u
-#define CEDAR_REG_AGC_C   0x3ff5c038u
-#define CEDAR_REG_AGC_D   0x3ff5c080u
-#define CEDAR_REG_AGC_E   0x3ff5c07cu
-#define CEDAR_REG_BBSEL   0x3ff5d008u
-#define CEDAR_REG_FSW     0x3ff4e0c4u
-#define CEDAR_REG_FST     0x3ff4e168u
-#define CEDAR_REG_PROBE   0x60033c00u   /* section 1 step 1, plain load */
-#define CEDAR_REG_NOISE   0x3ff5c018u   /* section 7.1 */
-#define CEDAR_REG_RXCOMP1 0x3ff5c02cu   /* section 7.2 */
-#define CEDAR_REG_RXCOMP2 0x3ff5c0a0u
-#define CEDAR_REG_RXCOMP3 0x3ff5c0d0u
-#define CEDAR_REG_CH14    0x3ff5c400u   /* section 9 */
+/* ------------------------------------------------------------------ */
+/* Block base addresses                                                */
+/* ------------------------------------------------------------------ */
 
-/* spec/synthesiser.md "Registers" */
-#define CEDAR_REG_MRD     0x3ff4e0c0u
-#define CEDAR_REG_MWR     0x3ff4e148u
-#define CEDAR_REG_CHD0    0x3ff4e130u
+#define CEDAR_BASE_DPORT  0x3ff00000u  /* DR_REG_DPORT_BASE: system glue */
+#define CEDAR_BASE_FE2    0x3ff45000u  /* DR_REG_FE2_BASE: gain memory port,
+                                          per-rate TX gain slots, TX timing */
+#define CEDAR_BASE_FE     0x3ff46000u  /* DR_REG_FE_BASE: digital TX gain,
+                                          TX/RX force */
+#define CEDAR_BASE_SEQ    0x3ff4e000u  /* no public name: internal I2C
+                                          masters, frequency memory and the
+                                          channel-switch sequencer */
+#define CEDAR_BASE_BT     0x3ff51000u  /* DR_REG_BT_BASE: Bluetooth baseband */
+#define CEDAR_BASE_RXFE   0x3ff5c000u  /* no public name: receiver digital
+                                          front end (AGC, noise floor, RSSI
+                                          offsets, TX filter select) */
+#define CEDAR_BASE_NRX    0x3ff5cc00u  /* DR_REG_NRX_BASE: OFDM receiver */
+#define CEDAR_BASE_BB     0x3ff5d000u  /* DR_REG_BB_BASE: baseband top */
+/* The Wi-Fi MAC block.  The peripheral space at 0x3ff40000 is also
+ * visible at 0x60000000; the two MAC words the PHY touches are written
+ * in the 0x6003xxxx form (0x60033c00 is the same register as
+ * 0x3ff73c00). */
+#define CEDAR_BASE_MAC    0x60033000u
 
-/* spec/bandwidth.md "Registers" */
-#define CEDAR_REG_BBCFG   0x3ff00024u
-#define CEDAR_REG_BW_A    0x3ff5c450u
-#define CEDAR_REG_BW_B    0x3ff5cc0cu
-#define CEDAR_REG_BW_C    0x60033c6cu
-#define CEDAR_REG_BB0     0x3ff5d000u
-#define CEDAR_REG_TXD_A   0x3ff5d030u
-#define CEDAR_REG_TXD_B   0x3ff450f0u
-#define CEDAR_REG_BT_IFS_SRC 0x3ff450d0u
-#define CEDAR_REG_BT_IFS  0x3ff5103cu
+/* ------------------------------------------------------------------ */
+/* DPORT                                                               */
+/* ------------------------------------------------------------------ */
 
-/* spec/spur.md "Registers" */
-#define CEDAR_REG_SPUR0   0x3ff5d014u
-#define CEDAR_REG_SPUR1   0x3ff5d018u
-#define CEDAR_REG_SPUR_SCALE 0x3ff5cc48u
+/* DPORT_WIFI_BB_CFG_REG.  The public header names the register only. */
+#define CEDAR_REG_WIFI_BB_CFG   (CEDAR_BASE_DPORT + 0x024u)
+/* Most likely a level-sensitive reset of the baseband logic: state
+ * machines and filter history are cleared, register contents survive. */
+#define CEDAR_BB_CFG_RESET        0, 0
+/* Most likely the baseband clocking mode: 0 for a 20 MHz channel, 1
+ * for a 40 MHz channel (DAC, ADC and FFT at twice the rate). */
+#define CEDAR_BB_CFG_CLOCK_MODE   3, 2
+#define CEDAR_BB_CLOCK_20MHZ      0u
+#define CEDAR_BB_CLOCK_40MHZ      1u
 
-/* spec/tx_power.md sections 6, 7, 8 */
-#define CEDAR_REG_SLOT_A0 0x3ff4504cu
-#define CEDAR_REG_SLOT_B0 0x3ff4505cu
-#define CEDAR_REG_GAIN_CTL 0x3ff46000u
-#define CEDAR_REG_DGAIN_LO 0x3ff46004u
-#define CEDAR_REG_DGAIN_HI 0x3ff46008u
-#define CEDAR_REG_TXRX_FORCE 0x3ff460a0u
-#define CEDAR_REG_MC      0x3ff45034u
-#define CEDAR_REG_MD      0x3ff45038u
+/* ------------------------------------------------------------------ */
+/* FE2: gain memory port, per-rate gain slots, TX timing               */
+/* ------------------------------------------------------------------ */
 
-/* Internal I2C blocks: (block, host) */
-#define CEDAR_I2C_BBFILT  0x67u   /* host 1, spec/bandwidth.md */
-#define CEDAR_I2C_SYNTH   0x62u   /* host 1, spec/synthesiser.md */
-#define CEDAR_I2C_TXCAP   0x6bu   /* host 2, spec/channel_change.md 7.3 */
+/* Gain memory write port.  The gain memory is the table from which the
+ * hardware drives the analogue blocks' control lines: one 64-bit entry
+ * per gain setting, written as two 32-bit halves through DATA under
+ * control of CTRL.  The field roles are inferred from the write
+ * sequence: */
+#define CEDAR_REG_GAIN_MEM_CTRL (CEDAR_BASE_FE2 + 0x034u)
+#define CEDAR_GAIN_MEM_CMD        17, 0   /* everything below, at once */
+#define CEDAR_GAIN_MEM_STROBES    17, 16  /* bit 16 appears to be the write
+                                             strobe; bit 17 is only ever
+                                             cleared, purpose unknown */
+#define CEDAR_GAIN_MEM_ADDR_SHIFT 8       /* [15:8] entry address 0..255 */
+/* [7:0] appear to be byte-lane write enables: 0xf0 stores the half
+ * that takes the second word, 0x0f the half that takes the first.
+ * These are the lane mask plus the bit 16 strobe: */
+#define CEDAR_GAIN_MEM_WRITE_B    0x100f0u
+#define CEDAR_GAIN_MEM_WRITE_A    0x1000fu
+#define CEDAR_REG_GAIN_MEM_DATA (CEDAR_BASE_FE2 + 0x038u)
+
+/* Sixteen registers of eight 4-bit fields: most likely one 128-entry
+ * table indexed by the hardware's 7-bit TX rate code, giving the gain
+ * slot (0..7) a frame of that rate uses.  Four registers per group: */
+#define CEDAR_REG_RATE_SLOT_11B(q) (CEDAR_BASE_FE2 + 0x03cu + 4u * (q))
+#define CEDAR_REG_RATE_SLOT_11G(q) (CEDAR_BASE_FE2 + 0x04cu + 4u * (q))
+#define CEDAR_REG_RATE_SLOT_HT(q)  (CEDAR_BASE_FE2 + 0x05cu + 4u * (q))
+#define CEDAR_REG_RATE_SLOT_SGI(q) (CEDAR_BASE_FE2 + 0x06cu + 4u * (q))
+#define CEDAR_RATE_SLOT_UPPER_HALF 31, 16  /* fields 4..7: the odd rate */
+#define CEDAR_RATE_SLOT_LOWER_HALF 15, 0   /* fields 0..3: the even rate */
+
+/* Bit 30 appears to say "front-end TX delay bypassed": the public
+ * phy_get_fetx_delay() returns 0 when it is set and 40 otherwise. */
+#define CEDAR_REG_FETX_STATUS   (CEDAR_BASE_FE2 + 0x0d0u)
+#define CEDAR_FETX_DELAY_BYPASSED (1u << 30)
+
+/* A TX timing delay, most likely in sample-clock ticks.  Which event
+ * it times is unverified. */
+#define CEDAR_REG_TX_DELAY_B    (CEDAR_BASE_FE2 + 0x0f0u)
+#define CEDAR_TX_DELAY_B_TICKS    8, 0
+
+/* ------------------------------------------------------------------ */
+/* FE: digital TX gain, TX/RX force                                    */
+/* ------------------------------------------------------------------ */
+
+/* [25:18]: where in the gain memory the TX entries start. */
+#define CEDAR_REG_TX_GAIN_BASE  (CEDAR_BASE_FE + 0x000u)
+#define CEDAR_TX_GAIN_BASE_ADDR   25, 18
+/* Digital TX gain of the eight gain slots, one signed byte each in
+ * 0.25 dB, slot 0 (resp. 4) in the low byte. */
+#define CEDAR_REG_TX_DGAIN_0_3  (CEDAR_BASE_FE + 0x004u)
+#define CEDAR_REG_TX_DGAIN_4_7  (CEDAR_BASE_FE + 0x008u)
+/* [11:8] appear to be two "force off" pairs that park the transmitter
+ * and the receiver.  Which bit does what is unverified. */
+#define CEDAR_REG_TXRX_FORCE    (CEDAR_BASE_FE + 0x0a0u)
+#define CEDAR_TXRX_FORCE_OFF      11, 8
+
+/* ------------------------------------------------------------------ */
+/* Frequency memory and channel-switch sequencer                       */
+/* ------------------------------------------------------------------ */
+
+/* Frequency memory data at the selected address. */
+#define CEDAR_REG_FREQ_MEM_RDATA (CEDAR_BASE_SEQ + 0x0c0u)
+#define CEDAR_REG_FREQ_MEM_WDATA (CEDAR_BASE_SEQ + 0x148u)
+
+/* Sequencer control word.  The sequencer replays a fixed list of
+ * internal I2C writes that retunes the radio. */
+#define CEDAR_REG_SEQ_CTRL      (CEDAR_BASE_SEQ + 0x0c4u)
+/* [7:0] has two uses: the frequency memory address (word 0..254), and
+ * the channel command, which is twice the channel code. */
+#define CEDAR_SEQ_ADDR            7, 0
+#define CEDAR_SEQ_START           8, 8    /* run the sequence once */
+#define CEDAR_SEQ_MEM_STROBE      9, 9    /* frequency memory write strobe */
+/* Two 4-bit fields, our best guess sequencer timing (settle or
+ * inter-step delays) for baseband-triggered switches; unverified. */
+#define CEDAR_SEQ_TIMING_A        19, 16
+#define CEDAR_SEQ_TIMING_B        23, 20
+#define CEDAR_SEQ_HW_INHIBIT      25, 25  /* baseband may not trigger */
+/* Where each step takes its data byte from. */
+#define CEDAR_SEQ_MODE            28, 27
+#define CEDAR_SEQ_MODE_MEMORY     0u      /* straight from the frequency
+                                             memory record (normal) */
+#define CEDAR_SEQ_MODE_WIFI       2u      /* from the channel data
+                                             registers */
+#define CEDAR_SEQ_DONE            31, 31  /* sequence finished */
+
+/* Channel data registers: byte i is what step i of the sequence writes
+ * in Wi-Fi mode.  Twenty bytes, little-endian, four per register. */
+#define CEDAR_REG_CHAN_DATA(n)  (CEDAR_BASE_SEQ + 0x130u + 4u * (n))
+/* Byte 1 is the step that writes the VCO tuning-capacitor code. */
+#define CEDAR_CHAN_DATA0_VCO_CAP  15, 8
+
+/* Bit 31: a hardware-triggered switch is in progress. */
+#define CEDAR_REG_SEQ_STATUS    (CEDAR_BASE_SEQ + 0x168u)
+#define CEDAR_SEQ_BUSY            31, 31
+
+/* ------------------------------------------------------------------ */
+/* Bluetooth baseband                                                  */
+/* ------------------------------------------------------------------ */
+
+/* Appears to be a Bluetooth inter-frame-space timing value that
+ * compensates the front-end TX delay; its unit is unknown. */
+#define CEDAR_REG_BT_IFS        (CEDAR_BASE_BT + 0x03cu)
+#define CEDAR_BT_IFS_TIMING       20, 11
+
+/* ------------------------------------------------------------------ */
+/* Receiver digital front end                                          */
+/* ------------------------------------------------------------------ */
+
+/* Noise floor the receiver assumes: signed 10 bits in 0.25 dBm.  Bit 4
+ * most likely selects this software value over the hardware's own
+ * running estimate. */
+#define CEDAR_REG_NOISE_FLOOR   (CEDAR_BASE_RXFE + 0x018u)
+#define CEDAR_NOISE_FLOOR_VALUE   14, 5
+#define CEDAR_NOISE_FLOOR_USE_SW  4, 4
+
+/* [23:16] appears to be a detection threshold, our best guess dB above
+ * the noise floor needed to start packet detection. */
+#define CEDAR_REG_AGC_DETECT    (CEDAR_BASE_RXFE + 0x01cu)
+#define CEDAR_AGC_DETECT_THRESHOLD 23, 16
+/* AGC run mode: 1 running, 0 stopped (most likely). */
+#define CEDAR_REG_AGC_MODE      (CEDAR_BASE_RXFE + 0x030u)
+#define CEDAR_AGC_MODE_RUN        5, 4
+/* Bit 26 is set on both the disable and the enable path and never
+ * cleared by software.  Our best guess is a restart or "reload" request
+ * that the hardware clears itself; unverified. */
+#define CEDAR_REG_AGC_RESTART   (CEDAR_BASE_RXFE + 0x038u)
+#define CEDAR_AGC_RESTART_REQ     26, 26
+/* A signed level in the same bit position as the detection threshold.
+ * Purpose unknown; see cedar_hw_freq_switch_on(). */
+#define CEDAR_REG_AGC_LEVEL     (CEDAR_BASE_RXFE + 0x07cu)
+#define CEDAR_AGC_LEVEL_VALUE     23, 16
+/* Bit 0 appears to hold the AGC, parking the receiver. */
+#define CEDAR_REG_AGC_HOLD      (CEDAR_BASE_RXFE + 0x080u)
+#define CEDAR_AGC_HOLD_BIT        0, 0
+
+/* RX gain (RSSI) offsets, one signed byte each, for what appear to be
+ * three receivers: OFDM, 802.11b (unverified) and Bluetooth. */
+#define CEDAR_REG_RX_OFFSET_OFDM (CEDAR_BASE_RXFE + 0x02cu)
+#define CEDAR_RX_OFFSET_OFDM_VALUE 7, 0
+#define CEDAR_REG_RX_OFFSET_11B (CEDAR_BASE_RXFE + 0x0a0u)
+#define CEDAR_RX_OFFSET_11B_VALUE 31, 24
+#define CEDAR_REG_RX_OFFSET_BT  (CEDAR_BASE_RXFE + 0x0d0u)
+#define CEDAR_RX_OFFSET_BT_VALUE  16, 9
+
+/* Most likely the digital TX pulse-shaping filter select. */
+#define CEDAR_REG_TX_FILTER     (CEDAR_BASE_RXFE + 0x400u)
+#define CEDAR_TX_FILTER_SELECT    14, 13
+#define CEDAR_TX_FILTER_NORMAL    3u
+#define CEDAR_TX_FILTER_CH14      1u      /* narrower, for channel 14 */
+
+/* 0 in 20 MHz, 3 in any 40 MHz configuration; our best guess is one
+ * enable per 20 MHz half. */
+#define CEDAR_REG_RX_HALVES     (CEDAR_BASE_RXFE + 0x450u)
+#define CEDAR_RX_HALVES_ENABLE    3, 2
+#define CEDAR_RX_HALVES_20MHZ     0u
+#define CEDAR_RX_HALVES_40MHZ     3u
+
+/* ------------------------------------------------------------------ */
+/* OFDM receiver (NRX)                                                 */
+/* ------------------------------------------------------------------ */
+
+/* Bit 0: the primary 20 MHz channel is the upper half of the 40 MHz
+ * channel (set when the secondary is below). */
+#define CEDAR_REG_NRX_PRIMARY   (CEDAR_BASE_NRX + 0x00cu)
+#define CEDAR_NRX_PRIMARY_UPPER   0, 0
+
+/* Ratio of the 80 MHz sample clock to the carrier frequency, in fixed
+ * point with FRAC_BITS fraction bits; see cedar_spur.c. */
+#define CEDAR_REG_NRX_CLOCK_RATIO (CEDAR_BASE_NRX + 0x048u)
+#define CEDAR_NRX_CLOCK_RATIO_VALUE 23, 0
+#define CEDAR_NRX_CLOCK_RATIO_FRAC_BITS 28, 24
+
+/* ------------------------------------------------------------------ */
+/* Baseband top (BB)                                                   */
+/* ------------------------------------------------------------------ */
+
+#define CEDAR_REG_BB_TOP        (CEDAR_BASE_BB + 0x000u)
+/* Receiver: 20 MHz signal centred inside the 40 MHz digital path (the
+ * bit the ROM's rom_bb_rx_ht20_cen_bcov_en writes). */
+#define CEDAR_BB_TOP_RX_HT20_CENTRED 6, 6
+/* A TX timing value of the same family as the two TX delays. */
+#define CEDAR_BB_TOP_TX_TIMING    28, 23
+
+/* Bit 29 appears to say that the Bluetooth baseband currently drives
+ * channel selection.  Always 0 in a Wi-Fi-only image. */
+#define CEDAR_REG_BB_OWNER      (CEDAR_BASE_BB + 0x008u)
+#define CEDAR_BB_OWNER_BT         29, 29
+
+/* Spur notch slots: [12:0] the spur frequency as a signed fraction of
+ * the 40 MHz sample rate, bit 13 the enable.  Slot 0 has the same
+ * layout and is never used; slots 1..3 belong to the three board
+ * descriptors. */
+#define CEDAR_REG_NOTCH(k)      (CEDAR_BASE_BB + 0x014u + 4u * (k))
+#define CEDAR_NOTCH_ENABLE        13, 13
+
+/* A TX timing delay, most likely in sample-clock ticks. */
+#define CEDAR_REG_TX_DELAY_A    (CEDAR_BASE_BB + 0x030u)
+#define CEDAR_TX_DELAY_A_TICKS    9, 0
+
+/* ------------------------------------------------------------------ */
+/* MAC block                                                           */
+/* ------------------------------------------------------------------ */
+
+/* Most likely a free-running microsecond counter. */
+#define CEDAR_REG_MAC_USEC_TIMER (CEDAR_BASE_MAC + 0xc00u)
+/* Bit 27 appears to be the MAC/transmit side of "20 MHz frame centred
+ * in a 40 MHz clocked baseband". */
+#define CEDAR_REG_MAC_BW        (CEDAR_BASE_MAC + 0xc6cu)
+#define CEDAR_MAC_BW_TX_HT20_CENTRED 27, 27
+
+/* ------------------------------------------------------------------ */
+/* Internal I2C: analogue blocks                                       */
+/* ------------------------------------------------------------------ */
+
+/* "Block" is the device address of one analogue macro, "host" the
+ * internal bus master that reaches it.  The roles are inferred from
+ * what is written to them. */
+#define CEDAR_I2C_SYNTH        0x62u  /* RF synthesiser: VCO, its
+                                         calibration and tracking */
+#define CEDAR_I2C_SYNTH_HOST   1u
+#define CEDAR_I2C_BBFILT       0x67u  /* baseband analogue: TX and RX
+                                         channel filters */
+#define CEDAR_I2C_BBFILT_HOST  1u
+#define CEDAR_I2C_TXRF         0x6bu  /* RF transmitter: PA driver and PA */
+#define CEDAR_I2C_TXRF_HOST    2u
+
+/* ------------------------------------------------------------------ */
+/* Access helpers                                                      */
+/* ------------------------------------------------------------------ */
 
 /* Mask covering bits msb..lsb. */
 static inline uint32_t cedar_field_mask(unsigned msb, unsigned lsb)
@@ -71,7 +304,17 @@ static inline uint32_t cedar_field_mask(unsigned msb, unsigned lsb)
     return (0xffffffffu >> (31u - msb)) & (0xffffffffu << lsb);
 }
 
-/* R[msb:lsb] <- v: one read, one write, always. */
+/*
+ * Replace one bit field and keep the rest of the register.
+ *
+ * Always exactly one read (the DPORT-safe one) followed by one store,
+ * even when the value does not change: the sequence of bus accesses is
+ * part of the behaviour this code reproduces, and it is what a
+ * register-trace comparison checks.  A value wider than the field is
+ * cut to the
+ * field, so a negative number lands as two's complement of the field
+ * width.
+ */
 static inline void cedar_reg_set_field(uint32_t addr, unsigned msb,
                                        unsigned lsb, uint32_t v)
 {
@@ -81,7 +324,7 @@ static inline void cedar_reg_set_field(uint32_t addr, unsigned msb,
     cedar_hal_reg_write(addr, (old & ~mask) | ((v << lsb) & mask));
 }
 
-/* One read, returning R[msb:lsb]. */
+/* One read, returning the field shifted down to bit 0. */
 static inline uint32_t cedar_reg_get_field(uint32_t addr, unsigned msb,
                                            unsigned lsb)
 {
