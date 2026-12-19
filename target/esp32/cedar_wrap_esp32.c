@@ -31,7 +31,8 @@ static struct cedar_phy *state_begin(const struct cedar_orig_map *map)
     return &wrap_state;
 }
 
-/* spec/channel_change.md section 1 */
+/* spec/channel_change.md section 1; the only wrapper whose portable
+ * entry point can change state, so the only one that exports */
 void __wrap_chip_v7_set_chan_nomac(uint8_t channel, uint8_t bw_cfg)
 {
     const struct cedar_orig_map *map = cedar_shim_orig_map();
@@ -60,12 +61,12 @@ void __wrap_phy_dis_hw_set_freq(void)
 }
 
 /* spec/channel_change.md section 6, on; reads the "keep hardware
- * switching off" flag, so it goes through the state */
+ * switching off" flag, so it imports the state.  It changes none, and
+ * so does not export: an export writes back everything it covers and
+ * could undo a change the original made in between. */
 void __wrap_phy_en_hw_set_freq(void)
 {
-    const struct cedar_orig_map *map = cedar_shim_orig_map();
-    struct cedar_phy *phy = state_begin(map);
+    struct cedar_phy *phy = state_begin(cedar_shim_orig_map());
 
     cedar_hw_freq_switch_on(phy);
-    cedar_hybrid_export(phy, map);
 }

@@ -19,7 +19,8 @@ uint32_t phy_enter_critical(void);
 void phy_exit_critical(uint32_t level);
 int phy_printf(const char *format, ...);
 /* ESP-IDF declares the result as an enumeration whose values are the
- * crystal frequency in MHz; it is taken as int here. */
+ * crystal frequency in MHz; the spec has it declared as int, which
+ * has the same size and calling convention on this target. */
 int rtc_get_xtal(void);
 
 /* The ROM function table: 106 function pointers, indexed by entry
@@ -145,8 +146,6 @@ int cedar_hal_rtc_get_xtal(void)
 
 void cedar_hal_log(const char *msg)
 {
-    /* SPEC-GAP: spec/hybrid_link.md says the message is passed as a
-     * "%s" argument but not whether the format carries anything else
-     * (a line end, for instance).  The format is exactly "%s". */
+    /* The format is exactly "%s", as the spec requires. */
     (void)phy_printf("%s", msg);
 }
