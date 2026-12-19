@@ -14,7 +14,8 @@ survey of the original library and the planned order of work.
 - `analysis/`: scripts that unpack and examine the original library.
   Their output goes to `build/` and is never committed.
 - `spec/`: written specifications of what the PHY does: registers,
-  sequences, algorithms, external interfaces. (Not started.)
+  sequences, algorithms, external interfaces. Start with
+  `spec/interface.md`.
 - `src/`: the implementation, written from `spec/` only. (Not started.)
 
 The analysis scripts read the original library from an ESP-IDF checkout;
@@ -34,8 +35,9 @@ that it can carry whatever licence its authors choose.
 3. **Implementation is written from `spec/` alone**, by someone (or an
    agent session) that has not read the disassembly, with its own
    structure and its own internal names.
-4. **Interface facts are allowed everywhere.** Symbol names that ESP-IDF's
-   open sources, public headers or ROM linker scripts already use, call
+4. **Interface facts are allowed everywhere.** Symbol names that open sources
+   (ESP-IDF, CedarMAC), public headers or ROM linker scripts already use,
+   or that another binary in the image imports, call
    signatures, data layouts shared with other binaries and hardware
    register addresses are needed for interoperability and are recorded as
    facts. Internal names from the original (private functions, variables,
