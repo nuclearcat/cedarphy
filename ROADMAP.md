@@ -172,8 +172,14 @@ state. The comparison found and fixed several spec errors on the way.
 Not covered by that comparison: the ROM retune path (needs floating
 point in the interpreter), RX sensitivity, channel arguments outside
 1..14, and anything about real hardware: the register model is our own.
-Next: the link scaffold and hybrid shim to build `src/` for the target
-beside the original. Nothing has been checked against hardware.
+The hybrid build exists: `idf/cedarphy/` is an ESP-IDF component that
+links `src/` and `target/esp32/` beside the original and redirects the
+five M1 entry points (`spec/hybrid_link.md`). `tests/idf_app/` builds
+with it for esp32; it has not been run.
+
+Next, with the boards: run `tests/idf_app`, then the M0 pair (one board
+transmits a known frame, a stock board in monitor mode receives it)
+with and without cedarphy. Without the boards: the M2 specs. Nothing has been checked against hardware.
 
 ## 5. Phases
 
