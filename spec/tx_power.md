@@ -372,9 +372,11 @@ the table these registers form (**Likely**).
   slots 8..15 select something other than the eight gain bytes, for
   instance "same as the long-guard-interval rate"; unverified.
 - Step 2, long range: 0x3ff4504c `[31:16]` is rate 9 and 0x3ff45050
-  `[15:0]` is rate 10. **Guess**: in long-range mode the hardware
-  reports the two long-range rates under these codes, and they are
-  sent at the 802.11b power (slot 7).
+  `[15:0]` is rate 10. **Likely**: in long-range mode the hardware
+  uses these two codes for the two long-range rates, and they are
+  sent at the 802.11b power (slot 7). The library's power tracking
+  makes the same assumption: with long range on it books rate codes 9
+  and 10 under class 16.
 
 ## 7. Apply the gain table
 

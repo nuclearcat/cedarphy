@@ -44,6 +44,41 @@ address in the reference ELF.
 | 184 | int8_t | tracking: correction power | tx power 7 |
 | 188 | uint16_t[2] | calibrated analogue gain: PA code, baseband gain | tx power 5 |
 
+
+**Meaning (not normative).** This block is **Likely** everything the
+library must not lose across modem sleep and wants to get back from
+stored calibration data: results of the init-time calibrations plus
+the few run-time settings that describe the radio's current state.
+
+- Offset 0, the flags: **Likely** one bit per calibration step that
+  has been completed. Bits seen besides bit 4 (none of them is
+  normative yet): bit 3 = frequency memory reloaded from stored data;
+  bit 13 = hardware channel sequencer programmed; bit 18 = TX
+  capacitor tuning done; bit 21 = noise floor measured; bit 22 =
+  supply voltage and temperature reference taken; bit 23 = RC filter
+  calibration done.
+- Offsets 4, 12, 52, 90, 96, 182, 184, 188: TX calibration results
+  and tracking state; see the meaning notes in `spec/tx_power.md`.
+- Offset 56, RX IQ words: **Likely** receive I/Q imbalance
+  corrections, one per baseband gain range, 11 bits each.
+- Offset 64: tuning-capacitor codes of the TX output network for four
+  groups of channels (**Likely**).
+- Offset 78: the noise floor in force, 0.25 dBm (**Likely**). Init
+  measures it on channels 1, 6 and 11 and keeps the lowest reading;
+  the periodic noise check then tracks it.
+- Offsets 81..83: the tuned channel, whether the analogue filters are
+  in 40 MHz mode, and the bandwidth configuration (**Known** from
+  use).
+- Offset 84: `F[0]` and `F[2]` are transmit filter codes for 20 and
+  40 MHz, `F[1]` and `F[3]` the receive filter codes (**Likely**;
+  `spec/bandwidth.md` section 3).
+- Offset 176: index of the last RX gain table entry (**Likely**).
+- Gaps in the table are fields no specified procedure reads yet.
+  **Likely** contents of some of them: offset 80 the raw RC
+  calibration code, offsets 88..89 the Bluetooth filter codes, offset
+  178 the smoothed noise estimate of the periodic check, offset 192
+  the supply voltage and temperature readings taken at init.
+
 ## Board parameter block
 
 94 bytes at 0x3ffb01a8, filled from init data (`spec/init_data.md`).
@@ -70,6 +105,12 @@ Fields specified so far:
 | 66, 68, 70 | same | spur source 2 |
 | 72, 74, 76 | same | spur source 3 |
 
+
+**Meaning (not normative).** A parsed, resolved copy of the init data:
+the crystal selector is already 0..2 and the big-endian spur fields
+are host-order words (**Known** from `spec/init_data.md`). Field
+meanings are in the table added to `spec/init_data.md`.
+
 ## RX DC tables
 
 | Address | Type | Meaning |
@@ -78,6 +119,26 @@ Fields specified so far:
 | 0x3ffb0218 | uint32_t[4] | baseband DC words |
 | 0x3ffb0012 | uint8_t | `n_bb` of `spec/rx_gain.md` |
 | 0x3ffb001d | uint8_t | RF gain setting for the top entries |
+
+
+**Meaning (not normative).**
+
+- The receiver has a DC offset that depends on the analogue gain in
+  use, so calibration measures a correction for every gain setting and
+  the gain table carries it along (**Likely**; standard for a
+  direct-conversion receiver).
+- An "RF DC word" packs two 9-bit corrections (in-phase in the high
+  half, quadrature in the low half, **Guess** on which is which) for
+  the RF stage; a "baseband DC word" the same for the baseband stage.
+  256 is the neutral value (**Likely**: the Bluetooth entries use 256
+  where Wi-Fi uses a measured value, `spec/rx_gain.md`).
+- Entries 9..19 by RF gain and 20..33 by channel: at the highest RF
+  gain the offset depends noticeably on the LO frequency, so it is
+  measured per channel; at lower gains one value per gain suffices
+  (**Likely**). Entries 0..8 are **Likely** the Bluetooth set.
+- `n_bb` = 22 and RF gain setting 0x5c: the top 24 table entries all
+  use the highest RF gain, 0x5c, and differ only in baseband gain
+  (**Known** from `spec/rx_gain.md`).
 
 ## Single variables
 
@@ -120,6 +181,28 @@ channel-14 maximum TX power 48, normal maximum and `Pmax` 78,
 analogue gain pair (PA code 0x5f, baseband gain 0x120), `n_bb` 22, RF gain setting
 0x5c.
 
+
+**Meaning (not normative).**
+
+- 48 = 12 dBm, 78 = 19.5 dBm (**Known** arithmetic). 78 is the
+  highest entry of the default target table, i.e. "no extra ceiling".
+- PA code 0x5f with baseband gain 0x120 is the reference point of the
+  PA gain table, gain 0 (**Known** from `spec/tx_power.md` section 9).
+- Supply-voltage offset: **Likely** 0 or negative, 0.25 dB, applied to
+  all targets when the 3.3 V rail is low.
+- User backoff: **Likely** 0.25 dB, set through a vendor API that
+  lowers all targets.
+- "Applied frequency correction" and "frequency offset": the offset is
+  what the caller asked for (units of 1/1024 MHz, **Likely**); the
+  applied value is the same converted to divider units, remembered so
+  that only the difference is added next time (**Known** from
+  `spec/synthesiser.md` section 5).
+- The three one-byte interlocks at 0x3ffb02a5..0x3ffb02a7 belong to
+  Wi-Fi/Bluetooth coexistence (**Likely**; `spec/channel_change.md`).
+- `IDX`, `GT`, `TP`: outputs of the per-channel TX gain procedure,
+  kept because the tracking loop reads them between channel changes
+  (**Likely**).
+
 ## Using this from a hybrid build
 
 The portable code keeps its own state structure. A hybrid shim copies
@@ -131,6 +214,14 @@ Copy-back must not disturb anything the entry point did not change: a
 byte that was imported and not modified is written back with exactly
 the value it had (a flag stored as 0x9c stays 0x9c). Flags the entry
 point sets or clears are written as 1 or 0.
+
+
+**Meaning (not normative).** The copy-in, run, copy-out scheme exists
+only because two implementations share one radio during the
+transition. The rule about writing back untouched bytes unchanged
+protects against the original using a "boolean" byte as a counter or
+bit set somewhere that has not been specified yet (**Guess**; no such
+case is known).
 
 ## Value ranges
 
