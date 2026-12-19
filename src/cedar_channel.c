@@ -75,8 +75,9 @@ void cedar_rom91_set_txcap_reg(uint8_t *values, uint8_t channel)
 /*
  * RX sensitivity: DELIBERATELY NOT IMPLEMENTED.
  * spec/rx_gain.md "RX sensitivity" and spec/channel_change.md 7.1 step
- * 4: unreachable in the target firmware and not specified.  This stub
- * marks where it would be called.
+ * 4: unreachable in the target firmware and not specified.  The CCA
+ * threshold correction is 0 within spec/state.md "Value ranges", so
+ * this stub is never reached there; it marks where the call would be.
  */
 static void rx_sensitivity_unspecified(struct cedar_phy *phy,
                                        int8_t correction)

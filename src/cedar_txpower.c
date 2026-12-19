@@ -41,8 +41,11 @@ static void target_per_level(struct cedar_phy *phy,
 
     cedar_hal_rom99_target_power_add_backoff(t, phy->cal.level_target,
                                              backoff);
-    t[0] = (uint8_t)(t[0] + (unsigned)phy->vdd_offset
-                     - ((unsigned)phy->user_backoff & 0xffu));
+    /* Step 3: every level, 8-bit; only the low byte of the user
+     * backoff is used. */
+    for (unsigned k = 0; k < CEDAR_NUM_LEVELS; k++)
+        t[k] = (uint8_t)(t[k] + (unsigned)phy->vdd_offset
+                         - ((unsigned)phy->user_backoff & 0xffu));
 }
 
 /* ------------------------------------------------------------------ */

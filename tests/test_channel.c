@@ -649,6 +649,27 @@ static void test_max_power(void)
     CHECK_EQ(fake_reg(0x3ff46008), 0xfcf6f6f6);
     CHECK_EQ(fake_reg(0x3ff460a0), 0);
 
+    /* section 1 step 3: offset 2 and backoff low byte 5 (the high
+     * byte is ignored) move every level by -3:
+     * T = {75, 69, 63, 57, 53, 49} */
+    fresh();
+    default_tx_setup();
+    phy.vdd_offset = 2;
+    phy.user_backoff = 0x0105;
+    cedar_set_max_tx_power(&phy, 78);
+    CHECK_EQ(phy.floor_level, 0);
+    CHECK_EQ(phy.effective_max_power, 75);
+    CHECK_EQ(phy.class_power[0], 75);
+    CHECK_EQ(phy.class_power[5], 57);
+    CHECK_EQ(phy.class_power[7], 49);
+    cedar_set_max_tx_power(&phy, 50);       /* below T[4] = 53 */
+    CHECK_EQ(phy.floor_level, 5);
+    CHECK_EQ(phy.tracking_disabled, 0);
+    CHECK_EQ(phy.effective_max_power, 49);
+    cedar_set_max_tx_power(&phy, 48);       /* below T[5] = 49, diff 1 */
+    CHECK_EQ(phy.tracking_disabled, 1);
+    CHECK_EQ(phy.effective_max_power, 41);
+
     fresh();
     default_tx_setup();
     cedar_set_max_tx_power(&phy, 60);
