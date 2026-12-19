@@ -1,7 +1,29 @@
 /*
  * cedarphy: state and entry points of the channel-change path.
  *
- * Written from the specifications under spec/ only.
+ * This is the part of an ESP32 PHY that runs when the MAC changes
+ * channel: retune the synthesiser, switch the channel width, and move
+ * every per-channel calibrated quantity to its value for the new
+ * channel.  Calibration itself and the background tracking loops are
+ * not here; their results are inputs, held in struct cedar_phy.
+ *
+ * Where to read about what:
+ *   cedar_channel.c    the sequence of a channel change, top down
+ *   cedar_agc.c        gating the receiver while the radio retunes
+ *   cedar_synth.c      synthesiser, frequency memory, sequencer
+ *   cedar_bandwidth.c  20/40 MHz, analogue filters, channel 14
+ *   cedar_spur.c       notches for board clock harmonics
+ *   cedar_txpower.c    power levels, limits, gain slots
+ *   cedar_gainmem.c    the gain memory behind RX and TX gain steps
+ *   cedar_init_data.c  board parameters from the init data
+ *   cedar_hybrid.c     sharing state with the original library
+ *   cedar_reg.h        register map; cedar_hal.h  hardware access
+ *
+ * Units used throughout: TX power in 0.25 dBm, gains in 0.25 dB, noise
+ * floor in 0.25 dBm, frequencies in MHz, channel codes in MHz above
+ * 2400.
+ *
+ * Written from the specifications in spec/.
  */
 #ifndef CEDAR_PHY_H
 #define CEDAR_PHY_H
@@ -10,156 +32,271 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#define CEDAR_INIT_DATA_LEN   128
-#define CEDAR_NUM_LEVELS      6
-#define CEDAR_NUM_CLASSES     17
-#define CEDAR_NUM_SLOTS       8
-#define CEDAR_NUM_GROUPS      3
-#define CEDAR_CHAN_DATA_LEN   20
-#define CEDAR_SRC_MAP_LEN     11
+#define CEDAR_INIT_DATA_LEN   128  /* esp_phy_init_data_t, bytes */
+#define CEDAR_NUM_LEVELS      6    /* TX power levels, 0 = highest */
+#define CEDAR_NUM_CLASSES     17   /* TX rate classes */
+#define CEDAR_NUM_SLOTS       8    /* digital TX gain slots */
+#define CEDAR_NUM_GROUPS      3    /* thirds of the band: channels 1..3,
+                                      4..8, 9..14 */
+#define CEDAR_CHAN_DATA_LEN   20   /* sequencer steps supported */
+#define CEDAR_SRC_MAP_LEN     11   /* sequencer steps used */
 
-/* One clock-harmonic source, spec/spur.md "Inputs from init data". */
+/*
+ * One interfering clock on the board whose harmonics may need a notch
+ * (spec/spur.md).  The fundamental is num/den MHz; a separate
+ * denominator allows values such as 26/3 MHz.
+ */
 struct cedar_spur_source {
     uint16_t num;
     uint8_t  den;
-    uint16_t en;
+    uint16_t en;    /* bit n-1: notch wanted on channel n (1..14);
+                       bit 14: descriptor enabled */
 };
 
-/* Board parameters, spec/init_data.md. */
+/*
+ * Board parameters: what the board designer supplies in the 128-byte
+ * init data, parsed (spec/init_data.md).
+ */
 struct cedar_board {
-    uint8_t version;
-    uint8_t xtal_sel;                       /* resolved: 0, 1 or 2 */
-    int8_t  rx_comp[CEDAR_NUM_GROUPS];      /* C[g] */
+    uint8_t version;                        /* layout version; only
+                                               copied */
+    uint8_t xtal_sel;                       /* crystal, resolved:
+                                               0 = 40, 1 = 26,
+                                               2 = 24 MHz */
+    int8_t  rx_comp[CEDAR_NUM_GROUPS];      /* receive gain correction
+                                               per third of the band;
+                                               most likely 0.25 dB */
+    /* A second and a third correction.  Purpose unknown; not used on
+     * the channel path. */
     int8_t  rx_comp_second[CEDAR_NUM_GROUPS];
     int8_t  rx_comp_third[CEDAR_NUM_GROUPS];
-    int8_t  bt_rx_offset[CEDAR_NUM_GROUPS]; /* B[g] */
-    uint8_t target_power[CEDAR_NUM_LEVELS];
-    uint8_t rate_level[8];                  /* R[0..7] */
-    uint8_t dsss_override_en;
-    uint8_t dsss_override[2];
-    uint8_t limit_mode;
-    uint8_t limit_20_first[14];             /* "a", channels 1..14 */
-    uint8_t limit_20_second[14];            /* "c", channels 1..14 */
-    uint8_t limit_40_first[5];              /* "w" */
-    uint8_t limit_40_second[4];             /* "h" */
-    uint8_t pwdet_option;
+    int8_t  bt_rx_offset[CEDAR_NUM_GROUPS]; /* extra offset for
+                                               Bluetooth reception */
+    uint8_t target_power[CEDAR_NUM_LEVELS]; /* target of each level,
+                                               0.25 dBm, highest first */
+    uint8_t rate_level[8];                  /* level used by MCS0..7 */
+    uint8_t dsss_override_en;               /* 802.11b has its own level */
+    uint8_t dsss_override[2];               /* that level; only [0] is
+                                               used */
+    uint8_t limit_mode;                     /* regulatory tables: 0 none,
+                                               2 nibbles, 3 bytes */
+    /* Regulatory limit tables; the two formats are described in
+     * cedar_txpower.c.  The 20 MHz tables are per channel 1..14. */
+    uint8_t limit_20_first[14];
+    uint8_t limit_20_second[14];
+    uint8_t limit_40_first[5];
+    uint8_t limit_40_second[4];
+    uint8_t pwdet_option;                   /* a power detector option
+                                               for the tracking loop */
     struct cedar_spur_source spur[3];
+    /* Forced crystal correction: enable and value.  Applied at init,
+     * not on the channel path. */
     uint8_t force_freq_offset_en;
     int8_t  force_freq_offset;
 };
 
-/* Values produced by calibration at init (spec/state.md, "Saved
- * calibration block"); the layout here is our own. */
+/*
+ * What initialisation and calibration leave behind, plus the few
+ * run-time settings that describe the radio's current state.  The
+ * original library keeps these in one block that it saves across modem
+ * sleep and stores as calibration data (spec/state.md, "Saved
+ * calibration block"); the layout here is our own.  What each field
+ * holds is inferred from how it is used.
+ */
 struct cedar_cal {
-    uint32_t done_flags;
-    int16_t  backoff_anchor[4];
-    uint16_t tx_dc[5][4];
-    uint16_t tx_iq[2];
-    uint16_t rx_iq[4];
-    uint8_t  tx_cap[12];
-    int16_t  rx_noise;
-    int8_t   channel;
-    uint8_t  ht40;
-    int8_t   bw_cfg;
-    uint8_t  filter_cap[4];                 /* F[0..3] */
-    uint8_t  level_target[CEDAR_NUM_LEVELS];
-    int8_t   tx_atten[4][CEDAR_NUM_LEVELS]; /* anchor x level */
-    uint8_t  rx_gain_max;
-    int16_t  track_atten;
-    int8_t   track_power;
+    uint32_t done_flags;                    /* one bit per completed
+                                               calibration step */
+    int16_t  backoff_anchor[4];             /* reduction of all targets
+                                               at channels 1, 6, 11, 14;
+                                               0.25 dB, low byte used */
+    uint16_t tx_dc[5][4];                   /* TX carrier-leak (DC)
+                                               corrections: four 9-bit
+                                               words per baseband gain
+                                               index */
+    uint16_t tx_iq[2];                      /* TX I/Q corrections: [0]
+                                               for gain index 0..3, [1]
+                                               for index 4 */
+    uint16_t rx_iq[4];                      /* RX I/Q corrections by
+                                               baseband stage count,
+                                               11 bits */
+    uint8_t  tx_cap[12];                    /* TX output network tuning
+                                               capacitors: 4 channel
+                                               groups x 3 codes */
+    int16_t  rx_noise;                      /* noise floor in force,
+                                               0.25 dBm */
+    int8_t   channel;                       /* channel tuned to, 1..14 */
+    uint8_t  ht40;                          /* "40 MHz mode" flag */
+    int8_t   bw_cfg;                        /* bandwidth configuration
+                                               applied, 0..3 */
+    uint8_t  filter_cap[4];                 /* channel filter capacitor
+                                               codes: TX and RX for
+                                               20 MHz, TX and RX for
+                                               40 MHz */
+    uint8_t  level_target[CEDAR_NUM_LEVELS]; /* the targets calibration
+                                                was made for, 0.25 dBm */
+    int8_t   tx_atten[4][CEDAR_NUM_LEVELS]; /* digital attenuation that
+                                               meets each level's
+                                               target: anchor channel x
+                                               level, 0.25 dB */
+    uint8_t  rx_gain_max;                   /* index of the last RX gain
+                                               table entry */
+    int16_t  track_atten;                   /* accumulated attenuation
+                                               correction, 0.25 dB */
+    int8_t   track_power;                   /* correction accumulated by
+                                               closed-loop power
+                                               tracking, 0.25 dB */
+    /* Analogue TX gain at which calibration was done: PA code and
+     * baseband amplifier gain code. */
     uint16_t cal_pa_code;
     uint16_t cal_bb_gain;
 };
 
+/* The frequency memory holds a calibrated record for every channel;
+ * while this is clear, tuning goes through the slow ROM routine. */
 #define CEDAR_CAL_FLAG_SYNTH_DATA  (1u << 4)
 
 struct cedar_phy {
     struct cedar_board board;
     struct cedar_cal   cal;
 
-    /* RX DC tables, spec/state.md and spec/rx_gain.md */
-    uint32_t rf_dc[34];
-    uint32_t bb_dc[4];
-    uint8_t  rx_bb_entries;                 /* n_bb */
-    uint8_t  rx_top_rf_gain;                /* rf */
+    /* Receive DC-offset corrections (spec/state.md, spec/rx_gain.md).
+     * A word holds two 9-bit corrections. */
+    uint32_t rf_dc[34];                     /* RF stage: entries 9..19
+                                               per RF gain, 20..33 per
+                                               channel 1..14 */
+    uint32_t bb_dc[4];                      /* baseband stage, by stage
+                                               count */
+    uint8_t  rx_bb_entries;                 /* top-of-table entries at
+                                               the highest RF gain,
+                                               minus 2; default 22 */
+    uint8_t  rx_top_rf_gain;                /* that RF gain setting;
+                                               default 0x5c */
 
-    /* TX power, spec/tx_power.md */
-    int8_t   ch14_max_power;
-    int8_t   normal_max_power;
-    int8_t   max_power;                     /* Pmax */
-    int8_t   effective_max_power;
+    /* TX power (spec/tx_power.md); powers in 0.25 dBm */
+    int8_t   ch14_max_power;                /* ceiling on channel 14 */
+    int8_t   normal_max_power;              /* ceiling elsewhere */
+    int8_t   max_power;                     /* ceiling in force */
+    int8_t   effective_max_power;           /* ceiling achieved, for
+                                               reporting */
+    /* Analogue TX gain in use: PA code and baseband gain code. */
     uint16_t cur_pa_code;
     uint16_t cur_bb_gain;
-    uint8_t  floor_level;                   /* M */
-    int16_t  user_backoff;
-    int8_t   vdd_offset;
-    uint8_t  class_level[CEDAR_NUM_CLASSES];  /* IDX */
-    int8_t   slot_gain[CEDAR_NUM_SLOTS];      /* GT */
-    uint8_t  class_power[CEDAR_NUM_CLASSES];  /* TP */
-    bool     long_range;
-    bool     gain_forced;
+    uint8_t  floor_level;                   /* highest-power level the
+                                               ceiling still allows */
+    int16_t  user_backoff;                  /* lowers all targets;
+                                               0.25 dB, low byte used */
+    int8_t   vdd_offset;                    /* supply-voltage offset to
+                                               all targets, 0.25 dB */
+    uint8_t  class_level[CEDAR_NUM_CLASSES];  /* level (slot) per rate
+                                                 class */
+    int8_t   slot_gain[CEDAR_NUM_SLOTS];      /* gain per slot before
+                                                 the analogue split,
+                                                 0.25 dB */
+    uint8_t  class_power[CEDAR_NUM_CLASSES];  /* target power per rate
+                                                 class */
+    bool     long_range;                    /* vendor low-rate mode on */
+    bool     gain_forced;                   /* gain registers frozen */
     /* The next three, and sw_retune_active below, are flags that a
-     * hybrid build copies back to the original.  They are kept as the
-     * byte imported so that an untouched flag goes back unchanged
-     * (spec/state.md, copy-back rule); the code writes 1 or 0. */
-    uint8_t  tracking_disabled;
-    uint8_t  limit_changed;
-    uint8_t  skip_power_detect_once;
+     * hybrid build copies back to the original library.  They are kept
+     * as the byte imported so that an untouched flag goes back
+     * unchanged (spec/state.md, copy-back rule); the code writes 1 or
+     * 0. */
+    uint8_t  tracking_disabled;             /* closed-loop power
+                                               tracking is off */
+    uint8_t  limit_changed;                 /* the ceiling was set; for
+                                               the tracking loop */
+    uint8_t  skip_power_detect_once;        /* tracking must discard one
+                                               detector sample */
 
     /* Receiver */
-    int8_t   cca_correction;
+    int8_t   cca_correction;                /* CCA threshold correction;
+                                               always 0 here */
 
-    /* Channel-change control, spec/channel_change.md */
-    bool     ch14_filter_en;
+    /* Channel-change control (spec/channel_change.md) */
+    bool     ch14_filter_en;                /* channel-14 filter
+                                               handling is active */
+    /* Both set: the PHY is waking from sleep and the hardware tables
+     * are still valid. */
     bool     reentry;
     bool     initialised;
+    /* Coexistence interlocks set by Bluetooth-side code: do not
+     * re-enable hardware switching; the radio is pinned to the Wi-Fi
+     * channel.  See cedar_synth.c. */
     bool     keep_hw_switch_off;
     bool     hold_wifi_channel;
-    uint8_t  sw_retune_active;
+    uint8_t  sw_retune_active;              /* a software retune is
+                                               stepping the sequencer */
 
-    /* Synthesiser, spec/synthesiser.md */
-    int16_t  freq_offset;
-    int16_t  freq_corr_applied;
-    bool     wifi_channels_only;
-    uint8_t  chan_data[CEDAR_CHAN_DATA_LEN];  /* D */
-    uint8_t  chan_src_map[CEDAR_SRC_MAP_LEN]; /* S */
+    /* Synthesiser (spec/synthesiser.md) */
+    int16_t  freq_offset;                   /* crystal correction asked
+                                               for, 1/1024 MHz at the
+                                               carrier */
+    int16_t  freq_corr_applied;             /* the same in divider
+                                               units, as already folded
+                                               into the frequency memory */
+    bool     wifi_channels_only;            /* only the 14 Wi-Fi records
+                                               of the frequency memory
+                                               are maintained */
+    uint8_t  chan_data[CEDAR_CHAN_DATA_LEN];  /* image of the channel
+                                                 data registers: byte i
+                                                 is what sequencer step
+                                                 i writes */
+    uint8_t  chan_src_map[CEDAR_SRC_MAP_LEN]; /* where each step's byte
+                                                 comes from: 0..15 a
+                                                 constant, 16..27 a
+                                                 frequency memory byte */
 };
+
+/*
+ * Entry points.  Functions named cedar_romN_ are replacements for
+ * entry N of the ROM function table (spec/rom_table.md); they have the
+ * table entry's signature, with the state pointer added in front where
+ * state is needed.
+ */
 
 /* Zero the state and set the non-zero initial values of spec/state.md. */
 void cedar_phy_reset(struct cedar_phy *phy);
 
-/* spec/init_data.md */
+/* Parse the 128-byte init data into phy->board (spec/init_data.md). */
 void cedar_parse_init_data(struct cedar_phy *phy, const uint8_t *init_data);
 
-/* spec/channel_change.md section 1 (chip_v7_set_chan_nomac) */
+/* Change channel: channel 1..14, bandwidth configuration 0..3 or 4 and
+ * up for "keep" (spec/channel_change.md section 1,
+ * chip_v7_set_chan_nomac). */
 void cedar_set_channel(struct cedar_phy *phy, uint8_t channel,
                        uint8_t bw_cfg);
-/* section 2; also ROM-table entries 0 and 2 / 1 and 3 */
+/* Receiver gating (section 2); also ROM-table entries 0 and 2 / 1 and
+ * 3. */
 void cedar_agc_disable(void);
 void cedar_agc_enable(void);
 void cedar_rom0_phy_disable_agc(void);
 void cedar_rom1_phy_enable_agc(void);
 void cedar_rom2_disable_agc(void);
 void cedar_rom3_enable_agc(void);
-/* section 6 (phy_dis_hw_set_freq / phy_en_hw_set_freq) */
+/* Stop and allow hardware-triggered retunes (section 6,
+ * phy_dis_hw_set_freq / phy_en_hw_set_freq). */
 void cedar_hw_freq_switch_off(void);
 void cedar_hw_freq_switch_on(struct cedar_phy *phy);
-/* sections 4 and 5 */
+/* Retune (sections 4 and 5).  Channel 1..14, or channel code in MHz
+ * above 2400; frequency offset in 1/1024 MHz; returns MHz. */
 uint16_t cedar_synth_retune(struct cedar_phy *phy, int8_t channel,
                             uint8_t xtal_sel, int16_t freq_offset);
 void cedar_synth_sw_retune(struct cedar_phy *phy, uint8_t code,
                            int16_t freq_offset, uint8_t xtal_sel);
-/* sections 7, 7.2, 8, 9 */
+/* Per-channel settings, RX gain offset, baseband reset, channel-14
+ * filter (sections 7, 7.2, 8, 9). */
 void cedar_channel_settings(struct cedar_phy *phy, int8_t channel);
 void cedar_rx_gain_compensate(struct cedar_phy *phy, int8_t offset);
 void cedar_bb_reset(void);
 void cedar_ch14_filter(struct cedar_phy *phy, bool on);
-/* sections 7.1, 7.3, 7.4: ROM-table entries 33, 91, 90 */
+/* Noise floor (0.25 dBm), TX output network capacitors, interpolation
+ * between calibration channels (sections 7.1, 7.3, 7.4: ROM-table
+ * entries 33, 91, 90). */
 void cedar_rom33_set_noise_floor(struct cedar_phy *phy, int16_t noise);
 void cedar_rom91_set_txcap_reg(uint8_t *values, uint8_t channel);
 int8_t cedar_rom90_chan_interp(int8_t *anchors, uint8_t channel);
 
-/* spec/synthesiser.md */
+/* Frequency memory and synthesiser helpers (spec/synthesiser.md). */
 void cedar_freq_mem_select(uint8_t addr);
 uint32_t cedar_freq_mem_read(uint8_t addr);
 void cedar_freq_mem_store(uint32_t value);
@@ -171,20 +308,22 @@ int cedar_synth_cap_correct(uint8_t code, bool wifi_channel,
 void cedar_synth_freq_correct(struct cedar_phy *phy, int16_t freq_offset,
                               uint8_t xtal_sel);
 
-/* spec/bandwidth.md */
+/* Channel width (spec/bandwidth.md); ROM-table entries 28 and 29. */
 void cedar_bw_apply(struct cedar_phy *phy, int8_t cfg);
 void cedar_bw_analog_filter(struct cedar_phy *phy, bool ht40);
 void cedar_bw_tx_delay(bool ht40);
 void cedar_rom28_bss_cbw40_dig(int on);
 void cedar_rom29_cbw2040_cfg(bool on);
 
-/* spec/spur.md: ROM-table entry 25 */
+/* Spur notches (spec/spur.md); ROM-table entry 25.  Frequencies in
+ * MHz, the harmonic offset in 0.1 MHz. */
 int cedar_rom25_spur_coef_cfg(struct cedar_phy *phy, int8_t channel,
                               uint16_t freq_mhz, int8_t bw_cfg);
 int cedar_spur_harmonic_offset(uint16_t freq_mhz, int half_bw_mhz,
                                uint16_t num, uint8_t den);
 
-/* spec/tx_power.md */
+/* TX power (spec/tx_power.md); ROM-table entries 13 and 67.  Powers in
+ * 0.25 dBm, gains in 0.25 dB. */
 void cedar_set_max_tx_power(struct cedar_phy *phy, int8_t power);
 int cedar_tx_digital_gain(struct cedar_phy *phy, int8_t channel);
 void cedar_tx_slot_select_normal(struct cedar_phy *phy);
@@ -197,7 +336,7 @@ void cedar_rom13_write_gain_mem(uint32_t word_a, uint32_t word_b,
                                 uint8_t addr);
 uint8_t cedar_rom67_txbbgain_to_index(uint16_t bb_gain);
 
-/* spec/rx_gain.md "Rewrite on channel change" */
+/* Per-channel rewrite of the top RX gain entries (spec/rx_gain.md). */
 void cedar_rx_gain_rewrite_top(struct cedar_phy *phy);
 
 #endif /* CEDAR_PHY_H */
