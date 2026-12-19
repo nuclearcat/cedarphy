@@ -73,6 +73,17 @@ Run from the repository root. Each step reads the previous step's output.
      many functions and bytes are reachable, which table entries, I2C
      blocks and outside functions are involved.
 
+6. `analysis/ghidra.sh import`, then `analysis/ghidra.sh decomp [name...]`
+   (optional)
+   - imports the reference ELF into a Ghidra project under
+     `build/ghidra/` (Xtensa, with the debug info) and writes
+     decompiled C per function to `build/ghidra/decomp/`;
+   - literal-pool references in the output are replaced by their values;
+   - used as a second reading next to the disassembly. Tested with
+     Ghidra 12.2, which needs JDK 25; set `GHIDRA_HOME` and, in Ghidra's
+     `support/launch.properties`, `JAVA_HOME_OVERRIDE` if the system
+     Java is older.
+
 Interactive inspection uses the same ELF: `xtensa-esp32-elf-gdb
 build/ref/esp32/libphy.elf` with `info functions`, `ptype /o struct
 ...`, `info scope <function>`, `disassemble /s`.
