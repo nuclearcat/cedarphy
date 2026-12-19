@@ -61,7 +61,9 @@ Both arrive as 8-bit values and are treated as signed.
 
 Steps, in order:
 
-1. Record `channel` as current channel. Set skip-power-detect-once.
+1. Read register 0x60033c00 once (a plain load, not through
+   `esp_dport_access_reg_read`); the value is not used. Record
+   `channel` as current channel. Set skip-power-detect-once.
 2. Disable AGC (section 2).
 3. Enter the critical section (`phy_enter_critical`), keeping its return
    value.

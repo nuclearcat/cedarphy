@@ -159,9 +159,12 @@ out because nothing in the target firmware can reach it. Remaining
 related spec: `cal_data.md`, the stored calibration format (needed from
 M3).
 
-None of the specs has been checked against hardware or by emulation
-yet. Next: an emulation harness that runs the original functions and
-ours against a model of the registers and compares the writes.
+An emulation harness (`analysis/emu/`) runs the original functions on
+the host against a register model and records every peripheral access.
+The original channel change runs end to end in it. Next: implement the
+channel-change path from the specs, build it for the host against the
+same model, and compare traces over many seeds. None of the specs has
+been checked against hardware.
 
 ## 5. Phases
 

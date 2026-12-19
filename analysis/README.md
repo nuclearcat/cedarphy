@@ -84,6 +84,27 @@ Run from the repository root. Each step reads the previous step's output.
      `support/launch.properties`, `JAVA_HOME_OVERRIDE` if the system
      Java is older.
 
+7. `analysis/emu/trace_orig.py [--seed N] [--random-state] FUNCTION [ARG...]`
+   - runs a function of the original library on the host and prints
+     every peripheral access it makes: register reads and writes,
+     internal-I2C reads and writes, delays;
+   - `analysis/emu/xtensa.py` is a small Xtensa interpreter that
+     executes the objdump text of the reference ELF and of the PHY part
+     of the ROM (no instruction decoder; windowed calls are modelled
+     with a stack of register frames; floating-point instructions are
+     not implemented);
+   - `analysis/emu/machine.py` supplies the surroundings: stubs for the
+     functions the library imports, the ROM's soft-float helpers, the
+     internal-I2C accessors, and a register model. A register reads
+     back what was written, or a seed-derived value if never written,
+     so different seeds exercise different masks and branches. The
+     frequency memory and the retune "done" bit are modelled just far
+     enough for the code to proceed;
+   - `--random-state` fills the library's variables with seed-derived
+     bytes; `--poke` and `--or32` set specific values;
+   - the trace is the reference a reimplementation is compared against,
+     driven by the same model with the same seed and state.
+
 Interactive inspection uses the same ELF: `xtensa-esp32-elf-gdb
 build/ref/esp32/libphy.elf` with `info functions`, `ptype /o struct
 ...`, `info scope <function>`, `disassemble /s`.
