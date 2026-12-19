@@ -44,6 +44,8 @@ endif()
 foreach(name chip_v7_set_chan_nomac disable_wifi_agc enable_wifi_agc
              phy_dis_hw_set_freq phy_en_hw_set_freq)
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${name}")
+    # The callers are in libraries that come later on the link line.
+    target_link_options(${COMPONENT_LIB} INTERFACE "SHELL:-u __wrap_${name}")
 endforeach()
 
 # Copy of the original with the one file-local state variable made

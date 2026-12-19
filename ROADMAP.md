@@ -177,9 +177,31 @@ links `src/` and `target/esp32/` beside the original and redirects the
 five M1 entry points (`spec/hybrid_link.md`). `tests/idf_app/` builds
 with it for esp32; it has not been run.
 
-Next, with the boards: run `tests/idf_app`, then the M0 pair (one board
-transmits a known frame, a stock board in monitor mode receives it)
-with and without cedarphy. Without the boards: the M2 specs. Nothing has been checked against hardware.
+Hardware results, two M5StickC (ESP32-PICO-D4 rev 1.0), 2026-12-20:
+
+- `tests/idf_app`: on both boards, 42 channel and bandwidth cases, the
+  original and cedarphy leave identical registers, I2C registers and
+  saved state (original-against-original baseline also identical;
+  control confirms the check sees a channel difference). The gain
+  memory and the frequency memory are not read back.
+- `tests/idf_radio`: one board is an access point cycling channels 1,
+  6, 11; a stock board in monitor mode counts its beacons. Beacons per
+  pass (about 150 expected), three passes each:
+
+  | Wi-Fi library | original PHY | with cedarphy |
+  |---------------|--------------|---------------|
+  | stock | 149, 146, 152 | 151, 153, 149 |
+  | CedarMAC | 158, 159, 154 | 158, 158, 158 |
+
+  Mean RSSI was -48 to -68 dBm in all four, with no visible difference;
+  the boards were not in a controlled RF setup, so this shows the right
+  channel and a working transmitter, not equal output power.
+
+With `--wrap` the original's own initialisation also runs the
+replacements, so they are exercised during init as well.
+
+M1 is met for the entry points taken over. Next: M2 (noise floor, TX
+power tracking, watchdog, antenna). 
 
 ## 5. Phases
 

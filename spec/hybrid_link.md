@@ -8,10 +8,15 @@ ROM table of `spec/rom_table.md`.
 ## Mechanism
 
 The firmware is linked with the linker option `--wrap=NAME` for every
-entry point taken over. A call to `NAME` from outside the original
-library then reaches `__wrap_NAME`, which the target code defines. The
-original stays reachable as `__real_NAME`. Calls the original library
-makes to its own functions are not redirected.
+entry point taken over. A call to `NAME` then reaches `__wrap_NAME`, which the target code defines. The original
+stays reachable as `__real_NAME`.
+
+This includes the calls the original library makes to these functions
+itself, wherever the call goes through the symbol (calls between its
+object files, and between separately placed functions of one file). So
+the original's initialisation and its other code run the replacements
+too, and a replacement can be entered before initialisation has
+finished.
 
 ## Entry points taken over in M1
 
@@ -60,8 +65,8 @@ entry points at once, and none is added.
 
 The ROM table is reached through the exported variable `g_phyFuns`: a
 pointer to an array of 106 function pointers, indexed by entry number.
-It is set by the original's initialisation, which has always run before
-any of the entry points above is called. Each entry is called with the
+It is set early in the original's initialisation, before that
+initialisation first calls any of the entry points above. Each entry is called with the
 signature `spec/rom_table.md` gives for it; the calls use the normal C
 calling convention.
 

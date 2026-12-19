@@ -1,0 +1,8 @@
+set(reqs esp_wifi nvs_flash esp_event esp_netif)
+if(WITH_CEDARPHY)
+    list(APPEND reqs cedarphy)
+endif()
+idf_component_register(SRCS "${ROLE}.c" PRIV_REQUIRES ${reqs})
+if(WITH_CEDARPHY)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE WITH_CEDARPHY=1)
+endif()
