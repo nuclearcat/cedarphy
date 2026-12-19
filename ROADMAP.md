@@ -1,0 +1,227 @@
+# cedarphy roadmap
+
+Goal: an open-source replacement for Espressif's `libphy.a` (the PHY/RF
+init and calibration library in `esp-idf/components/esp_phy/lib/`),
+buildable as a drop-in for ESP-IDF, written as a clean-room
+reimplementation so that it can be licensed freely.
+
+Status: analysis tooling started, nothing implemented yet. This file
+records the survey of the blobs and tools (2026-12-19) and the planned
+order of work.
+
+## 1. Survey of the blobs
+
+Source: ESP-IDF v6.1.1, `esp_phy/lib` submodule at `20f1db0` (2026-09-22).
+Licence of the blobs: Apache 2.0 (`esp_phy/lib/LICENSE`).
+
+| Target   | Arch   | Objects | .text (bytes) | Functions | External undefined | ...resolved by ROM ld | Defined, also in ROM ld | DWARF |
+|----------|--------|--------:|--------------:|----------:|-------------------:|----------------------:|------------------------:|-------|
+| esp32    | Xtensa |  6 | 66053 | 287 |  15 |   8 |   0 | **yes** |
+| esp32s2  | Xtensa |  6 | 40856 | 206 |  15 |  11 |   0 | no |
+| esp32s3  | Xtensa | 22 | 51319 | 281 |  16 |  11 |  22 | no |
+| esp32c2  | RISC-V | 20 | 23779 | 127 |  65 |  63 |   3 | no |
+| esp32c3  | RISC-V | 20 | 52743 | 287 |  25 |  19 |  55 | no |
+| esp32c5  | RISC-V | 20 | 72035 | 503 |  17 |  15 | 300 | no |
+| esp32c6  | RISC-V | 21 | 44578 | 263 |  94 |  91 |   1 | no |
+| esp32c61 | RISC-V | 21 | 70468 | 425 |  14 |  11 | 278 | no |
+| esp32h2  | RISC-V | 19 | 40664 | 318 |   9 |   4 |   0 | no |
+| esp32h21 | RISC-V | 19 | 40274 | 322 |   7 |   4 |   0 | no |
+| esp32h4  | RISC-V | 19 | 30214 | 320 |   6 |   4 |   0 | no |
+| esp32s31 | RISC-V | 21 | 39491 | 184 | 146 | 143 |   1 | no |
+
+"Functions" counts text symbols (global and local). "Defined, also in ROM ld"
+are library symbols whose names also appear in `esp_rom/<target>/ld/*.ld`,
+i.e. functions the library overrides or duplicates from ROM.
+
+Observations:
+
+- All archives are unstripped: function and object-file names survive.
+- **esp32 has full debug info** (built with GCC 5.2.0 at `-O2` with
+  inlining of functions disabled): parameter types, structure layouts and
+  local names. No other target has debug info.
+- esp32c3 is split into 20 objects by topic: initialisation, public API,
+  synthesiser, hardware frequency switching, TX calibration, RX
+  calibration, TX gain, RX gain, power detector, temperature sensor,
+  analogue trims, internal I2C, parallel bus, register access, runtime
+  tracking, feature flags, ROM glue, debug and factory-test calibration.
+- esp32c3 is nearly self-contained: besides ROM symbols it needs only
+  `phy_enter_critical`, `phy_exit_critical`, `phy_printf`, `atan`,
+  `sprintf` and one coexistence debug-print hook.
+- Targets differ in how much lives in ROM: c2, c6 and s31 lean heavily on ROM
+  (small library, many ROM imports); h2/h21/h4 carry almost everything in the
+  library. ROM code must be read (from `esp-rom-elfs`) but not reimplemented.
+- Out of scope for now, same directory: `libbtbb.a`, `librftest.a`,
+  `libbttestmode.a`, and `librtc.a` (esp32 only).
+
+## 2. Tools
+
+Present:
+
+- Toolchains: `xtensa-esp-elf` and `riscv32-esp-elf` 15.2.0 (objdump, nm,
+  readelf, ar, gdb) under `~/.espressif/tools`.
+- ROM ELFs: `esp-rom-elfs/20260528`, covering every target except h21 and h4.
+- ESP-IDF v6.1.1 (and v5.3.3) with Python env (`esptool` 5.7, `pyelftools` 0.33).
+- `openocd-esp32`, cmake, ninja, git, Java (for Ghidra).
+- Python `capstone` on the system interpreter.
+- Reference trees next to this one: `esp32-open-mac`, `esp32-wifi-test`.
+
+Missing:
+
+- **Ghidra** (or radare2/rizin): no decompiler installed. Not strictly
+  required, objdump plus manual reading works, but Ghidra speeds up RISC-V
+  work a lot and has Xtensa support.
+- Espressif QEMU: not installed. Low value here, it does not model the RF.
+- Python `unicorn` (for emulating pure-computation functions in tests);
+  `pyelftools` is only in the IDF env, not on the system interpreter.
+- ROM ELFs for esp32h21 and esp32h4.
+
+Hardware: two M5Stick (ESP32) units, see section 3. No SDR or spectrum
+analyser confirmed yet; needed for the RF checks in Phase 3.
+
+## 3. First target: esp32 (decided 2026-12-19)
+
+Classic ESP32, chosen because the hardware is on hand (two M5Stick units)
+and it is the only blob with DWARF. It also matches `esp32-open-mac`.
+
+What the esp32 archive contains:
+
+| Object | .text (bytes) | Role |
+|--------|--------------:|------|
+| main        | 35928 | init, channel set, public API, BT/Wi-Fi register data, TX power |
+| calibration | 15542 | TX IQ/DC, RX DC offset, power detector, TX capacitor tuning |
+| analogue    | 14516 | RF PLL, internal I2C, parallel bus, SAR ADC, temperature sensor |
+| glue        |    67 | three channel-change wrappers |
+| FPGA stubs (2) |  0 | empty |
+
+- 287 functions. The three largest are 1392, 1096 and 723 bytes; most
+  are under 250 bytes.
+- The debug info includes line tables for every unit, so instructions
+  map to original source line numbers (no source text), which helps
+  recover statement boundaries.
+- Little inlining, so the function structure is close to the original
+  source.
+- ROM coupling goes through a table of function pointers that ROM
+  exposes via `phy_get_romfuncs`. The library keeps a pointer to that
+  table, calls most ROM PHY code through it, and carries its own
+  replacements for some entries. The table layout and which entries the
+  library replaces are the first things to pin down.
+- Chip revisions: ROM ELFs exist for rev0 and rev300; both must be handled.
+
+Hardware: two M5Stick (ESP32) units. They are in use for other work for
+now, so Phases 0 to 2 and the host-side part of Phase 3 are done without
+touching them. M5Stick has no exposed JTAG by default, so on-device tracing
+will go over UART rather than OpenOCD.
+
+## 4. Phases
+
+### Phase 0: project setup
+- git repo; licence to be chosen by the project owner.
+- `analysis/` scripts: pin blob version by hash, extract objects, dump
+  disassembly, symbols and debug-info declarations into `build/ref/`
+  (generated, never committed).
+- Optionally install Ghidra; import library objects plus the ROM ELF.
+
+### Phase 1: map (analysis side, output stays in build/)
+- Function inventory per object: size, callers/callees, ROM vs library,
+  which ROM functions are overridden.
+- Call graph from the public entry points, i.e. the functions that
+  `esp_phy/src/phy_init.c` and the Wi-Fi/BT libraries call
+  (`register_chipv7_phy`, `phy_wakeup_init`, `phy_close_rf`, channel
+  set, TX power and so on).
+- Register map: every MMIO address and internal-I2C block touched,
+  cross-referenced with SoC headers.
+- Global state: layout of the library's data structures.
+
+### Phase 1b: specification
+- `spec/interface.md`: what the rest of the firmware requires of the
+  library (exported symbols, signatures, shared data layouts, the ROM
+  function table and which entries the library replaces) and what the
+  library requires of the firmware.
+- `spec/registers.md`: register and internal-I2C map with field meanings.
+- One spec per functional area (synthesiser, RX calibration, TX
+  calibration, power control, tracking, sleep/wake, init sequence),
+  written as behaviour: inputs, outputs, register sequences, numeric
+  algorithms, timing.
+
+### Phase 2: build scaffold
+- IDF component that links the original `libphy.a` with selected symbols
+  replaced by ours (per-object, then per-function via `objcopy --weaken` or
+  `--strip-symbol`), so the radio keeps working at every step.
+- Host unit-test harness for pure functions (table lookups, fixed-point
+  maths), comparing against the original code run under emulation.
+
+### Phase 3: verification rig
+- Register-write trace: log every MMIO and I2C write during init and channel
+  change, original vs replacement, and diff. This is the main correctness
+  check and needs only a dev board.
+- RF checks where equipment allows: TX power, frequency error, spectral mask,
+  EVM, RX sensitivity. Conducted or shielded, not over the air, until the
+  trace diff is clean.
+
+### Phase 4: reimplementation, leaf first (esp32)
+Written from `spec/` only, in sessions that have not seen the analysis
+output. Where a spec turns out to be incomplete, the gap goes back to the
+analysis side as a question and comes back as a spec change. The order:
+
+1. Analogue layer: internal I2C and parallel-bus access, then the RF
+   synthesiser (frequency set, lock wait, capacitor tracking), SAR ADC,
+   temperature sensor, supply-voltage measurement.
+2. Calibration: RX DC offset, TX DC and IQ, power detector, TX
+   capacitor tuning, RC filter calibration.
+3. Data paths: gain tables, TX power control and backoff, per-rate power
+   offsets, BT TX gain and attenuation.
+4. Channel paths: 20 and 40 MHz channel set, channel 14 handling,
+   hardware frequency-hopping memory, switching the shared analogue
+   registers between Wi-Fi and BT.
+5. Top level: `register_chipv7_phy`, RF and baseband init, calibration
+   data store/restore, wake and sleep (`phy_wakeup_init`,
+   `phy_close_rf`), init-data parsing.
+6. Glue and the replacements for ROM table entries.
+
+Each step ends with the original functions removed from the link and the
+register trace matching.
+
+### Phase 5: standalone
+- Link with no original objects. Wi-Fi (STA, AP), BLE and coexistence
+  smoke tests; light-sleep and modem-sleep wake paths; full vs partial
+  calibration; all supported chip revisions.
+
+### Phase 6: more targets
+- Factor common code; port to the next target (s2/s3 stay on Xtensa; c3 is
+  the cleanest RISC-V one; c2 and c6 are small because ROM does most of the
+  work). Add `libbtbb` if wanted.
+
+## 5. Clean-room process
+
+The rules are in README.md. How they are applied here:
+
+- Two roles. The **analyst** reads the blob and writes `spec/`. The
+  **implementer** reads `spec/`, public Espressif headers and datasheets,
+  and writes `src/`. When both roles are played by AI sessions, they are
+  separate sessions; the implementer session is given no access to
+  `build/`, the blob or the analyst's conversation.
+- Verification compares behaviour (register traces, RF measurements),
+  not code.
+- Naming. Committed files use only names that are public interface:
+  symbols that ESP-IDF's open sources, public headers or ROM linker
+  scripts already name, because the replacement must export or import
+  them to link. Internal names from the original (private functions,
+  variables, structure members, object and source file names) are not
+  written into this repository, not in specs, code, scripts or this
+  roadmap. Specs refer to internal things by what they do; the trace
+  back to the binary is by address range in the pinned library.
+- Limits, stated plainly: an AI model playing both roles in separate
+  sessions is weaker separation than two human teams. Whether the result is free of the original's Apache 2.0 terms is
+  a legal question this process is designed to support, not one it can
+  settle. Worth a lawyer's review before choosing a licence that depends
+  on it.
+
+## 6. Risks
+
+- Calibration algorithms are undocumented analogue procedures; behaviour
+  equivalence can be shown by traces, RF quality only by measurement.
+- A replacement PHY is outside the module's FCC/CE certification. Bench and
+  research use only unless re-certified.
+- Blob versions move with each IDF release; the work is pinned to one hash
+  and re-diffed on update.
+- Chip revisions (ECO) change ROM contents and which functions are patched.
