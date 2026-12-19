@@ -1,11 +1,75 @@
 /*
- * Hybrid builds: import and export of the original library's state.
- * spec/state.md.  All multi-byte values are little-endian and are
- * accessed bytewise, so nothing here depends on alignment.
+ * Sharing state with the original library.
+ *
+ * While this code replaces only some entry points of the original PHY
+ * library, the original still initialises and calibrates the radio and
+ * runs the background tracking.  Our entry points then need what it
+ * computed (filter codes, TX capacitor values, the noise floor, flags
+ * and so on), and it needs to see what ours change.  Those values live
+ * in the original's own variables, so their layout is an interface
+ * between the two.
+ *
+ * The scheme is copy in, run, copy out: before an entry point runs,
+ * everything is imported into our struct cedar_phy; afterwards the
+ * items the entry point can change are written back.  This file knows
+ * the offsets inside the original's blocks and nothing else about it;
+ * where the blocks and variables are is the caller's business
+ * (struct cedar_orig_map).
+ *
+ * All multi-byte values are little-endian and are accessed bytewise,
+ * so nothing here depends on alignment or on the host's byte order.
+ *
+ * spec/state.md.
+ * Written from the specifications in spec/.
  */
 #include <string.h>
 #include "cedar_hybrid.h"
 
+/* Offsets in the saved calibration block (196 bytes).  The meaning of
+ * each field is with the matching member of struct cedar_cal. */
+#define CAL_DONE_FLAGS      0    /* u32 */
+#define CAL_BACKOFF_ANCHOR  4    /* i16[4] */
+#define CAL_TX_DC           12   /* u16[5][4] */
+#define CAL_TX_IQ           52   /* u16[2] */
+#define CAL_RX_IQ           56   /* u16[4] */
+#define CAL_TX_CAP          64   /* u8[12] */
+#define CAL_RX_NOISE        78   /* i16 */
+#define CAL_CHANNEL         81   /* i8 */
+#define CAL_HT40            82   /* u8 */
+#define CAL_BW_CFG          83   /* i8 */
+#define CAL_FILTER_CAP      84   /* u8[4] */
+#define CAL_LEVEL_TARGET    90   /* u8[6] */
+#define CAL_TX_ATTEN        96   /* i8[4][6] */
+#define CAL_RX_GAIN_MAX     176  /* u8 */
+#define CAL_TRACK_ATTEN     182  /* i16 */
+#define CAL_TRACK_POWER     184  /* i8 */
+#define CAL_ANALOG_GAIN     188  /* u16[2]: PA code, baseband gain */
+
+/* Offsets in the board parameter block (94 bytes): the original's
+ * parsed copy of the init data.  Meanings are with struct cedar_board. */
+#define BOARD_XTAL_SEL        1    /* u8, already resolved to 0..2 */
+#define BOARD_RX_COMP         2    /* i8[3] */
+#define BOARD_BT_RX_OFFSET    11   /* i8[3] */
+#define BOARD_TARGET_POWER    14   /* u8[6] */
+#define BOARD_RATE_LEVEL      20   /* u8[8] */
+#define BOARD_DSSS_OVERRIDE_EN 28  /* u8 */
+#define BOARD_DSSS_OVERRIDE   29   /* u8[2] */
+#define BOARD_LIMIT_MODE      31   /* u8 */
+#define BOARD_LIMIT_20_FIRST  32   /* u8[14] */
+#define BOARD_LIMIT_40_FIRST  46   /* u8[5] */
+#define BOARD_PWDET_OPTION    51   /* u8 */
+#define BOARD_LIMIT_40_SECOND 52   /* u8[4] */
+#define BOARD_SPUR            60   /* 3 x { u16 num, u8 den, pad,
+                                      u16 enable mask }, host order */
+#define BOARD_SPUR_STRIDE     6
+#define BOARD_FORCE_FREQ_EN   78   /* u8 */
+#define BOARD_FORCE_FREQ      79   /* i8 */
+#define BOARD_LIMIT_20_SECOND 80   /* u8[14] */
+
+#define RF_DC_WORDS           34
+#define BB_DC_WORDS           4
+
+/* Little-endian accessors. */
 static uint16_t get16(const uint8_t *p)
 {
     return (uint16_t)(p[0] | (unsigned)p[1] << 8);
@@ -32,66 +96,75 @@ static int16_t s16(const uint8_t *p)
     return (int16_t)get16(p);
 }
 
-/* "Saved calibration block" */
+/* The saved calibration block: results of the init-time calibrations
+ * and the radio's current channel and width. */
 static void import_cal(struct cedar_cal *cal, const uint8_t *blk)
 {
-    cal->done_flags = get32(blk + 0);
+    cal->done_flags = get32(blk + CAL_DONE_FLAGS);
     for (unsigned i = 0; i < 4; i++)
-        cal->backoff_anchor[i] = s16(blk + 4 + 2 * i);
+        cal->backoff_anchor[i] = s16(blk + CAL_BACKOFF_ANCHOR + 2 * i);
     for (unsigned g = 0; g < 5; g++)
         for (unsigned i = 0; i < 4; i++)
-            cal->tx_dc[g][i] = get16(blk + 12 + 2 * (4 * g + i));
+            cal->tx_dc[g][i] = get16(blk + CAL_TX_DC + 2 * (4 * g + i));
     for (unsigned i = 0; i < 2; i++)
-        cal->tx_iq[i] = get16(blk + 52 + 2 * i);
+        cal->tx_iq[i] = get16(blk + CAL_TX_IQ + 2 * i);
     for (unsigned i = 0; i < 4; i++)
-        cal->rx_iq[i] = get16(blk + 56 + 2 * i);
-    memcpy(cal->tx_cap, blk + 64, 12);
-    cal->rx_noise = s16(blk + 78);
-    cal->channel = s8(blk[81]);
-    cal->ht40 = blk[82];
-    cal->bw_cfg = s8(blk[83]);
-    memcpy(cal->filter_cap, blk + 84, 4);
-    memcpy(cal->level_target, blk + 90, CEDAR_NUM_LEVELS);
+        cal->rx_iq[i] = get16(blk + CAL_RX_IQ + 2 * i);
+    memcpy(cal->tx_cap, blk + CAL_TX_CAP, 12);
+    cal->rx_noise = s16(blk + CAL_RX_NOISE);
+    cal->channel = s8(blk[CAL_CHANNEL]);
+    cal->ht40 = blk[CAL_HT40];
+    cal->bw_cfg = s8(blk[CAL_BW_CFG]);
+    memcpy(cal->filter_cap, blk + CAL_FILTER_CAP, 4);
+    memcpy(cal->level_target, blk + CAL_LEVEL_TARGET, CEDAR_NUM_LEVELS);
     for (unsigned j = 0; j < 4; j++)
         for (unsigned k = 0; k < CEDAR_NUM_LEVELS; k++)
-            cal->tx_atten[j][k] = s8(blk[96 + CEDAR_NUM_LEVELS * j + k]);
-    cal->rx_gain_max = blk[176];
-    cal->track_atten = s16(blk + 182);
-    cal->track_power = s8(blk[184]);
-    cal->cal_pa_code = get16(blk + 188);
-    cal->cal_bb_gain = get16(blk + 190);
+            cal->tx_atten[j][k] =
+                s8(blk[CAL_TX_ATTEN + CEDAR_NUM_LEVELS * j + k]);
+    cal->rx_gain_max = blk[CAL_RX_GAIN_MAX];
+    cal->track_atten = s16(blk + CAL_TRACK_ATTEN);
+    cal->track_power = s8(blk[CAL_TRACK_POWER]);
+    cal->cal_pa_code = get16(blk + CAL_ANALOG_GAIN);
+    cal->cal_bb_gain = get16(blk + CAL_ANALOG_GAIN + 2);
 }
 
-/* "Board parameter block": TX power parameters. */
+/* Board parameter block: the TX power parameters and the forced
+ * frequency offset. */
 static void import_board_tx(struct cedar_board *b, const uint8_t *blk)
 {
-    memcpy(b->target_power, blk + 14, sizeof(b->target_power));
-    memcpy(b->rate_level, blk + 20, sizeof(b->rate_level));
-    b->dsss_override_en = blk[28];
-    memcpy(b->dsss_override, blk + 29, sizeof(b->dsss_override));
-    b->limit_mode = blk[31];
-    memcpy(b->limit_20_first, blk + 32, sizeof(b->limit_20_first));
-    memcpy(b->limit_40_first, blk + 46, sizeof(b->limit_40_first));
-    b->pwdet_option = blk[51];
-    memcpy(b->limit_40_second, blk + 52, sizeof(b->limit_40_second));
-    b->force_freq_offset_en = blk[78];
-    b->force_freq_offset = s8(blk[79]);
-    memcpy(b->limit_20_second, blk + 80, sizeof(b->limit_20_second));
+    memcpy(b->target_power, blk + BOARD_TARGET_POWER,
+           sizeof(b->target_power));
+    memcpy(b->rate_level, blk + BOARD_RATE_LEVEL, sizeof(b->rate_level));
+    b->dsss_override_en = blk[BOARD_DSSS_OVERRIDE_EN];
+    memcpy(b->dsss_override, blk + BOARD_DSSS_OVERRIDE,
+           sizeof(b->dsss_override));
+    b->limit_mode = blk[BOARD_LIMIT_MODE];
+    memcpy(b->limit_20_first, blk + BOARD_LIMIT_20_FIRST,
+           sizeof(b->limit_20_first));
+    memcpy(b->limit_40_first, blk + BOARD_LIMIT_40_FIRST,
+           sizeof(b->limit_40_first));
+    b->pwdet_option = blk[BOARD_PWDET_OPTION];
+    memcpy(b->limit_40_second, blk + BOARD_LIMIT_40_SECOND,
+           sizeof(b->limit_40_second));
+    b->force_freq_offset_en = blk[BOARD_FORCE_FREQ_EN];
+    b->force_freq_offset = s8(blk[BOARD_FORCE_FREQ]);
+    memcpy(b->limit_20_second, blk + BOARD_LIMIT_20_SECOND,
+           sizeof(b->limit_20_second));
 }
 
-/* "Board parameter block".  The parameter version and the second and
+/* Board parameter block.  The parameter version and the second and
  * third RX compensation triples have no offset in spec/state.md; no
  * specified procedure reads them, and they are left as they are. */
 static void import_board(struct cedar_board *b, const uint8_t *blk)
 {
-    b->xtal_sel = blk[1];
+    b->xtal_sel = blk[BOARD_XTAL_SEL];
     for (unsigned g = 0; g < CEDAR_NUM_GROUPS; g++) {
-        b->rx_comp[g] = s8(blk[2 + g]);
-        b->bt_rx_offset[g] = s8(blk[11 + g]);
+        b->rx_comp[g] = s8(blk[BOARD_RX_COMP + g]);
+        b->bt_rx_offset[g] = s8(blk[BOARD_BT_RX_OFFSET + g]);
     }
     import_board_tx(b, blk);
     for (unsigned k = 0; k < 3; k++) {
-        const uint8_t *src = blk + 60 + 6 * k;
+        const uint8_t *src = blk + BOARD_SPUR + BOARD_SPUR_STRIDE * k;
 
         b->spur[k].num = get16(src);
         b->spur[k].den = src[2];
@@ -99,15 +172,16 @@ static void import_board(struct cedar_board *b, const uint8_t *blk)
     }
 }
 
-/* "RX DC tables" */
+/* Receive DC-offset correction tables and the two values that say
+ * where the top of the RX gain table begins. */
 static void import_rx_dc(struct cedar_phy *phy,
                          const struct cedar_orig_map *map)
 {
     if (map->rf_dc)
-        for (unsigned i = 0; i < 34; i++)
+        for (unsigned i = 0; i < RF_DC_WORDS; i++)
             phy->rf_dc[i] = get32(map->rf_dc + 4 * i);
     if (map->bb_dc)
-        for (unsigned i = 0; i < 4; i++)
+        for (unsigned i = 0; i < BB_DC_WORDS; i++)
             phy->bb_dc[i] = get32(map->bb_dc + 4 * i);
     if (map->rx_bb_entries)
         phy->rx_bb_entries = *map->rx_bb_entries;
@@ -115,7 +189,7 @@ static void import_rx_dc(struct cedar_phy *phy,
         phy->rx_top_rf_gain = *map->rx_top_rf_gain;
 }
 
-/* "Single variables": TX power items */
+/* Single variables: TX power state. */
 static void import_tx_vars(struct cedar_phy *phy,
                            const struct cedar_orig_map *map)
 {
@@ -155,7 +229,7 @@ static void import_tx_vars(struct cedar_phy *phy,
         memcpy(phy->class_power, map->class_power, CEDAR_NUM_CLASSES);
 }
 
-/* "Single variables": channel-change control and synthesiser items */
+/* Single variables: channel-change interlocks and synthesiser state. */
 static void import_chan_vars(struct cedar_phy *phy,
                              const struct cedar_orig_map *map)
 {
@@ -185,6 +259,8 @@ static void import_chan_vars(struct cedar_phy *phy,
         memcpy(phy->chan_src_map, map->chan_src_map, CEDAR_SRC_MAP_LEN);
 }
 
+/* Copy every item of spec/state.md from the original into phy.  An
+ * item whose pointer in the map is null is left as it is. */
 void cedar_hybrid_import(struct cedar_phy *phy,
                          const struct cedar_orig_map *map)
 {
@@ -198,23 +274,32 @@ void cedar_hybrid_import(struct cedar_phy *phy,
 }
 
 /*
- * Copy-back (spec/state.md): only items the channel-change path can
- * write are exported.  Each is held in the state exactly as imported
- * until an entry point assigns it, so an untouched item goes back
- * byte for byte (flags included: they are kept as raw bytes and only
- * become 1 or 0 when set or cleared).
+ * Copy-back.  Only items the channel-change path can write are
+ * exported.  Each is held in the state exactly as imported until an
+ * entry point assigns it, so an untouched item goes back byte for byte
+ * (flags included: they are kept as raw bytes and only become 1 or 0
+ * when set or cleared).  That matters because the original might use a
+ * "boolean" byte as a counter or bit set somewhere not yet understood;
+ * no such case is known.
+ *
+ * An export rewrites everything it covers.  If the original changed
+ * one of these items between our import and export (from an
+ * interrupt, say) that change is lost; callers export only after an
+ * entry point that really changes state.
  */
 
 /* Saved calibration block: current channel, 40 MHz flag, bandwidth
  * configuration are the fields the channel-change path writes. */
 static void export_cal(const struct cedar_cal *cal, uint8_t *blk)
 {
-    blk[81] = (uint8_t)cal->channel;
-    blk[82] = cal->ht40;
-    blk[83] = (uint8_t)cal->bw_cfg;
+    blk[CAL_CHANNEL] = (uint8_t)cal->channel;
+    blk[CAL_HT40] = cal->ht40;
+    blk[CAL_BW_CFG] = (uint8_t)cal->bw_cfg;
 }
 
-/* TX power outputs of spec/tx_power.md sections 3 and 5. */
+/* What setting the power ceiling and recomputing the TX gains leave
+ * behind (spec/tx_power.md sections 3 and 5); the original's tracking
+ * loop reads these between channel changes. */
 static void export_tx_vars(const struct cedar_phy *phy,
                            const struct cedar_orig_map *map)
 {
@@ -242,7 +327,9 @@ static void export_tx_vars(const struct cedar_phy *phy,
         memcpy(map->class_power, phy->class_power, CEDAR_NUM_CLASSES);
 }
 
-/* Synthesiser state written by the retune. */
+/* Synthesiser state written by the retune: the correction folded into
+ * the frequency memory, the retune-in-progress interlock and the
+ * channel data image. */
 static void export_synth_vars(const struct cedar_phy *phy,
                               const struct cedar_orig_map *map)
 {
@@ -254,6 +341,7 @@ static void export_synth_vars(const struct cedar_phy *phy,
         memcpy(map->chan_data, phy->chan_data, CEDAR_CHAN_DATA_LEN);
 }
 
+/* Write back every item the channel-change path can modify. */
 void cedar_hybrid_export(const struct cedar_phy *phy,
                          const struct cedar_orig_map *map)
 {

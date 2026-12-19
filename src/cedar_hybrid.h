@@ -1,11 +1,21 @@
 /*
  * Hybrid builds: exchange of state with the original library.
- * spec/state.md.
+ *
+ * While only some entry points are replaced, the original library
+ * still owns initialisation, calibration and tracking, and the two
+ * implementations share one radio.  Our entry points import the
+ * original's state before they run and export what they changed
+ * afterwards; cedar_hybrid.c has the details.
  *
  * The original's blocks and variables are located by the caller (a
  * target shim that knows the link names); this file knows only the
  * offsets inside each block.  The comments give each item's address in
- * the reference ELF purely as an identifier, as spec/state.md does.
+ * the reference ELF purely as an identifier, as spec/state.md does;
+ * what each item means is with the matching member of struct
+ * cedar_phy.
+ *
+ * spec/state.md.
+ * Written from the specifications in spec/.
  */
 #ifndef CEDAR_HYBRID_H
 #define CEDAR_HYBRID_H
