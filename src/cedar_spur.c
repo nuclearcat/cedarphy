@@ -10,15 +10,10 @@
 int cedar_spur_harmonic_offset(uint16_t freq_mhz, int half_bw_mhz,
                                uint16_t num, uint8_t den)
 {
-    /* Deliberate, "reproduce as observed": the product is taken in 16
-     * bits and overflows for den * f > 65535.
-     * SPEC-GAP: spec/spur.md "Harmonic offset" step 1 says "mod 65536"
-     * and also that all divisions are signed; whether a 16-bit product
-     * of 32768 or more is then read as negative is not stated.  It is
-     * kept non-negative here (the literal reading of "mod 65536"). */
-    uint16_t p = (uint16_t)((uint32_t)den * freq_mhz);
+    /* Step 1: exact 32-bit product. */
+    int32_t p = (int32_t)den * (int32_t)freq_mhz;
     int32_t f10 = 10 * (int32_t)freq_mhz;
-    int32_t lo = ((int32_t)p / num) * num;
+    int32_t lo = (p / num) * num;
     int32_t below = f10 - (10 * lo) / den;
     int32_t above;
 
@@ -41,9 +36,8 @@ static bool notch_allowed(const struct cedar_spur_source *src, int channel)
 {
     if (!(src->en & (1u << SPUR_ENABLED_BIT)))
         return false;
-    /* SPEC-GAP: spec/spur.md step 4.4 tests bit (channel-1); for a
-     * channel outside 1..16 that bit does not exist in a 16-bit mask.
-     * Treated as "not allowed". */
+    /* Channels outside 1..14 are outside spec/state.md "Value
+     * ranges"; this only keeps the shift defined. */
     if (channel < 1 || channel > 16)
         return false;
     return (src->en & (1u << (channel - 1))) != 0;
@@ -88,6 +82,9 @@ int cedar_rom25_spur_coef_cfg(struct cedar_phy *phy, int8_t channel,
 {
     int half_bw = bw_cfg < 2 ? 10 : 20;
 
+    /* Step 2.  The stored crystal select is already resolved to
+     * 0..2, so this never happens in practice (spec/spur.md "Open
+     * points"); kept because the spec keeps it. */
     if (phy->board.xtal_sel == 3)
         (void)cedar_hal_rtc_get_xtal();   /* result unused, per spec */
 
