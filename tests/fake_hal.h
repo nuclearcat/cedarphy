@@ -33,5 +33,7 @@ void fake_set_mem(uint8_t addr, uint32_t value);
 uint8_t fake_i2c(uint8_t block, uint8_t reg);
 void fake_set_i2c(uint8_t block, uint8_t reg, uint8_t value);
 void fake_set_xtal(int mhz);
+/* FSW shows "done" only from the n-th read after "start" was set. */
+void fake_set_fsw_done_after(unsigned n_reads);
 
 #endif /* FAKE_HAL_H */

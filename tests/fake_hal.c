@@ -5,7 +5,8 @@
  *  - frequency memory (spec/synthesiser.md section 1): MRD reads the
  *    word at FSW[7:0]; a write that sets FSW bit 9 stores MWR there;
  *  - FSW reads back "done" (bit 31) while "start" (bit 8) is set, so
- *    that the lock loop terminates;
+ *    that the lock loop terminates; a test can delay "done" by a
+ *    number of reads;
  *  - internal I2C blocks are byte arrays.
  * ROM entries are stand-ins: entry 11 clamps (the behaviour the specs
  * assume), entry 99 subtracts the backoff from each input (invented
@@ -33,6 +34,8 @@ static uint32_t freq_mem[256];
 static uint8_t i2c_regs[256][256];
 static int xtal_mhz = 40;
 static unsigned crit_depth;
+static unsigned fsw_done_after;
+static unsigned fsw_reads_since_start;
 
 static void record(enum fake_op op, uint32_t a0, uint32_t a1, uint32_t a2,
                    uint32_t a3, uint32_t a4, uint32_t a5)
@@ -59,6 +62,8 @@ void fake_reset(void)
     memset(i2c_regs, 0, sizeof(i2c_regs));
     xtal_mhz = 40;
     crit_depth = 0;
+    fsw_done_after = 0;
+    fsw_reads_since_start = 0;
 }
 
 size_t fake_count(void)
@@ -134,14 +139,22 @@ void fake_set_xtal(int mhz)
     xtal_mhz = mhz;
 }
 
+void fake_set_fsw_done_after(unsigned n_reads)
+{
+    fsw_done_after = n_reads;
+}
+
 static uint32_t model_read(uint32_t addr)
 {
     uint32_t v = fake_reg(addr);
 
     if (addr == REG_MRD)
         return freq_mem[fake_reg(REG_FSW) & 0xffu];
-    if (addr == REG_FSW && (v & (1u << 8)))
-        v |= 1u << 31;
+    if (addr == REG_FSW && (v & (1u << 8))) {
+        fsw_reads_since_start++;
+        if (fsw_reads_since_start >= fsw_done_after)
+            v |= 1u << 31;
+    }
     return v;
 }
 
@@ -163,6 +176,9 @@ void cedar_hal_reg_write(uint32_t addr, uint32_t value)
     if (addr == REG_FSW && (value & (1u << 9))
         && !(fake_reg(REG_FSW) & (1u << 9)))
         freq_mem[value & 0xffu] = fake_reg(REG_MWR);
+    if (addr == REG_FSW && (value & (1u << 8))
+        && !(fake_reg(REG_FSW) & (1u << 8)))
+        fsw_reads_since_start = 0;
     fake_set_reg(addr, value);
 }
 

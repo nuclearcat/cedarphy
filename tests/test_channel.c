@@ -110,6 +110,9 @@ static void test_harmonic(void)
     CHECK_EQ(cedar_spur_harmonic_offset(2412, 20, 40, 1), -120);
     /* harmonic exactly at the centre gives 0 */
     CHECK_EQ(cedar_spur_harmonic_offset(2440, 10, 40, 1), 0);
+    /* 80/3 MHz as 800/30: p = 72360 needs more than 16 bits;
+     * lo = 72000, below = 24120 - 24000 = 120 */
+    CHECK_EQ(cedar_spur_harmonic_offset(2412, 20, 800, 30), -120);
     /* 80/3 MHz: p = 7236, lo = 7200, below = 24120 - 24000 = 120;
      * above = 72800/3 - 24120 = 146 (truncated) */
     CHECK_EQ(cedar_spur_harmonic_offset(2412, 10, 80, 3), 0);
@@ -181,6 +184,9 @@ static void test_load_channel(void)
     phy.chan_src_map[0] = 16;
     phy.chan_src_map[1] = 27;
     phy.chan_src_map[2] = 15;       /* keeps its value */
+    phy.chan_src_map[3] = 31;       /* wraps: byte 3 of the third word */
+    phy.chan_src_map[4] = 24;       /* byte 0 of the third word */
+    phy.chan_src_map[5] = 21;       /* byte 1 of the second word */
     phy.chan_src_map[10] = 20;      /* overwritten by step 4 anyway */
     phy.chan_data[2] = 0x5a;
     phy.chan_data[9] = 0xa5;
@@ -194,8 +200,8 @@ static void test_load_channel(void)
     CHECK_EQ(phy.chan_data[2], 0x5a);
     CHECK_EQ(phy.chan_data[9], 0xa9);
     CHECK_EQ(phy.chan_data[10], 0xab);  /* high nibble from D[9] */
-    CHECK_EQ(fake_reg(0x3ff4e130), 0x005acc64);
-    CHECK_EQ(fake_reg(0x3ff4e134), 0);
+    CHECK_EQ(fake_reg(0x3ff4e130), 0xcc5acc64);
+    CHECK_EQ(fake_reg(0x3ff4e134), 0x00006699);
     CHECK_EQ(fake_reg(0x3ff4e138), 0x00aba900);
     /* 3 x (address RMW + MRD read), 2 x entry 11, 11 x RMW */
     CHECK_EQ(fake_count(), 9 + 2 + 22);
@@ -223,6 +229,14 @@ static void test_cap_correct(void)
     CHECK_EQ(cap, 0x21);
     CHECK_EQ(fake_mem(36), 0x11abcd21);
     CHECK_EQ(fake_reg(0x3ff4e130), 0x2100);
+    /* the two calls above: 1 and 2 I2C reads.  This one: 2 I2C reads,
+     * select (2), MRD read, MWR write, two strobes (4), CHD0 (2) */
+    CHECK_EQ(fake_count(), 3 + 2 + 2 + 1 + 1 + 4 + 2);
+    check_write(6, REG_FSW, 36);
+    check_read(7, 0x3ff4e0c0);
+    check_write(8, 0x3ff4e148, 0x11abcd21);
+    check_write(10, REG_FSW, 36 | (1u << 9));
+    check_write(12, REG_FSW, 36);
 
     fake_set_i2c(0x62, 5, 0x03);            /* bit 1 has priority */
     fake_set_reg(0x3ff4e130, 0);
@@ -250,8 +264,8 @@ static void test_freq_correct(void)
     CHECK_EQ(fake_mem(37), 0xab000019);
     CHECK_EQ(fake_mem(253), 0x01000007);    /* carry not masked */
     CHECK_EQ(fake_mem(1), 0x00000100);
-    /* 14 entries x (read: 3 calls, write: 7 calls) */
-    CHECK_EQ(fake_count(), 14 * 10);
+    /* 14 entries x (select 2, MRD read 1, MWR write 1, strobes 4) */
+    CHECK_EQ(fake_count(), 14 * 8);
 
     fake_reset();
     fake_set_mem(1, 0x00000100);
@@ -262,7 +276,7 @@ static void test_freq_correct(void)
     cedar_synth_freq_correct(&phy, 4, 1);   /* (27*4)>>3 = 13 */
     CHECK_EQ(phy.freq_corr_applied, 13);
     CHECK_EQ(fake_mem(1), 0x00000104);
-    CHECK_EQ(fake_count(), 85 * 10);
+    CHECK_EQ(fake_count(), 85 * 8);
 
     cedar_synth_freq_correct(&phy, -1, 0);  /* (-9)>>2 = -3 */
     CHECK_EQ(phy.freq_corr_applied, -3);
@@ -313,7 +327,7 @@ static void test_retune(void)
         check_read(0, REG_BBSEL);
         check_read(1, 0x3ff4e168);
         check_write(3, REG_FSW, 3u * t[i].code);
-        CHECK_EQ(phy.sw_retune_active, false);
+        CHECK_EQ(phy.sw_retune_active, 0);
 
         /* software retune; I2C reg 0 bit 7 clear: one lock pass */
         fresh();
@@ -357,6 +371,32 @@ static void test_lock_loop(void)
     CHECK_EQ(fake_mem(36), 0x1c00001c);
     CHECK_EQ(fake_count_op(OP_DELAY), 1 + 2 * 12);
     CHECK_EQ(phy.sw_retune_active, false);
+
+    /* step 10.2: "done" only on the third read after start, so the
+     * wait reads FSW three times (first, second, first) */
+    fresh();
+    fake_set_fsw_done_after(3);
+    cedar_synth_sw_retune(&phy, 12, 0, 0);
+    {
+        size_t i = 0, delays = 0;
+
+        for (; i < fake_count(); i++)
+            if (fake_at(i)->op == OP_DELAY && ++delays == 2)
+                break;
+        check_write(i - 1, REG_FSW, (2u << 27) | (1u << 25) | (1u << 8) | 24);
+        check_read(i + 1, REG_FSW);
+        check_read(i + 2, REG_FSW);
+        check_read(i + 3, REG_FSW);
+        check_read(i + 4, REG_FSW);         /* of the bit 8 <- 0 update */
+        CHECK_EQ(fake_at(i + 5)->op, OP_WRITE);
+        CHECK_EQ(fake_at(i + 6)->op, OP_DELAY);
+        CHECK_EQ(fake_at(i + 6)->a[0], 40);
+    }
+    /* step 2: the first two calls are the two saving reads of FSW,
+     * then the wait of section 6 reads FST */
+    check_read(0, REG_FSW);
+    check_read(1, REG_FSW);
+    check_read(2, 0x3ff4e168);
 
     /* hold Wi-Fi channel: hardware switching stays off */
     fresh();
@@ -980,6 +1020,16 @@ static void test_hybrid(void)
     board[2 + 1] = 0xfc;
     board[11 + 2] = 24;
     board[66] = 26; board[68] = 1; board[70] = 0x01; board[71] = 0x40;
+    board[14] = 78; board[19] = 52;
+    board[20 + 7] = 5;
+    board[28] = 1; board[29] = 2; board[30] = 4;
+    board[31] = 3;
+    board[32] = 0x21; board[45] = 0x22;
+    board[46] = 0x31; board[50] = 0x32;
+    board[51] = 9;
+    board[52] = 0x41; board[55] = 0x42;
+    board[78] = 1; board[79] = 0xf9;
+    board[80] = 0x51; board[93] = 0x52;
     rf_dc[4 * 20 + 2] = 0x12;                  /* CH[1] = 0x00120000 */
     bb_dc[4 * 3] = 0x78;
 
@@ -1027,6 +1077,24 @@ static void test_hybrid(void)
     CHECK_EQ(phy.board.spur[1].num, 26);
     CHECK_EQ(phy.board.spur[1].den, 1);
     CHECK_EQ(phy.board.spur[1].en, 0x4001);
+    CHECK_EQ(phy.board.target_power[0], 78);
+    CHECK_EQ(phy.board.target_power[5], 52);
+    CHECK_EQ(phy.board.rate_level[7], 5);
+    CHECK_EQ(phy.board.dsss_override_en, 1);
+    CHECK_EQ(phy.board.dsss_override[0], 2);
+    CHECK_EQ(phy.board.dsss_override[1], 4);
+    CHECK_EQ(phy.board.limit_mode, 3);
+    CHECK_EQ(phy.board.limit_20_first[0], 0x21);
+    CHECK_EQ(phy.board.limit_20_first[13], 0x22);
+    CHECK_EQ(phy.board.limit_40_first[0], 0x31);
+    CHECK_EQ(phy.board.limit_40_first[4], 0x32);
+    CHECK_EQ(phy.board.pwdet_option, 9);
+    CHECK_EQ(phy.board.limit_40_second[0], 0x41);
+    CHECK_EQ(phy.board.limit_40_second[3], 0x42);
+    CHECK_EQ(phy.board.force_freq_offset_en, 1);
+    CHECK_EQ(phy.board.force_freq_offset, -7);
+    CHECK_EQ(phy.board.limit_20_second[0], 0x51);
+    CHECK_EQ(phy.board.limit_20_second[13], 0x52);
     CHECK_EQ(phy.rf_dc[20], 0x00120000);
     CHECK_EQ(phy.bb_dc[3], 0x78);
     CHECK_EQ(phy.rx_bb_entries, 20);
@@ -1073,6 +1141,96 @@ static void test_hybrid(void)
     CHECK_EQ(foff[0], 0xfe);                /* read-only for us */
 }
 
+/* spec/state.md copy-back rule: untouched bytes go back as they were,
+ * flags an entry point sets or clears go back as 1 or 0. */
+static void test_hybrid_copy_back(void)
+{
+    static uint8_t cal[CEDAR_ORIG_CAL_BLOCK_LEN];
+    static uint8_t ref[CEDAR_ORIG_CAL_BLOCK_LEN];
+    uint8_t skip = 0x9c, limit = 0x9c, track = 0x9c, retune = 0x9c;
+    uint8_t reentry = 0x9c, init = 0x9c, pmax = 78, eff = 0x33;
+    uint8_t gain[4] = { 0x5f, 0, 0x20, 1 };
+    struct cedar_orig_map map;
+
+    memset(&map, 0, sizeof(map));
+    for (size_t i = 0; i < sizeof(cal); i++)
+        cal[i] = (uint8_t)(0x40 + i);
+    cal[0] = 0x10; cal[1] = cal[2] = cal[3] = 0;   /* flags: bit 4 */
+    cal[81] = 3;                                    /* channel */
+    cal[82] = 0x9c;                                 /* 40 MHz flag */
+    cal[83] = 2;                                    /* configuration */
+    cal[176] = 40;                                  /* RX gain maximum */
+    memset(&cal[4], 0, 8);                          /* backoff anchors */
+    cal[90] = 78; cal[91] = 72; cal[92] = 66;       /* level targets */
+    cal[93] = 60; cal[94] = 56; cal[95] = 52;
+    memcpy(ref, cal, sizeof(cal));
+    map.cal_block = cal;
+    map.skip_power_detect = &skip;
+    map.limit_changed = &limit;
+    map.tracking_disabled = &track;
+    map.sw_retune_active = &retune;
+    map.reentry = &reentry;
+    map.initialised = &init;
+    map.max_power = &pmax;
+    map.effective_max_power = &eff;
+    map.cur_gain = gain;
+
+    /* nothing run: everything goes back untouched */
+    fresh();
+    cedar_hybrid_import(&phy, &map);
+    cedar_hybrid_export(&phy, &map);
+    CHECK_EQ(memcmp(cal, ref, sizeof(cal)), 0);
+    CHECK_EQ(skip, 0x9c);
+    CHECK_EQ(limit, 0x9c);
+    CHECK_EQ(track, 0x9c);
+    CHECK_EQ(retune, 0x9c);
+
+    /* channel 6, same configuration, hardware retune, re-enable path:
+     * only the channel and the skip flag are written */
+    fresh();
+    fake_set_reg(REG_BBSEL, 1u << 29);
+    cedar_hybrid_import(&phy, &map);
+    cedar_set_channel(&phy, 6, 2);
+    cedar_hybrid_export(&phy, &map);
+    ref[81] = 6;
+    CHECK_EQ(memcmp(cal, ref, sizeof(cal)), 0);
+    CHECK_EQ(cal[82], 0x9c);
+    CHECK_EQ(skip, 1);
+    CHECK_EQ(limit, 0x9c);
+    CHECK_EQ(track, 0x9c);
+    CHECK_EQ(retune, 0x9c);
+    CHECK_EQ(reentry, 0x9c);
+    CHECK_EQ(eff, 0x33);
+    CHECK_EQ(gain[3], 1);
+
+    /* software retune clears its flag; a new configuration sets the
+     * 40 MHz flag to 0; set-maximum-power writes its flags as 1 / 0 */
+    fresh();
+    cedar_hybrid_import(&phy, &map);
+    cedar_set_channel(&phy, 6, 0);
+    cedar_set_max_tx_power(&phy, 78);
+    cedar_hybrid_export(&phy, &map);
+    CHECK_EQ(cal[82], 0);
+    CHECK_EQ(cal[83], 0);
+    CHECK_EQ(retune, 0);
+    CHECK_EQ(limit, 1);
+    CHECK_EQ(track, 0);
+    CHECK_EQ(init, 0x9c);
+}
+
+/* spec/tx_power.md section 6 "Fixed": eight writes in order */
+static void test_slot_fixed(void)
+{
+    fresh();
+    cedar_tx_slot_select_fixed();
+    CHECK_EQ(fake_count(), 8);
+    check_write(0, 0x3ff4506c, 0xfedcba98);
+    check_write(1, 0x3ff45070, 0xffffffff);
+    check_write(3, 0x3ff45078, 0xffffffff);
+    check_write(4, 0x3ff4503c, 0x77777777);
+    check_write(7, 0x3ff45048, 0x77777777);
+}
+
 int main(void)
 {
     test_agc();
@@ -1097,7 +1255,8 @@ int main(void)
     test_init_data();
     test_set_channel();
     test_hybrid();
-    cedar_tx_slot_select_fixed();
+    test_hybrid_copy_back();
+    test_slot_fixed();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
