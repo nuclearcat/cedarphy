@@ -75,7 +75,7 @@ column are the ones the specs use.
 | | bit 16 | **Likely** write strobe (set with each half, cleared at the end) | |
 | | bit 17 | **Guess** second strobe or read enable; only ever cleared here | |
 | 0x3ff45038 (`MD`) | [31:0] | **Likely** gain memory write data | tx_power 8, rx_gain |
-| 0x3ff4503c..0x3ff45078 (16 registers) | eight 4-bit fields each | **Likely** one 128-entry table, index = 7-bit hardware rate code, value = TX gain slot. See section 3.4. | tx_power 6 |
+| 0x3ff4503c..0x3ff45078 (16 registers) | eight 4-bit fields each | **Likely** one 128-entry table, index = 7-bit hardware rate code, value = TX gain slot. 0x3ff4503c, 0x3ff45040, 0x3ff45044, 0x3ff45048: 802.11b rates; 0x3ff4504c, 0x3ff45050, 0x3ff45054, 0x3ff45058: 802.11g rates; 0x3ff4505c, 0x3ff45060, 0x3ff45064, 0x3ff45068: HT MCS0..7; 0x3ff4506c, 0x3ff45070, 0x3ff45074, 0x3ff45078: HT with short guard interval. See section 3.4. | tx_power 6 |
 | 0x3ff450d0 | bit 30 | **Likely** "front-end TX delay bypassed" status or option. A public entry point, `phy_get_fetx_delay`, returns 0 when it is set and 40 when clear. | bandwidth 4 |
 | 0x3ff450f0 (`TXD_B`) | [8:0] | **Likely** a TX timing delay in sample-clock ticks: 100 at 20 MHz, 240 at 40 MHz. **Guess**: PA-on or TX-end delay. | bandwidth 4 |
 
