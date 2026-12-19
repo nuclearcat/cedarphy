@@ -77,8 +77,8 @@ Steps, in order:
    library, **pending**) with `(channel, frequency MHz, bw_cfg)`.
 7. Per-channel settings (section 7).
 8. Leave the critical section.
-9. If ch-14 filter handling is enabled: configure it **(pending)** with
-   1 when `channel == 14`, else 0.
+9. If ch-14 filter handling is enabled: configure it (section 9) with
+   "on" when `channel == 14`, else "off".
 10. Reset the baseband (section 8).
 11. Enable AGC (section 2).
 
@@ -262,15 +262,45 @@ Observed at 0x400d66c4..0x400d66f6.
 2. delay 1 us
 3. `BBRST` bit 0 <- 0
 
+## 9. Channel-14 filter
+
+Observed at 0x400d47b4..0x400d48a1. Input: on or off.
+
+Channel 14 (Japan) needs a narrower TX spectrum. Internal I2C block
+0x67, host 1, masked writes through ROM-table entry 42
+(`rom_i2c_writeReg_Mask`: block, host, register, msb, lsb, data).
+`F[]` are the filter capacitor codes of `spec/bandwidth.md` section 3.
+
+On:
+
+1. Register 0x3ff5c400: `[14:13] <- 1`
+2. I2C register 3 `[6:0] <- 76`
+3. I2C register 4 `[6:0] <- 78`
+4. Set the maximum TX power **(pending)** to the channel-14 limit
+   (int8 state, initial value 48).
+
+Off:
+
+1. Register 0x3ff5c400: `[14:13] <- 3`
+2. I2C register 3 `[6:0] <- F[0] - 2` in 20 MHz mode, `F[2] - 1` in
+   40 MHz mode
+3. I2C register 4 `[6:0] <- F[0]` in 20 MHz mode, `F[2]` in 40 MHz mode
+4. Set the maximum TX power **(pending)** to the normal limit (int8
+   state, initial value 78).
+
+Power values are in 0.25 dBm (48 is 12 dBm, 78 is 19.5 dBm).
+"Set the maximum TX power" records the value, recomputes the power
+index, re-runs per-channel digital gain for the current channel and
+raises a "limit changed" flag; it belongs to the TX power spec.
+
 ## Pending sub-procedures
 
 In rough order of the work they need:
 
 | Procedure | Used in | Notes |
 |-----------|---------|-------|
-| Bluetooth inter-frame spacing | bandwidth | end of TX delay |
 | spur filter coefficients (table entry 25) | 1 | 486 bytes of code in the original |
 | RX sensitivity | 7.1 | only when a CCA correction is set |
 | RX gain table rewrite | 7 | |
 | per-channel digital gain | 7 | largest piece, includes TX power tables |
-| ch-14 filter | 1 | |
+| set maximum TX power | 9 | part of TX power control |

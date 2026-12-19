@@ -3,9 +3,8 @@
 Target: classic ESP32, library pinned in `ref/esp32/libphy.a.sha256`.
 Conventions as in `spec/channel_change.md`.
 
-Status: specified except the Bluetooth inter-frame-spacing step at the
-end of section 4, and the meaning of configuration values 1 to 3 as
-seen by a MAC (the register effect of each is specified).
+Status: specified. The purpose of configuration value 1 is not known;
+its register effect is.
 
 ## Registers
 
@@ -29,6 +28,17 @@ Observed at 0x40080f0c..0x40080fed.
 
 Input: `cfg`, 0..3. State written: "40 MHz mode" flag in the saved
 calibration block.
+
+| `cfg` | Use |
+|------:|-----|
+| 0 | 20 MHz |
+| 1 | 40 MHz digital path with 20 MHz filters; purpose unknown |
+| 2 | 40 MHz, secondary channel above the primary |
+| 3 | 40 MHz, secondary channel below the primary |
+
+For 40 MHz the caller passes the centre channel (primary plus or minus
+2), not the primary. The meaning of 2 and 3 is taken from CedarMAC's
+use (`main/ht.c`).
 
 `cfg == 0`:
 
@@ -83,8 +93,10 @@ Observed at 0x40080e18..0x40080ed5. Input: 20 or 40 MHz.
 | `TXD_B[8:0]` | 100 | 240 |
 | `BB0[28:23]` | 30 | 20 |
 
-In that order. Then the Bluetooth inter-frame-spacing adjustment runs
-**(pending)**.
+In that order. Then the Bluetooth inter-frame spacing is adjusted
+(observed at 0x40083a7c..0x40083ab4): read register 0x3ff450d0; register
+0x3ff5103c `[20:11] <- 1020` if bit 30 of the value read is set, else
+980.
 
 ## 5. 20-in-40 select (ROM-table entry 29, replaced)
 
