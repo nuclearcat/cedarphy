@@ -69,10 +69,48 @@ Fields specified so far:
 
 ## Single variables
 
-Addresses in the reference ELF, to be filled in as each is needed by
-the shim: frequency offset, applied frequency correction, the
-skip-power-detect-once flag, software-retune-in-progress,
-hold-Wi-Fi-channel, keep-hardware-switching-off, Wi-Fi-channels-only,
-channel-14 filter enable, initialised and re-entry flags, CCA threshold
-correction, the 20-byte channel data image and its 11-entry source map,
-and the two maximum-TX-power values.
+Addresses in the reference ELF. "Size" is the storage size in bytes.
+Booleans are one byte, zero or non-zero.
+
+| Address | Type | Meaning | Size |
+|---------|------|---------|-----:|
+| 0x3ffb0000 | int8_t | channel-14 maximum TX power | 1 |
+| 0x3ffb0001 | int8_t | normal maximum TX power | 1 |
+| 0x3ffb0002 | int8_t | maximum TX power Pmax | 1 |
+| 0x3ffb0008 | uint16_t[2] | current analogue gain: PA code, baseband gain | 4 |
+| 0x3ffb003e | int8_t | CCA threshold correction | 1 |
+| 0x3ffb0040 | uint8_t | long range flag | 1 |
+| 0x3ffb0041 | uint8_t | channel-14 filter handling enabled | 1 |
+| 0x3ffb0042 | uint8_t | re-entry | 1 |
+| 0x3ffb0043 | uint8_t | keep hardware switching off | 1 |
+| 0x3ffb0044 | uint8_t | initialised | 1 |
+| 0x3ffb0045 | uint8_t | floor level M | 1 |
+| 0x3ffb0046 | int16_t | user backoff | 2 |
+| 0x3ffb0048 | uint8_t | limit changed flag | 1 |
+| 0x3ffb0049 | uint8_t | tracking disabled flag | 1 |
+| 0x3ffb0250 | int8_t | effective maximum TX power | 1 |
+| 0x3ffb0255 | uint8_t | gain forced flag | 1 |
+| 0x3ffb0257 | uint8_t | skip-power-detect-once flag | 1 |
+| 0x3ffb025e | int8_t | supply-voltage offset | 1 |
+| 0x3ffb0264 | uint8_t[17] | level per rate class IDX[0..16] | 17 |
+| 0x3ffb0278 | int8_t[8] | slot gains GT[0..7] | 8 |
+| 0x3ffb0280 | uint8_t[17] | target power per rate class TP[0..16] | 17 |
+| 0x3ffb02a2 | int16_t | applied frequency correction | 2 |
+| 0x3ffb02a5 | uint8_t | software retune in progress | 1 |
+| 0x3ffb02a6 | uint8_t | hold Wi-Fi channel | 1 |
+| 0x3ffb02a7 | uint8_t | Wi-Fi channels only | 1 |
+| 0x3ffb02a8 | int16_t | frequency offset | 2 |
+| 0x3ffb02ac | uint8_t[20] | channel data image D[0..19] | 20 |
+| 0x3ffb02c0 | uint8_t[11] | channel data source map S[0..10] | 11 |
+
+Initial values that are not zero (from the library's data image):
+channel-14 maximum TX power 48, normal maximum and `Pmax` 78,
+analogue gain pair (PA code 0x5f, baseband gain 0x120), `n_bb` 22, RF gain setting
+0x5c.
+
+## Using this from a hybrid build
+
+The portable code keeps its own state structure. A hybrid shim copies
+the values in from these locations before calling an entry point and
+copies changed values back afterwards, so that the original's later
+code (tracking, sleep, calibration data export) sees them.
