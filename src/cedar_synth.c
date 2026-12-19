@@ -17,21 +17,30 @@
 /* Frequency memory: spec/synthesiser.md section 1                     */
 /* ------------------------------------------------------------------ */
 
-/* Read: FSW[7:0] <- address, then read MRD. */
-uint32_t cedar_freq_mem_read(uint8_t addr)
+/* Select: FSW[7:0] <- address, one read-modify-write. */
+void cedar_freq_mem_select(uint8_t addr)
 {
     cedar_reg_set_field(CEDAR_REG_FSW, 7, 0, addr);
+}
+
+/* Read: select, then read MRD. */
+uint32_t cedar_freq_mem_read(uint8_t addr)
+{
+    cedar_freq_mem_select(addr);
     return cedar_hal_reg_read(CEDAR_REG_MRD);
 }
 
-/* Write: FSW[7:0] <- address, write MWR, strobe FSW bit 9. */
-void cedar_freq_mem_write(uint8_t addr, uint32_t value)
+/* Store: write MWR, strobe FSW bit 9.  Goes to the address already
+ * selected; it does not select again. */
+void cedar_freq_mem_store(uint32_t value)
 {
-    cedar_reg_set_field(CEDAR_REG_FSW, 7, 0, addr);
     cedar_hal_reg_write(CEDAR_REG_MWR, value);
     cedar_reg_set_field(CEDAR_REG_FSW, 9, 9, 1);
     cedar_reg_set_field(CEDAR_REG_FSW, 9, 9, 0);
 }
+
+/* A "modify" is cedar_freq_mem_read() followed by
+ * cedar_freq_mem_store(): one select, one MRD read, one store. */
 
 /* Address of word n (0..2) of channel code c. */
 static uint8_t mem_addr(uint8_t code, unsigned word)
@@ -78,12 +87,10 @@ static void map_channel_bytes(struct cedar_phy *phy,
 
         if (src <= 15)
             continue;
-        /* SPEC-GAP: spec/synthesiser.md section 2 step 3 defines
-         * B[16..27] only; a source index above 27 is not specified.
-         * Such an entry is left unchanged here. */
-        if (src >= FIRST_SOURCE_BYTE + NUM_SOURCE_BYTES)
-            continue;
-        phy->chan_data[i] = bytes[src - FIRST_SOURCE_BYTE];
+        if (src < 24)
+            phy->chan_data[i] = bytes[src - FIRST_SOURCE_BYTE];
+        else    /* 24 and above wrap within the third word */
+            phy->chan_data[i] = bytes[8u + src % 4u];
     }
 }
 
@@ -131,11 +138,6 @@ int cedar_synth_cap_correct(uint8_t code, bool wifi_channel,
     if (cedar_hal_i2c_read_mask(CEDAR_I2C_SYNTH, SYNTH_HOST, 0, 7, 7) == 0)
         return 0;
 
-    /* SPEC-GAP: spec/synthesiser.md section 4 step 2 says "whole
-     * byte" while the file's header says internal I2C goes through
-     * the masked read (entry 41).  Whether this is entry 41 with
-     * msb 7, lsb 0 or the plain read (entry 38) is not stated.  The
-     * masked read is used, following the header. */
     status = cedar_hal_i2c_read_mask(CEDAR_I2C_SYNTH, SYNTH_HOST, 5, 7, 0);
     if (status & 0x02u)
         step = -1;
@@ -144,11 +146,11 @@ int cedar_synth_cap_correct(uint8_t code, bool wifi_channel,
     else
         return 0;
 
+    /* Step 3: modify word 0 (select once, read, store). */
     w = cedar_freq_mem_read(mem_addr(code, 0));
     lo = (uint8_t)((w & 0xffu) + (uint32_t)step);
     hi = (uint8_t)((w >> 24) + (uint32_t)step);
-    cedar_freq_mem_write(mem_addr(code, 0),
-                         (w & 0x00ffff00u) | lo | ((uint32_t)hi << 24));
+    cedar_freq_mem_store((w & 0x00ffff00u) | lo | ((uint32_t)hi << 24));
 
     if (cap_out)
         *cap_out = lo;
@@ -203,8 +205,8 @@ void cedar_synth_freq_correct(struct cedar_phy *phy, int16_t freq_offset,
         w = cedar_freq_mem_read(addr);
         /* Deliberate, "reproduce as observed": the sum is not masked
          * to 24 bits before the OR. */
-        cedar_freq_mem_write(addr, ((w & 0x00ffffffu) + diff)
-                                   | (w & 0xff000000u));
+        cedar_freq_mem_store(((w & 0x00ffffffu) + diff)
+                             | (w & 0xff000000u));
     }
     phy->freq_corr_applied = target;
 }
@@ -216,11 +218,7 @@ void cedar_synth_freq_correct(struct cedar_phy *phy, int16_t freq_offset,
 /* phy_dis_hw_set_freq */
 void cedar_hw_freq_switch_off(void)
 {
-    /* SPEC-GAP: spec/channel_change.md section 6 "Off" step 1 gives
-     * the exit condition (FST bit 31 is 0, or FSW bit 8 is 1) but not
-     * the order of the two reads within a poll, nor whether the second
-     * register is read when the first already satisfies the condition.
-     * Here FST is read first and FSW only if FST is still busy. */
+    /* Step 1: read FST; if still busy read FSW; repeat. */
     for (;;) {
         if (cedar_reg_get_field(CEDAR_REG_FST, 31, 31) == 0)
             break;
@@ -244,16 +242,14 @@ void cedar_hw_freq_switch_on(struct cedar_phy *phy)
 /* spec/channel_change.md section 5: software retune                   */
 /* ------------------------------------------------------------------ */
 
-/* Step 10.2: wait until FSW bit 31 is 1 or FSW bit 8 reads 0. */
+/* Step 10.2: read FSW, done if bit 31 is 1; otherwise read FSW again,
+ * done if bit 8 is 0; else repeat from the first read. */
 static void wait_tune_done(void)
 {
-    /* SPEC-GAP: spec/channel_change.md section 5 step 10.2 does not
-     * say whether both bits are tested on one read of FSW or on two.
-     * One read per poll is used here. */
     for (;;) {
-        uint32_t fsw = cedar_hal_reg_read(CEDAR_REG_FSW);
-
-        if ((fsw & (1u << 31)) != 0 || (fsw & (1u << 8)) == 0)
+        if (cedar_reg_get_field(CEDAR_REG_FSW, 31, 31) == 1)
+            break;
+        if (cedar_reg_get_field(CEDAR_REG_FSW, 8, 8) == 0)
             break;
     }
 }
@@ -283,12 +279,9 @@ void cedar_synth_sw_retune(struct cedar_phy *phy, uint8_t code,
 {
     uint32_t saved_lo, saved_hi;
 
-    phy->sw_retune_active = true;
+    phy->sw_retune_active = 1;
 
-    /* SPEC-GAP: spec/channel_change.md section 5 step 2 does not say
-     * whether the two fields are saved from one read of FSW or two.
-     * Two reads are made, [19:16] first, mirroring steps 6 and 12
-     * which treat the fields one at a time. */
+    /* Step 2: one read of FSW for each field. */
     saved_lo = cedar_reg_get_field(CEDAR_REG_FSW, 19, 16);
     saved_hi = cedar_reg_get_field(CEDAR_REG_FSW, 23, 20);
 
@@ -304,7 +297,7 @@ void cedar_synth_sw_retune(struct cedar_phy *phy, uint8_t code,
 
     lock_loop(code);
 
-    phy->sw_retune_active = false;
+    phy->sw_retune_active = 0;
     cedar_reg_set_field(CEDAR_REG_FSW, 19, 16, saved_lo);
     cedar_reg_set_field(CEDAR_REG_FSW, 23, 20, saved_hi);
     cedar_reg_set_field(CEDAR_REG_FSW, 28, 27, 0);
@@ -316,7 +309,7 @@ void cedar_synth_sw_retune(struct cedar_phy *phy, uint8_t code,
 /* spec/channel_change.md section 4: synthesiser retune                */
 /* ------------------------------------------------------------------ */
 
-/* Step 3: hardware-driven retune. */
+/* Step 3: hardware-driven retune; FST is polled with no delay. */
 static void hw_retune(struct cedar_phy *phy, uint8_t code)
 {
     while (cedar_reg_get_field(CEDAR_REG_FST, 31, 31) != 0)
