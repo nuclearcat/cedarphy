@@ -37,11 +37,11 @@ Field meanings are inferred from use and are provisional.
 
 | Item | Type | Meaning |
 |------|------|---------|
-| current channel | int8 | last channel set, 1..14 |
-| current bandwidth configuration | int8 | last value applied, see section 3 |
-| calibration-done flags | uint32 bit set | bit 4: per-channel synthesiser data has been prepared at init |
-| frequency offset | int16 | correction applied to the synthesiser |
-| crystal select | uint8 | from init data byte 1 |
+| current channel | int8_t | last channel set, 1..14 |
+| current bandwidth configuration | int8_t | last value applied, see section 3 |
+| calibration-done flags | uint32_t bit set | bit 4: per-channel synthesiser data has been prepared at init |
+| frequency offset | int16_t | correction applied to the synthesiser |
+| crystal select | uint8_t | from init data byte 1 |
 | skip-power-detect-once | bool | set by every channel change, consumed by TX power tracking |
 | software retune in progress | bool | true during section 5 |
 | hold Wi-Fi channel | bool | set by a Bluetooth-side entry point |
@@ -187,7 +187,7 @@ On, observed at 0x40083550..0x4008359a:
 
 Observed at 0x400d24d0..0x400d254a. Input: `channel`.
 
-1. Set the noise floor (7.1) to the stored RX noise value (int16, from
+1. Set the noise floor (7.1) to the stored RX noise value (int16_t, from
    the saved calibration block).
 2. Unless the PHY is being re-enabled (initialised and re-entry both
    true): rewrite the RX gain table **(pending)**.
@@ -199,7 +199,7 @@ Observed at 0x400d24d0..0x400d254a. Input: `channel`.
 
 ### 7.1 Set noise floor (ROM-table entry 33, replaced)
 
-Observed at 0x400808bc..0x4008091d. Input: `noise`, int16, in units of
+Observed at 0x400808bc..0x4008091d. Input: `noise`, int16_t, in units of
 0.25 dBm.
 
 1. Clamp `noise` to -392..-352 (-98..-88 dBm). Anything above -352
@@ -207,15 +207,15 @@ Observed at 0x400808bc..0x4008091d. Input: `noise`, int16, in units of
 2. Register 0x3ff5c018: `[14:5] <- noise` as a 10-bit two's-complement
    value.
 3. Same register: bit 4 <- 1.
-4. If the CCA threshold correction (int8 state, default 0) is non-zero:
+4. If the CCA threshold correction (int8_t state, default 0) is non-zero:
    apply RX sensitivity **(pending)** with that value.
 
 ### 7.2 RX gain compensation
 
-Observed at 0x40080ce8..0x40080d79. Input: `offset`, int8.
+Observed at 0x40080ce8..0x40080d79. Input: `offset`, int8_t.
 
 Channel group `g` from the current channel: 0 for channels 1..3, 1 for
-4..8, 2 for 9..14. Two board parameters per group, both int8: RX gain
+4..8, 2 for 9..14. Two board parameters per group, both int8_t: RX gain
 compensation `C[g]` and Bluetooth offset `B[g]` (from init data;
 positions in `spec/init_data.md`, pending).
 
@@ -244,8 +244,8 @@ Internal I2C block 0x6b, host 2, through ROM-table entry 40:
 
 Observed at 0x40081e20..0x40081ea0. Used by the gain procedures.
 
-Inputs: four int8 anchor values `d[0..3]`, valid at channels 1, 6, 11
-and 14; `channel`. Output: int8, linear in frequency between anchors.
+Inputs: four int8_t anchor values `d[0..3]`, valid at channels 1, 6, 11
+and 14; `channel`. Output: int8_t, linear in frequency between anchors.
 
 - channel 1..6: `d[0] + (d[1]-d[0]) * (channel-1) / 5`
 - channel 7..11: `d[1] + (d[2]-d[1]) * (channel-6) / 5`
@@ -277,7 +277,7 @@ On:
 2. I2C register 3 `[6:0] <- 76`
 3. I2C register 4 `[6:0] <- 78`
 4. Set the maximum TX power **(pending)** to the channel-14 limit
-   (int8 state, initial value 48).
+   (int8_t state, initial value 48).
 
 Off:
 
@@ -285,7 +285,7 @@ Off:
 2. I2C register 3 `[6:0] <- F[0] - 2` in 20 MHz mode, `F[2] - 1` in
    40 MHz mode
 3. I2C register 4 `[6:0] <- F[0]` in 20 MHz mode, `F[2]` in 40 MHz mode
-4. Set the maximum TX power **(pending)** to the normal limit (int8
+4. Set the maximum TX power **(pending)** to the normal limit (int8_t
    state, initial value 78).
 
 Power values are in 0.25 dBm (48 is 12 dBm, 78 is 19.5 dBm).

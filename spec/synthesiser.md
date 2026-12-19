@@ -105,12 +105,12 @@ valid", "capacitor too high", "capacitor too low". Provisional names.
 
 Observed at 0x400d9698..0x400d979e.
 
-Inputs: frequency offset (int16), crystal select.
+Inputs: frequency offset (int16_t), crystal select.
 
-State: the correction currently applied, `applied` (int16, initially
+State: the correction currently applied, `applied` (int16_t, initially
 0); "Wi-Fi channels only" flag.
 
-1. Target correction, as int16:
+1. Target correction, as int16_t:
    - crystal select 0: `(9 * offset) >> 2`
    - otherwise: `(27 * offset) >> 3`
 

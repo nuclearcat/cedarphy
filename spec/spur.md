@@ -22,9 +22,9 @@ Three source descriptors, k = 1..3, each:
 
 | Field | Type | Meaning |
 |-------|------|---------|
-| `num` | uint16 | with `den`: source frequency is `num/den` MHz |
-| `den` | uint8 | |
-| `en`  | uint16 | bit (channel-1): notch allowed on that channel; bit 14: descriptor enabled |
+| `num` | uint16_t | with `den`: source frequency is `num/den` MHz |
+| `den` | uint8_t | |
+| `en`  | uint16_t | bit (channel-1): notch allowed on that channel; bit 14: descriptor enabled |
 
 Also crystal select (init data byte 1). Positions in the init data:
 `spec/init_data.md` (pending).
