@@ -5,7 +5,8 @@ init and calibration library in `esp-idf/components/esp_phy/lib/`),
 buildable as a drop-in for ESP-IDF, written as a clean-room
 reimplementation so that it can be licensed freely.
 
-Status: analysis tooling started, nothing implemented yet. This file
+Status: analysis tooling in place, specification of the channel-change
+path about half done, nothing implemented yet. This file
 records the survey of the blobs and tools (2026-12-19) and the planned
 order of work.
 
@@ -142,9 +143,27 @@ a frame goes out with no original PHY code having run since boot, given
 a calibration blob captured earlier on the same board. M4 removes that
 dependency.
 
-Device-free work available now: specs for M1 (channel change, the ROM
-table, the analogue register blocks it touches) and the scaffold.
-M0's capture and every acceptance test need the boards.
+Device-free work available now: specs for M1 and the scaffold. M0's
+capture and every acceptance test need the boards.
+
+### M1 specification progress
+
+Written (`spec/`): `interface.md`, `rom_table.md`, `channel_change.md`
+(top level, AGC, retune, per-channel settings, channel-14 filter,
+baseband reset), `synthesiser.md`, `bandwidth.md`, `spur.md`.
+
+Still to specify before M1 can be implemented:
+
+- RX gain table rewrite
+- per-channel digital gain and TX power tables, including "set maximum
+  TX power"
+- RX sensitivity (only reached when a CCA correction is set)
+- `init_data.md` and `cal_data.md`: where the board parameters and
+  stored calibration values used by the above sit in the public
+  structures
+
+These are about half of the original code behind a channel change.
+None of the specs has been checked against hardware yet.
 
 ## 5. Phases
 

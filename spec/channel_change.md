@@ -73,8 +73,8 @@ Steps, in order:
    - else if `bw_cfg` differs from the current one: apply `bw_cfg` and
      record it as current;
    - else nothing.
-6. Call ROM-table entry 25 (spur filter coefficients, replaced by the
-   library, **pending**) with `(channel, frequency MHz, bw_cfg)`.
+6. Configure the spur filter (ROM-table entry 25, replaced by the
+   library; `spec/spur.md`) with `(channel, frequency MHz, bw_cfg)`.
 7. Per-channel settings (section 7).
 8. Leave the critical section.
 9. If ch-14 filter handling is enabled: configure it (section 9) with
@@ -299,7 +299,6 @@ In rough order of the work they need:
 
 | Procedure | Used in | Notes |
 |-----------|---------|-------|
-| spur filter coefficients (table entry 25) | 1 | 486 bytes of code in the original |
 | RX sensitivity | 7.1 | only when a CCA correction is set |
 | RX gain table rewrite | 7 | |
 | per-channel digital gain | 7 | largest piece, includes TX power tables |
