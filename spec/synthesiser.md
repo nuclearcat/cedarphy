@@ -53,7 +53,7 @@ Known contents:
 | Word | Bits | Meaning |
 |------|------|---------|
 | 0 | [7:0]   | synthesiser tuning-capacitor code |
-| 0 | [31:24] | second copy of the capacitor code; stepped together with [7:0] |
+| 0 | [31:24] | stepped together with [7:0] by the tuning-capacitor correction (a count of steps taken, see the meaning table below) |
 | 1 | [23:0]  | synthesiser frequency word (fractional divider); the frequency-offset correction adds to it |
 | 1 | [31:24] | kept unchanged by the correction |
 | 0..2 | all | twelve bytes from which the channel data bytes are taken (section 2) |

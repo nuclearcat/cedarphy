@@ -523,8 +523,9 @@ Power values are in 0.25 dBm (48 is 12 dBm, 78 is 19.5 dBm).
   capacitance and a lower corner. 76 and 78 are fixed, not calibrated.
   **Guess**: `F[0]` comes out near 64 on a typical chip (its formula
   spans about 38..88, see `spec/bandwidth.md`), so 78 is roughly a
-  fifth more capacitance and a correspondingly narrower filter. The two registers always differ by
-  2, in both modes (**Guess**: two filter stages with staggered
+  fifth more capacitance and a correspondingly narrower filter. With the filter on the two registers differ
+  by 2; with it off they differ by 2 at 20 MHz and by 1 at 40 MHz, as
+  the steps above give (**Guess**: two filter stages with staggered
   corners).
 - The power ceilings: 48 is 12 dBm and 78 is 19.5 dBm (**Known**
   arithmetic). The lower ceiling keeps the PA linear enough to meet
