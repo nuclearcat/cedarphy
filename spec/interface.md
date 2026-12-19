@@ -103,9 +103,9 @@ Declared in CedarMAC's `main/esp32_radio.c`.
 | `disable_wifi_agc` | `void (void)` | before restarting the MAC on a channel change |
 | `enable_wifi_agc` | `void (void)` | after it |
 | `phy_disable_low_rate` | `void (void)` | radio setup |
-| `noise_check_loop` | `void (int enable, int update)` | periodically while associated |
+| `noise_check_loop` | `void (int unused, int update)` | periodically while associated |
 | `read_hw_noisefloor` | `int (void)` | after a noise check |
-| `tx_pwctrl_background` | `void (int enable, int update)` | every few TX completions |
+| `tx_pwctrl_background` | `void (int apply, int print)` | every few TX completions |
 | `bb_wdt_int_enable` | `void (uint8_t enable)` | radio setup and teardown |
 | `bb_wdt_timeout_clear` | `void (void)` | baseband watchdog interrupt |
 
@@ -122,8 +122,9 @@ Declared in CedarMAC's `main/esp32_radio.c`.
   (**Likely**).
 - `noise_check_loop(enable, update)`: one step of noise floor
   tracking: read the hardware's measurement, accept it only inside a
-  plausible window (about -100.75..-85.25 dBm), smooth it 3:1 with
-  the previous estimate, and with `update` set write the result back
+  plausible window (about -100.75..-85.25 dBm), smooth it into the
+  previous estimate (asymmetrically: slowly upwards, quickly downwards,
+  `spec/runtime.md` 1.2), and with `update` set write the result back
   as the receiver's noise floor when it moved by more than 1 dB
   (**Likely**). The first argument is not used by this library version
   (**Likely**).
@@ -131,13 +132,13 @@ Declared in CedarMAC's `main/esp32_radio.c`.
   minus 1024, which for the negative values that occur is its
   two's-complement reading: the noise floor in force in 0.25 dBm
   (**Likely**).
-- `tx_pwctrl_background(enable, update)`: closed-loop TX power
+- `tx_pwctrl_background(apply, print)`: closed-loop TX power
   tracking: when a power detector sample of a recently sent frame is
   available, compare it with the target of that frame's rate class
   and nudge the gains; then run the synthesiser capacitor tracking.
-  The first argument enables the correction; the second is **Likely**
-  a diagnostic-print switch in the original, not an "update" flag
-  (CedarMAC passes 0).
+  The first argument enables applying the correction; the second
+  switches on a diagnostic print (and one extra register read), see
+  `spec/tx_tracking.md` (CedarMAC passes 0).
 - `bb_wdt_int_enable`, `bb_wdt_timeout_clear`: the baseband has a
   watchdog that raises an interrupt when its receive state machine
   hangs; these enable the interrupt and acknowledge it (0x3ff5d040
