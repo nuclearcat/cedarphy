@@ -101,12 +101,10 @@ Steps, in order:
 The same two functions are installed in ROM-table entries 0 and 2
 (disable) and 1 and 3 (enable).
 
-## 3. Bandwidth configuration **(pending)**
+## 3. Bandwidth configuration
 
-A small integer. Values below 4 select a configuration; values of 4 and
-above mean "keep what is set". Digital part and analogue part are
-separate procedures; both to be specified, including the mapping of
-values to 20 MHz, 40 MHz upper and 40 MHz lower.
+A small integer. Values 0..3 select a configuration; values of 4 and
+above mean "keep what is set". Specified in `spec/bandwidth.md`.
 
 ## 4. Synthesiser retune
 
@@ -189,17 +187,72 @@ On, observed at 0x40083550..0x4008359a:
 
 Observed at 0x400d24d0..0x400d254a. Input: `channel`.
 
-1. Call ROM-table entry 33 (set noise floor, replaced by the library,
-   **pending**) with the stored RX noise value (int16, from the saved
-   calibration block).
+1. Set the noise floor (7.1) to the stored RX noise value (int16, from
+   the saved calibration block).
 2. Unless the PHY is being re-enabled (initialised and re-entry both
    true): rewrite the RX gain table **(pending)**.
-3. Apply RX compensation **(pending)** with argument 0.
-4. Call ROM-table entry 91 (TX capacitor registers, replaced by the
-   library, **pending**) with the stored TX capacitor values and
-   `channel`.
+3. Apply RX gain compensation (7.2) with offset 0.
+4. Set the TX capacitor registers (7.3) from the stored TX capacitor
+   values and `channel`.
 5. Unless the PHY is being re-enabled: set per-channel digital gain
    **(pending)** for `channel`.
+
+### 7.1 Set noise floor (ROM-table entry 33, replaced)
+
+Observed at 0x400808bc..0x4008091d. Input: `noise`, int16, in units of
+0.25 dBm.
+
+1. Clamp `noise` to -392..-352 (-98..-88 dBm). Anything above -352
+   becomes -352.
+2. Register 0x3ff5c018: `[14:5] <- noise` as a 10-bit two's-complement
+   value.
+3. Same register: bit 4 <- 1.
+4. If the CCA threshold correction (int8 state, default 0) is non-zero:
+   apply RX sensitivity **(pending)** with that value.
+
+### 7.2 RX gain compensation
+
+Observed at 0x40080ce8..0x40080d79. Input: `offset`, int8.
+
+Channel group `g` from the current channel: 0 for channels 1..3, 1 for
+4..8, 2 for 9..14. Two board parameters per group, both int8: RX gain
+compensation `C[g]` and Bluetooth offset `B[g]` (from init data;
+positions in `spec/init_data.md`, pending).
+
+`v = C[g] + offset`
+
+1. Register 0x3ff5c02c: `[7:0] <- v`
+2. Register 0x3ff5c0a0: `[31:24] <- v`
+3. Register 0x3ff5c0d0: `[16:9] <- B[g] + v - 18`
+
+each truncated to 8 bits.
+
+### 7.3 TX capacitor registers (ROM-table entry 91, replaced)
+
+Observed at 0x40082e7c..0x40082efa. Inputs: twelve stored bytes `P`
+(from TX capacitor calibration at init), `channel`.
+
+Group `g = channel div 4` (channels 1..3, 4..7, 8..11, 12..14). Three
+values `d[i] = P[3*g + i]`, i = 0..2.
+
+Internal I2C block 0x6b, host 2, through ROM-table entry 40:
+
+1. register 1 <- `d[0] | 0x60`
+2. register 2 <- `(d[2] << 4) | d[1]`, truncated to 8 bits
+
+### 7.4 Interpolation across channels (ROM-table entry 90, replaced)
+
+Observed at 0x40081e20..0x40081ea0. Used by the gain procedures.
+
+Inputs: four int8 anchor values `d[0..3]`, valid at channels 1, 6, 11
+and 14; `channel`. Output: int8, linear in frequency between anchors.
+
+- channel 1..6: `d[0] + (d[1]-d[0]) * (channel-1) / 5`
+- channel 7..11: `d[1] + (d[2]-d[1]) * (channel-6) / 5`
+- channel 12..13: `d[2] + (d[3]-d[2]) * (channel-11) * 5 / 22`
+- channel 14 and above: `d[3]`
+
+Integer division truncating toward zero.
 
 ## 8. Baseband reset
 
@@ -215,11 +268,9 @@ In rough order of the work they need:
 
 | Procedure | Used in | Notes |
 |-----------|---------|-------|
-| bandwidth configuration, digital and analogue | 1 | |
+| Bluetooth inter-frame spacing | bandwidth | end of TX delay |
 | spur filter coefficients (table entry 25) | 1 | 486 bytes of code in the original |
-| set noise floor (table entry 33) | 7 | |
+| RX sensitivity | 7.1 | only when a CCA correction is set |
 | RX gain table rewrite | 7 | |
-| RX compensation | 7 | |
-| TX capacitor registers (table entry 91) | 7 | |
 | per-channel digital gain | 7 | largest piece, includes TX power tables |
 | ch-14 filter | 1 | |
