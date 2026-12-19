@@ -40,8 +40,11 @@ address in the reference ELF.
 | 90 | uint8_t[6] | calibrated target power per level | tx power 1 |
 | 96 | int8_t[4][6] | TX attenuation, anchor x level | tx power 3 |
 | 176 | uint8_t | RX gain maximum (table entries minus 1) | rx gain |
-| 182 | int16_t | tracking: accumulated attenuation correction | tx power 7 |
-| 184 | int8_t | tracking: correction power | tx power 7 |
+| 178 | int16_t | smoothed noise estimate | runtime 1.2 |
+| 180 | int16_t | tracking: error accumulator | tx tracking |
+| 182 | int16_t | accumulated attenuation correction (written by the user backoff code, read by tracking) | tx power 7 |
+| 184 | int8_t | tracking: correction power | tx power 7, tx tracking |
+| 185 | int8_t | tracking: second running total of the same steps | tx tracking |
 | 188 | uint16_t[2] | calibrated analogue gain: PA code, baseband gain | tx power 5 |
 
 
@@ -202,6 +205,14 @@ analogue gain pair (PA code 0x5f, baseband gain 0x120), `n_bb` 22, RF gain setti
 - `IDX`, `GT`, `TP`: outputs of the per-channel TX gain procedure,
   kept because the tracking loop reads them between channel changes
   (**Likely**).
+
+
+## Variables specified in other files
+
+`spec/runtime.md` and `spec/tx_tracking.md` each have a "State"
+section listing the further single variables their procedures use,
+with addresses, types and initial values. Those tables are part of the
+shared state for a hybrid build in the same way as the ones here.
 
 ## Using this from a hybrid build
 
