@@ -16,7 +16,13 @@ survey of the original library and the planned order of work.
 - `spec/`: written specifications of what the PHY does: registers,
   sequences, algorithms, external interfaces. Start with
   `spec/interface.md`.
-- `src/`: the implementation, written from `spec/` only. (Not started.)
+- `src/`: the portable implementation, written from `spec/` only.
+  `target/esp32/`: its hardware layer and entry points for the ESP32,
+  also from `spec/` only.
+- `tests/`: host tests with a fake hardware layer (`make -C tests check`)
+  and `tests/idf_app/`, a small firmware that links the hybrid build.
+- `idf/cedarphy/`: ESP-IDF component for the hybrid build, in which
+  cedarphy runs beside the original library (`spec/hybrid_link.md`).
 
 The analysis scripts read the original library from an ESP-IDF checkout;
 set `IDF_PATH` or keep it at `../esp-idf`.
@@ -41,7 +47,14 @@ that it can carry whatever licence its authors choose.
    signatures, data layouts shared with other binaries and hardware
    register addresses are needed for interoperability and are recorded as
    facts. Internal names from the original (private functions, variables,
-   structure members, file names) are not used anywhere in this repository.
+   structure members, file names) are not used anywhere in this repository,
+   with one exception: the hybrid shim, `idf/cedarphy/cedar_shim_esp32.c`
+   and one line of the CMake file beside it. To exchange state with the
+   original library the firmware must link against the original's
+   variables, and their link names are the only way to do that. The shim
+   takes their addresses and does nothing else; it was written on the
+   analysis side, not by the implementer, and it disappears together
+   with the original library when the standalone build is reached.
 5. **Every spec statement is traceable** to an observation (address range
    in the pinned blob, not an original name; register trace, measurement) noted in the analysis
    side, so it can be re-checked.

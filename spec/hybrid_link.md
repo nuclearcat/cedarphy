@@ -31,6 +31,12 @@ Each `__wrap_` function that needs state:
 3. runs the portable entry point,
 4. exports the state back through the same map.
 
+Step 4 is done only by wrappers whose portable entry point can change
+state. Of the five, that is the channel set alone;
+`phy_en_hw_set_freq` reads one flag and does steps 1 to 3, and the
+other three use no state. An export writes back everything it covers,
+so a needless one could undo a change the original made in between.
+
 `cedar_shim_orig_map` is supplied by a separate shim file, which is the
 only place that knows the original's variable names. It returns a
 pointer to a map that is valid for the life of the program.
@@ -50,7 +56,7 @@ entry points at once, and none is added.
 | kept ROM entries (11, 24, 61, 99) | the same entry of the ROM table |
 | critical section enter, exit | `phy_enter_critical()`, `phy_exit_critical(level)` |
 | crystal query | `rtc_get_xtal()` |
-| log | `phy_printf`, printf-style, with the message as a `"%s"` argument |
+| log | `phy_printf`, printf-style: format exactly `"%s"`, the message as its argument |
 
 The ROM table is reached through the exported variable `g_phyFuns`: a
 pointer to an array of 106 function pointers, indexed by entry number.
@@ -62,6 +68,8 @@ calling convention.
 Declarations for the ESP-IDF functions above are written out in the
 target file (prototypes as in the ESP-IDF sources); the target code
 includes no ESP-IDF header, so it also builds outside ESP-IDF.
+`rtc_get_xtal` returns an enumeration there; declare it as returning
+`int`, which has the same size and calling convention on this target.
 
 None of this code has to be in RAM: the original's versions of these
 entry points call into flash-resident code themselves.

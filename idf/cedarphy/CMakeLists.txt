@@ -1,0 +1,62 @@
+# ESP-IDF component: cedarphy beside the original PHY library (hybrid).
+#
+# Use: add this directory's parent to EXTRA_COMPONENT_DIRS and make a
+# component of the application require "cedarphy".
+#
+# What it does, see spec/hybrid_link.md:
+#  - builds the portable code (src/) and the ESP32 target layer,
+#  - redirects the entry points taken over with the linker's --wrap,
+#  - links a build-time copy of the original library in which one
+#    file-local variable is made visible to the linker, because the
+#    state exchange of spec/state.md needs its address. The original
+#    file in the ESP-IDF tree is not touched.
+
+set(cedar_root "${CMAKE_CURRENT_LIST_DIR}/../..")
+file(GLOB cedar_portable "${cedar_root}/src/*.c")
+
+idf_component_register(
+    SRCS ${cedar_portable}
+         "${cedar_root}/target/esp32/cedar_hal_esp32.c"
+         "${cedar_root}/target/esp32/cedar_wrap_esp32.c"
+         "cedar_shim_esp32.c"
+    INCLUDE_DIRS "${cedar_root}/src"
+    PRIV_INCLUDE_DIRS "${cedar_root}/target/esp32"
+    PRIV_REQUIRES esp_phy)
+
+if(NOT CONFIG_IDF_TARGET_ESP32)
+    message(FATAL_ERROR "cedarphy: only the classic ESP32 is supported so far")
+endif()
+if(NOT TARGET esp_phy_libphy)
+    message(FATAL_ERROR "cedarphy: the hybrid build needs the original PHY library (esp_phy)")
+endif()
+
+# The state layout is that of one exact library build.
+get_target_property(cedar_orig_lib esp_phy_libphy IMPORTED_LOCATION)
+file(SHA256 "${cedar_orig_lib}" cedar_orig_sha)
+file(STRINGS "${cedar_root}/ref/esp32/libphy.a.sha256" cedar_pin LIMIT_COUNT 1)
+string(REGEX MATCH "^[0-9a-f]+" cedar_pin "${cedar_pin}")
+if(NOT cedar_orig_sha STREQUAL cedar_pin)
+    message(FATAL_ERROR "cedarphy: ${cedar_orig_lib} is not the library build "
+                        "the hybrid state layout was written for (ref/esp32/libphy.a.sha256)")
+endif()
+
+# Entry points taken over.
+foreach(name chip_v7_set_chan_nomac disable_wifi_agc enable_wifi_agc
+             phy_dis_hw_set_freq phy_en_hw_set_freq)
+    target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${name}")
+endforeach()
+
+# Copy of the original with the one file-local state variable made
+# global. The file keeps its name: linker fragments refer to it.
+set(cedar_hybrid_lib "${CMAKE_CURRENT_BINARY_DIR}/hybrid/libphy.a")
+add_custom_command(
+    OUTPUT "${cedar_hybrid_lib}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/hybrid"
+    COMMAND ${CMAKE_OBJCOPY} --globalize-symbol=rfbb_gain_swp
+            "${cedar_orig_lib}" "${cedar_hybrid_lib}"
+    DEPENDS "${cedar_orig_lib}"
+    VERBATIM)
+add_custom_target(cedarphy_hybrid_lib DEPENDS "${cedar_hybrid_lib}")
+set_property(TARGET esp_phy_libphy PROPERTY IMPORTED_LOCATION "${cedar_hybrid_lib}")
+add_dependencies(esp_phy_libphy cedarphy_hybrid_lib)
+add_dependencies(${COMPONENT_LIB} cedarphy_hybrid_lib)
