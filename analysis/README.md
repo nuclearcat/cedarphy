@@ -50,6 +50,8 @@ Run from the repository root. Each step reads the previous step's output.
    - walks the disassembly once per function with a small register
      tracker: literal loads, constants, moves, and loads through the ROM
      function-table pointer;
+   - finds where the library obtains the ROM function table and which
+     entries it overwrites with its own functions;
    - resolves direct calls, calls through literals, and calls through
      ROM-table slots (slot names come from the table's struct in the
      debug info);
@@ -58,6 +60,18 @@ Run from the repository root. Each step reads the previous step's output.
      ranges 0x3ff00000-0x3ff7ffff and 0x60000000-0x6003ffff;
    - writes `inventory.json` and a readable `inventory.txt` with
      callers and callees per function.
+
+4. `analysis/consumers.py <build dir>`
+   - takes an ESP-IDF build directory of a firmware that links the
+     library, reads its map file and archives, and lists the library
+     symbols that other linked objects import. That list is the
+     interface a replacement must export for that firmware.
+
+5. `analysis/closure.py <entry points...>`
+   - follows calls from the given entry points through the inventory,
+     including ROM-table entries the library replaces, and reports how
+     many functions and bytes are reachable, which table entries, I2C
+     blocks and outside functions are involved.
 
 Interactive inspection uses the same ELF: `xtensa-esp32-elf-gdb
 build/ref/esp32/libphy.elf` with `info functions`, `ptype /o struct

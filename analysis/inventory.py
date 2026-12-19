@@ -83,6 +83,11 @@ def find_table(dw):
     return var, {m["offset"]: m["name"] for m in best["members"]}
 
 
+# ROM entry point that returns the address of the function table (named in
+# the public ROM linker scripts).
+TABLE_GETTER = "phy_get_romfuncs"
+
+
 def analyse(dis_path, slots, rom_addr, table_var):
     funcs = collections.OrderedDict()
     cur = None
@@ -148,9 +153,11 @@ def analyse(dis_path, slots, rom_addr, table_var):
                 reg = {k: v for k, v in reg.items() if int(k) < 8}
             elif op in ("callx8", "callx0", "callx4", "callx12"):
                 src = reg.get(rs[0])
+                called = None
                 if src and src[0] == "lit":
                     name = src[2] or rom_addr.get(src[1]) or f"0x{src[1]:08x}"
                     cur["calls"].append(name)
+                    called = name
                 elif src and src[0] == "slot":
                     slot = slots.get(src[1], f"+{src[1]}")
                     cur["rom_table_calls"].append(slot)
@@ -165,6 +172,8 @@ def analyse(dis_path, slots, rom_addr, table_var):
                     cur["indirect_calls"] += 1
                 # windowed call: callee sees a8+ as its a0+, caller's a8-a15 are clobbered
                 reg = {k: v for k, v in reg.items() if int(k) < 8}
+                if called == TABLE_GETTER:
+                    reg["10"] = ("table",)  # return value
             else:
                 # any other instruction that writes its first register operand
                 if rs and not op.startswith(("b", "s8i", "s16i", "j", "ret", "loop", "wsr", "memw", "nop")):
