@@ -27,7 +27,7 @@ Three source descriptors, k = 1..3, each:
 | `en`  | uint16_t | bit (channel-1): notch allowed on that channel; bit 14: descriptor enabled |
 
 Also crystal select (init data byte 1). Positions in the init data:
-`spec/init_data.md` (pending).
+`spec/init_data.md`.
 
 ## Registers
 

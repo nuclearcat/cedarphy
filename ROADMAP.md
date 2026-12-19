@@ -150,7 +150,9 @@ capture and every acceptance test need the boards.
 
 Written (`spec/`): `interface.md`, `rom_table.md`, `channel_change.md`
 (top level, AGC, retune, per-channel settings, channel-14 filter,
-baseband reset), `synthesiser.md`, `bandwidth.md`, `spur.md`.
+baseband reset), `synthesiser.md`, `bandwidth.md`, `spur.md`,
+`init_data.md`, `state.md` (layout of the original's state that hybrid
+builds must read).
 
 Still to specify before M1 can be implemented:
 
@@ -158,9 +160,7 @@ Still to specify before M1 can be implemented:
 - per-channel digital gain and TX power tables, including "set maximum
   TX power"
 - RX sensitivity (only reached when a CCA correction is set)
-- `init_data.md` and `cal_data.md`: where the board parameters and
-  stored calibration values used by the above sit in the public
-  structures
+- `cal_data.md`: the stored calibration format (needed from M3)
 
 These are about half of the original code behind a channel change.
 None of the specs has been checked against hardware yet.

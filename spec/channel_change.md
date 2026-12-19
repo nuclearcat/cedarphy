@@ -49,8 +49,8 @@ Field meanings are inferred from use and are provisional.
 | ch-14 filter enabled | bool | whether the Japan channel-14 TX filter handling is active |
 | initialised, re-entry | bool, bool | both true when the PHY is being re-enabled after sleep, not first-time initialised |
 
-The first three live in the block that is saved in calibration data;
-its layout is specified in `spec/cal_data.md` (pending).
+The first three live in the saved calibration block. Its layout, as
+far as hybrid builds need it, is in `spec/state.md`.
 
 ## 1. `chip_v7_set_chan_nomac(channel, bw_cfg)`
 
@@ -216,8 +216,8 @@ Observed at 0x40080ce8..0x40080d79. Input: `offset`, int8_t.
 
 Channel group `g` from the current channel: 0 for channels 1..3, 1 for
 4..8, 2 for 9..14. Two board parameters per group, both int8_t: RX gain
-compensation `C[g]` and Bluetooth offset `B[g]` (from init data;
-positions in `spec/init_data.md`, pending).
+compensation `C[g]` and Bluetooth offset `B[g]` (from init data,
+`spec/init_data.md`).
 
 `v = C[g] + offset`
 
