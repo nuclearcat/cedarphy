@@ -158,6 +158,151 @@ Signatures are the call interface of each entry. An empty parameter list
 | 104 | 416 | `rom_get_pwctrl_correct` | 0x400065d4 | `int8_t (int16_t, int16_t *, uint8_t, uint8_t)` |  | 0 |
 | 105 | 420 | `rom_tx_pwctrl_bg_init` | 0x4000662c | `void ()` | yes | 1 |
 
+## Meaning of the entries (not normative)
+
+What each function is for, as far as the public ROM name, the ROM code
+and the specified replacements show. "**Known** (ROM)" means the ROM
+function was read and is short enough to be certain; "**Known**
+(spec)" means a spec file in this directory describes the entry.
+Everything marked **Guess** rests on the name alone.
+
+Vocabulary of the names (**Likely**): `pbus` is the parallel bus that
+carries gain and power-down words from the digital part to the
+analogue blocks, normally driven from the gain memory; `xpd` is
+"power down" control (so `xpd_rx_on` powers the receiver up); `dco`
+is DC offset; `sar` is the successive-approximation ADC behind the
+power detector; `pwdet` the TX power detector; `sdm` the sigma-delta
+modulator of the fractional-N synthesiser; `rfpll` the RF
+synthesiser; `txcap` the tuning capacitors of the TX output network;
+`cbw` channel bandwidth; `cen` centred; `rifs` reduced inter-frame
+space; `vit` the Viterbi decoder; `chip_v7` the vendor's generation
+name for this radio; `qdb` quarter dB.
+
+| # | ROM function | What it does | Confidence |
+|--:|--------------|--------------|------------|
+| 0 | `rom_phy_disable_agc` | Stop the receiver gain control and block detection (`spec/channel_change.md` 2). Same routine as entry 2 after replacement. | **Likely** |
+| 1 | `rom_phy_enable_agc` | Restart it. Same routine as entry 3 after replacement. | **Likely** |
+| 2 | `rom_disable_agc` | As entry 0; the shorter ROM original touches the run-mode field only. | **Likely** |
+| 3 | `rom_enable_agc` | As entry 1. | **Likely** |
+| 4 | `rom_phy_disable_cca` | Force "channel clear" so transmission does not wait for the medium: sets and clears override bits in 0x3ff5c074. For tests and calibration. | **Likely** |
+| 5 | `rom_phy_enable_cca` | Remove that override. | **Likely** |
+| 6 | `rom_pow_usr` | Integer power: first argument raised to the second, by repeated multiplication. | **Known** (ROM) |
+| 7 | `rom_gen_rx_gain_table` | Build the list of RX gain codes (RF steps, then baseband steps of 6 fine steps each) that the RX gain table is filled from. | **Likely** |
+| 8 | `rom_set_loopback_gain` | Force analogue RX and TX gains through the parallel bus for a TX-to-RX loopback measurement. | **Likely** |
+| 9 | `rom_set_cal_rxdc` | Apply a set of RX DC-offset corrections during RX calibration. | **Guess** |
+| 10 | `rom_loopback_mode_en` | Switch the internal TX-to-RX loopback path (block 0x67 register 0 bit 6) and both sample clocks. | **Likely** |
+| 11 | `rom_get_data_sat` | `clamp(value, upper, lower)`. | **Known** (ROM) |
+| 12 | `rom_set_pbus_mem` | Write the default contents of the gain memory at init. | **Likely** |
+| 13 | `rom_write_gain_mem` | Write one 64-bit gain memory entry (`spec/tx_power.md` 8). | **Known** (spec) |
+| 14 | `rom_rx_gain_force` | Force the RX gain table index: 0x3ff5c02c [31:24] = index, bit 23 = enable. | **Likely** |
+| 15 | `rom_set_txclk_en` | TX sample clock gate, 0x3ff460a0 [17:16]. | **Likely** |
+| 16 | `rom_set_rxclk_en` | RX sample clock gate, 0x3ff460a0 [15:14]. | **Likely** |
+| 17 | `rom_start_tx_tone_step` | Start the baseband test-tone generator: up to two tones, each with a frequency step and an attenuation. Calibration signal source. | **Likely** |
+| 18 | `rom_start_tx_tone` | The same with frequencies in MHz; converts MHz to the step unit (1/1024 or 1/4096 of 160 MHz) and calls entry 17. | **Likely** |
+| 19 | `rom_stop_tx_tone` | Stop the test tone. | **Likely** |
+| 20 | `rom_bb_bss_bw_40_en` | Select 40 MHz baseband clocking (`DPORT_WIFI_BB_CFG_REG` [3:2] = 1). | **Likely** |
+| 21 | `rom_clk_force_on_vit` | Force the Viterbi decoder clock on (0x3ff5cc40 bit 0). | **Likely** |
+| 22 | `rom_bb_rx_ht20_cen_bcov_en` | Receiver: 20 MHz signal centred in the 40 MHz path (0x3ff5d000 bit 6). | **Known** (ROM) for the bit, **Likely** for the meaning |
+| 23 | `rom_bb_tx_ht20_cen` | Transmit side of the same (0x60033c6c bit 27). | **Likely** |
+| 24 | `rom_spur_reg_write_one_tone` | Program one spur notch: frequency, enable, filter coefficients, subcarrier index (`spec/spur.md`). | **Likely** |
+| 25 | `rom_spur_coef_cfg` | Decide per channel which notches are needed (`spec/spur.md`). | **Known** (spec) |
+| 26 | `rom_bb_wdg_test_en` | Test mode of the baseband watchdog. | **Guess** |
+| 27 | `rom_mhz2ieee` | Frequency in MHz to channel number: 2484 -> 14, below that `(f - 2407) / 5`; a flag bit selects the 2.4 GHz rule. | **Known** (ROM) |
+| 28 | `rom_bb_bss_cbw40_dig` | Digital 20/40 switch (`spec/bandwidth.md` 2). | **Known** (spec) |
+| 29 | `rom_cbw2040_cfg` | 20-in-40 select (`spec/bandwidth.md` 5). | **Known** (spec) |
+| 30 | `rom_noise_floor_auto_set` | Let the hardware estimate the noise floor itself: sets bits 23 and 28 of 0x3ff5c018 and enables in 0x3ff5d044 and 0x3ff5d050. | **Likely** |
+| 31 | `rom_phy_get_noisefloor` | Read the measured noise floor (0x3ff5c050 [9:0]), clamp to -98..-88 dBm, re-arm the measurement. | **Likely** |
+| 32 | `rom_check_noise_floor` | Run one noise measurement with a 10 ms timeout and return it; a positive result marks a timeout. | **Likely** |
+| 33 | `rom_set_noise_floor` | Set the noise floor the receiver assumes (`spec/channel_change.md` 7.1). | **Known** (spec) |
+| 34 | `rom_chip_v7_rx_rifs_en` | Allow reception of frames separated by the reduced inter-frame space of 802.11n (0x3ff5c0f4 bit 0). | **Likely** |
+| 35 | `rom_rtc_mem_backup` | Copy a range of registers into RTC memory (`DR_REG_RTCMEM0_BASE`), to survive sleep. | **Likely** |
+| 36 | `rom_rtc_mem_recovery` | Copy them back. | **Likely** |
+| 37 | `rom_chip_i2c_readReg` | Internal I2C read at the lowest level: command word to the bus master of the given host, wait, fetch. The replacement adds a critical section and pauses the channel sequencer, which shares hosts 0 and 1. | **Likely** |
+| 38 | `rom_i2c_readReg` | Thin wrapper: calls entry 37. | **Known** (ROM) |
+| 39 | `rom_chip_i2c_writeReg` | Internal I2C write at the lowest level; replacement as for entry 37. | **Likely** |
+| 40 | `rom_i2c_writeReg` | Thin wrapper: calls entry 39. | **Known** (ROM) |
+| 41 | `rom_i2c_readReg_Mask` | Read bits msb..lsb of an I2C register. | **Known** (ROM) |
+| 42 | `rom_i2c_writeReg_Mask` | Replace bits msb..lsb of an I2C register (read, modify, write). | **Known** (ROM) |
+| 43 | `rom_pbus_force_mode` | Parallel bus source: gain memory (normal) or software-forced words (0x3ff46094 bit 0). | **Likely** |
+| 44 | `rom_pbus_rd_addr` | Address of the register in which a given bus word can be read back (0x3ff460a8..0x3ff460b4). | **Known** (ROM) |
+| 45 | `rom_pbus_rd_shift` | Bit position of that word in the register. | **Likely** |
+| 46 | `rom_pbus_force_test` | Force one parallel bus word: bus number, word index, 9-bit value. | **Likely** |
+| 47 | `rom_pbus_rd` | Read one parallel bus word back (9 bits). | **Known** (ROM) |
+| 48 | `rom_pbus_debugmode` | Enter forced mode (entry 43 with true). | **Likely** |
+| 49 | `rom_pbus_workmode` | Back to memory-driven mode (entry 43 with false). | **Known** (ROM) |
+| 50 | `rom_pbus_set_rxgain` | Force an RX gain code onto the bus. | **Likely** |
+| 51 | `rom_pbus_xpd_rx_off` | Power the receive chain down through forced bus words. | **Likely** |
+| 52 | `rom_pbus_xpd_rx_on` | Power it up with a given baseband setting; transmit words cleared. | **Likely** |
+| 53 | `rom_pbus_xpd_tx_off` | Power the transmit chain down. | **Likely** |
+| 54 | `rom_pbus_xpd_tx_on` | Power it up with a given PA code and baseband gain. | **Likely** |
+| 55 | `rom_pbus_set_dco` | Force the four DC-offset correction words. | **Likely** |
+| 56 | `rom_rfpll_reset` | Reset the RF PLL. The replacement does nothing: on this chip revision the reset is not wanted. | **Known** (empty), **Guess** (reason) |
+| 57 | `rom_restart_cal` | Restart the VCO calibration (pulses bits 6 and 5 of block 0x62 register 0). | **Likely** |
+| 58 | `rom_write_rfpll_sdm` | Write the three divider bytes to block 0x63 registers 3..5, bracketed by control writes 7 and 0x17 to register 0. | **Known** (ROM) |
+| 59 | `rom_wait_rfpll_cal_end` | Poll block 0x62 register 7 bit 7 every 20 us, up to 100 times, for "calibration finished". | **Likely** |
+| 60 | `rom_rfpll_set_freq` | Compute the three divider bytes from frequency, crystal and offset (`spec/synthesiser.md`, meaning notes). Pure arithmetic. | **Likely** |
+| 61 | `rom_set_channel_freq` | Tune to a channel the slow way, with a VCO calibration; returns the frequency in MHz. | **Likely** |
+| 62 | `rom_phy_freq_correct` | Apply a frequency offset to the baseband side. | **Guess** |
+| 63 | `rom_set_rf_freq_offset` | Entries 56, 60, 58, 57, 59 in that order: one complete "set frequency and calibrate". | **Known** (ROM) |
+| 64 | `rom_chip_v7_rx_init` | Default analogue settings of the receive chain. | **Likely** |
+| 65 | `rom_chip_v7_tx_init` | Default analogue settings of the transmit chain. | **Likely** |
+| 66 | `rom_chip_v7_bt_init` | Default analogue settings for Bluetooth. | **Likely** |
+| 67 | `rom_txbbgain_to_index` | TX baseband gain code to index 0..4 (`spec/tx_power.md` 8). | **Known** (spec) |
+| 68 | `rom_index_to_txbbgain` | The inverse: 1..4 -> 0x20, 0xa0, 0x120, 0x30, otherwise 0x100. | **Likely** |
+| 69 | `rom_txdc_cal_init` | Prepare the TX carrier-leak (DC offset) calibration. | **Likely** |
+| 70 | `rom_txdc_cal_v70` | Run it. | **Likely** |
+| 71 | `rom_en_pwdet` | Switch on the TX power detector and its ADC path. | **Likely** |
+| 72 | (none) | Empty slot. | **Known** |
+| 73 | `rom_txcal_work_mode` | Leave TX calibration: tone off, TX clock off, receive chain on, bus back to memory-driven. | **Likely** |
+| 74 | `rom_txiq_set_reg` | Load a TX I/Q correction into its register. | **Likely** |
+| 75 | `rom_read_sar_dout` | Read the eight 12-bit results of the detector ADC (0x3ff4e080 onward, stored inverted). | **Likely** |
+| 76 | `rom_get_fm_sar_dout` | Trigger a conversion and return signal and reference levels with the offset removed. | **Likely** |
+| 77 | `rom_txtone_linear_pwr` | Detector reading of a test tone as a linear ratio, summed over four conversions. | **Likely** |
+| 78 | `rom_txiq_get_mis_pwr` | Measure the image power for two trial settings; the raw data of TX I/Q calibration. | **Likely** |
+| 79 | `rom_txiq_cover` | Search loop of TX I/Q calibration ("converge"). | **Guess** |
+| 80 | `rom_abs_temp` | Absolute value. | **Known** (ROM) |
+| 81 | `rom_iq_est_enable` | Start the baseband DC/IQ estimator over a given number of samples and wait for it. | **Likely** |
+| 82 | `rom_iq_est_disable` | Stop it. | **Likely** |
+| 83 | `rom_dc_iq_est` | Run the estimator once: mean I, mean Q, and the remaining signal power in dB. | **Likely** |
+| 84 | `rom_pbus_rx_dco_cal` | RX DC-offset calibration for one gain setting, using forced bus words. | **Likely** |
+| 85 | `rom_rxiq_get_mis` | Measure RX I/Q mismatch. | **Guess** |
+| 86 | `rom_rxiq_set_reg` | Load an RX I/Q correction. | **Guess** |
+| 87 | `rom_rxiq_cover_mg_mp` | Search loop of RX I/Q calibration, magnitude and phase. | **Guess** |
+| 88 | `rom_rfcal_rxiq` | RX I/Q calibration, top level. | **Guess** |
+| 89 | `rom_get_rfcal_rxiq_data` | One RX I/Q calibration measurement packed as a correction word. | **Guess** |
+| 90 | `rom_set_chan_cal_interp` | Interpolate a calibration value across channels (`spec/channel_change.md` 7.4). | **Known** (spec) |
+| 91 | `rom_set_txcap_reg` | Write the TX tuning capacitors for a channel (`spec/channel_change.md` 7.3). | **Known** (spec) |
+| 92 | `rom_rfcal_txcap` | Find those capacitor codes by maximising detected tone power. | **Likely** |
+| 93 | `rom_linear_to_db` | Integer logarithm from the bit position and a 16-entry mantissa table: 48 units per factor of two. If the input is an amplitude that is 1/8 dB per unit. | **Known** (ROM) for the arithmetic, **Guess** for the unit |
+| 94 | `rom_get_power_db` | Detector power in dB: converts signal and reference with entry 93 and subtracts. | **Likely** |
+| 95 | `rom_meas_tone_pwr_db` | Send a test tone at a given attenuation and return its detected power, averaged. | **Likely** |
+| 96 | (none) | Empty slot. | **Known** |
+| 97 | `rom_rfcal_pwrctrl` | TX power calibration: find the attenuation per level that meets the target. | **Likely** |
+| 98 | `rom_tx_atten_set_interp` | Set TX attenuation for a channel by interpolation. | **Guess** |
+| 99 | `rom_target_power_add_backoff` | `out[k] = in[k] - min(backoff, 24)` for six levels. | **Known** (ROM) |
+| 100 | `rom_get_rf_gain_qdb` | Gain of an RF gain step in 0.25 dB, from a small table. | **Likely** |
+| 101 | `rom_correct_rf_ana_gain` | Adjust analogue TX gain and attenuation after calibration. | **Guess** |
+| 102 | `rom_phy_get_vdd33` | Measure the 3.3 V supply with the SAR ADC. | **Likely** |
+| 103 | `rom_get_sar_dout` | One power detector measurement. | **Likely** |
+| 104 | `rom_get_pwctrl_correct` | Loop filter of TX power tracking: leaky accumulation of the power error; returns a correction step when the accumulator crosses a threshold. | **Likely** |
+| 105 | `rom_tx_pwctrl_bg_init` | Arm background power tracking: detector on (entry 71), then 0x3ff4e060 bit 1. | **Likely** |
+
+Why a table at all (**Likely**): ROM code cannot be patched, so its
+PHY functions call each other through pointers in RAM; firmware
+released after the ROM was frozen swaps in corrected versions. The 47
+replaced entries are therefore a list of what had to change after
+tape-out: AGC gating, the low-level I2C access (to coexist with the
+hardware channel sequencer), noise floor handling, the synthesiser
+arithmetic and calibration waits, bandwidth switching, and most of
+the calibration measurement primitives.
+
+Groups (**Likely**): 0..5 receiver gating; 6..19 calibration plumbing
+and gain memory; 20..29 bandwidth and spur; 30..34 noise floor and
+receiver options; 35..36 sleep; 37..42 internal I2C; 43..55 parallel
+bus; 56..63 synthesiser; 64..66 analogue defaults; 67..79 TX
+calibration; 80..89 estimator and RX calibration; 90..105 per-channel
+values and TX power control.
+
 ## Open points
 
 - Which ROM functions call which entries (needed to know where a
