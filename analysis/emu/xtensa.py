@@ -28,6 +28,17 @@ def s32(v):
     return v - (1 << 32) if v & 0x80000000 else v
 
 
+def f32(bits):
+    return struct.unpack("<f", struct.pack("<I", bits & M32))[0]
+
+
+def f32bits(value):
+    try:
+        return struct.unpack("<I", struct.pack("<f", value))[0]
+    except OverflowError:
+        return 0x7F800000 if value > 0 else 0xFF800000
+
+
 def _parse_ops(text):
     ops = []
     if not text:
@@ -128,6 +139,7 @@ class Cpu:
         self.frames = []
         self.r = [0] * 16
         self.sar = 0
+        self.f = [0] * 16     # float registers, as raw single-precision bits
         self.lbeg = self.lend = None
         self.lcount = 0
         self.steps = 0
@@ -311,6 +323,27 @@ class Cpu:
             elif op == "movgez":
                 if s32(g(2)) >= 0:
                     setr(0, g(1))
+            elif op == "wfr":
+                self.f[int(o[0][1][1:])] = g(1)
+            elif op == "rfr":
+                setr(0, self.f[int(o[1][1][1:])])
+            elif op == "lsi":
+                self.f[int(o[0][1][1:])] = mem.read(g(1) + o[2], 4)
+            elif op == "ssi":
+                mem.write(g(1) + o[2], 4, self.f[int(o[0][1][1:])])
+            elif op in ("add.s", "sub.s", "mul.s"):
+                a, b = f32(self.f[int(o[1][1][1:])]), f32(self.f[int(o[2][1][1:])])
+                v = a + b if op == "add.s" else a - b if op == "sub.s" else a * b
+                self.f[int(o[0][1][1:])] = f32bits(v)
+            elif op in ("float.s", "ufloat.s"):
+                v = s32(g(1)) if op == "float.s" else g(1)
+                self.f[int(o[0][1][1:])] = f32bits(v / (1 << o[2]))
+            elif op in ("trunc.s", "utrunc.s"):
+                v = f32(self.f[int(o[1][1][1:])]) * (1 << o[2])
+                if v != v:  # NaN
+                    v = 0
+                lo, hi = (0, M32) if op == "utrunc.s" else (-(1 << 31), (1 << 31) - 1)
+                setr(0, int(max(lo, min(hi, v))))
             elif op == "j":
                 nxt = o[0]
             elif op == "jx":

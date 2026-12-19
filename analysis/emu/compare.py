@@ -106,8 +106,9 @@ class Ours:
             for i, b in enumerate(machine.mem.raw(SCRATCH, 6)):
                 out[i] = b
 
-        def no_rom61(*a):
-            raise RuntimeError("ROM retune path is not supported by the interpreter (floating point)")
+        def rom_entry(n, *a):
+            table = machine.mem.read(machine.addr["g_phyFuns"], 4)
+            return cpu.call(machine.mem.read(table + 4 * n, 4), *a)
 
         impl = {
             "reg_read": lambda a: per.read(a),
@@ -120,7 +121,7 @@ class Ours:
             "i2c_write_mask": i2c_wr_mask,
             "rom11_get_data_sat": lambda v, hi, lo: ct.c_int32(cpu.call("rom_get_data_sat", v, hi, lo)).value,
             "rom24_spur_write_one_tone": lambda k, c: cpu.call("rom_spur_reg_write_one_tone", k, c) and None,
-            "rom61_set_channel_freq": no_rom61,
+            "rom61_set_channel_freq": lambda ch, xtal, off: rom_entry(61, ch, xtal, off) & 0xFFFF,
             "rom99_target_power_add_backoff": rom99,
             "enter_critical": lambda: 0,
             "exit_critical": lambda level: None,
@@ -212,7 +213,10 @@ def one_seed(lib, case, args, seed, verbose):
         m.randomise_state(seed)
         constrain(m, seed)
         m.install_rom_table()
-        m.mem.write(flags_addr, 4, m.mem.read(flags_addr, 4) | 0x10)
+        # "Synthesiser data prepared": set on three seeds of four, so that
+        # the ROM retune path used before that point is exercised too.
+        flags = m.mem.read(flags_addr, 4)
+        m.mem.write(flags_addr, 4, (flags & ~0x10) if seed % 4 == 0 else (flags | 0x10))
         m.per.trace.clear()
         return m
 

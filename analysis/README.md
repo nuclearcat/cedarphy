@@ -91,8 +91,8 @@ Run from the repository root. Each step reads the previous step's output.
    - `analysis/emu/xtensa.py` is a small Xtensa interpreter that
      executes the objdump text of the reference ELF and of the PHY part
      of the ROM (no instruction decoder; windowed calls are modelled
-     with a stack of register frames; floating-point instructions are
-     not implemented);
+     with a stack of register frames; the few single-precision
+     floating-point instructions the code uses are implemented);
    - `analysis/emu/machine.py` supplies the surroundings: stubs for the
      functions the library imports, the ROM's soft-float helpers, the
      internal-I2C accessors, and a register model. A register reads

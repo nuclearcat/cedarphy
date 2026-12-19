@@ -169,8 +169,10 @@ runs it beside the original from the same randomised state: channel set
 hardware frequency switching produce identical access traces and final
 state. The comparison found and fixed several spec errors on the way.
 
-Not covered by that comparison: the ROM retune path (needs floating
-point in the interpreter), RX sensitivity, channel arguments outside
+The retune path through the ROM, used before initialisation has
+prepared the synthesiser data, is included (one seed in four).
+
+Not covered by that comparison: RX sensitivity, channel arguments outside
 1..14, and anything about real hardware: the register model is our own.
 The hybrid build exists: `idf/cedarphy/` is an ESP-IDF component that
 links `src/` and `target/esp32/` beside the original and redirects the
