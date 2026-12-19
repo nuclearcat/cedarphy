@@ -1,10 +1,27 @@
 /*
- * cedarphy HAL for the ESP32 target.
- * spec/hybrid_link.md "Hardware layer on the target".
+ * cedarphy hardware layer for the ESP32.
+ *
+ * Maps each cedar_hal_ function onto what the chip and its firmware
+ * provide:
+ *  - registers: ESP-IDF's protected read, plain volatile stores;
+ *  - the internal I2C bus and four helper routines: the mask ROM,
+ *    through its table of PHY function pointers;
+ *  - critical sections, the crystal frequency and logging: the
+ *    firmware's PHY support code.
+ *
+ * In a build that keeps the original PHY library beside this code, the
+ * low-level I2C entries of the ROM table have been replaced by the
+ * original's versions, which pause the channel sequencer around each
+ * transfer; the thin ROM wrappers used here (entries 38, 40, 41, 42)
+ * end up in those, so our I2C traffic is as safe as the original's.
  *
  * No ESP-IDF header is included; the few firmware and ROM functions
  * used are declared here with the prototypes the ESP-IDF sources give,
- * so the file also compiles outside ESP-IDF.
+ * so the file also compiles outside ESP-IDF.  None of this has to be
+ * placed in RAM.
+ *
+ * spec/hybrid_link.md "Hardware layer on the target".
+ * Written from the specifications in spec/.
  */
 #include <stdint.h>
 #include "cedar_hal.h"
@@ -13,10 +30,14 @@
 /* Imports (spec/interface.md section 3)                               */
 /* ------------------------------------------------------------------ */
 
+/* Register read that is safe against the dual-core bus erratum. */
 uint32_t esp_dport_access_reg_read(uint32_t reg);
+/* ROM busy-wait. */
 void ets_delay_us(uint32_t us);
+/* The PHY's interrupt lock; enter returns the state to restore. */
 uint32_t phy_enter_critical(void);
 void phy_exit_critical(uint32_t level);
+/* printf-style log output of the PHY support code. */
 int phy_printf(const char *format, ...);
 /* ESP-IDF declares the result as an enumeration whose values are the
  * crystal frequency in MHz; the spec has it declared as int, which
@@ -24,12 +45,27 @@ int phy_printf(const char *format, ...);
 int rtc_get_xtal(void);
 
 /* The ROM function table: 106 function pointers, indexed by entry
- * number (spec/rom_table.md).  Set by the original's initialisation
- * before any entry point of ours can run. */
+ * number (spec/rom_table.md).  ROM code cannot be patched, so its PHY
+ * functions call each other through this table in RAM and firmware
+ * swaps in corrected versions.  The pointer is set early in the
+ * original library's initialisation, before that initialisation first
+ * calls any entry point of ours. */
 typedef void (*cedar_rom_entry)(void);
 extern cedar_rom_entry *g_phyFuns;
 
-/* Signatures of the entries used, from spec/rom_table.md. */
+/* Entry numbers used here, with the ROM's public names. */
+enum {
+    ROM_GET_DATA_SAT          = 11,  /* rom_get_data_sat */
+    ROM_SPUR_WRITE_ONE_TONE   = 24,  /* rom_spur_reg_write_one_tone */
+    ROM_I2C_READ              = 38,  /* rom_i2c_readReg */
+    ROM_I2C_WRITE             = 40,  /* rom_i2c_writeReg */
+    ROM_I2C_READ_MASK         = 41,  /* rom_i2c_readReg_Mask */
+    ROM_I2C_WRITE_MASK        = 42,  /* rom_i2c_writeReg_Mask */
+    ROM_SET_CHANNEL_FREQ      = 61,  /* rom_set_channel_freq */
+    ROM_TARGET_POWER_BACKOFF  = 99,  /* rom_target_power_add_backoff */
+};
+
+/* Signatures of those entries, from spec/rom_table.md. */
 typedef int32_t (*rom11_fn)(int32_t, int32_t, int32_t);
 typedef void (*rom24_fn)(uint8_t, int);
 typedef uint8_t (*rom38_fn)(uint8_t, uint8_t, uint8_t);
@@ -40,7 +76,8 @@ typedef void (*rom42_fn)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t,
 typedef uint16_t (*rom61_fn)(int8_t, uint8_t, int16_t);
 typedef void (*rom99_fn)(uint8_t *, uint8_t *, int16_t);
 
-/* Entry n of the table, as a function of type t. */
+/* Entry n of the table, as a function of type t.  The table is read
+ * at every call, so a replacement installed later is picked up. */
 #define ROM_ENTRY(t, n) ((t)g_phyFuns[n])
 
 /* A peripheral register as an lvalue.  Addresses are 32-bit; going
@@ -51,16 +88,20 @@ typedef void (*rom99_fn)(uint8_t *, uint8_t *, int16_t);
 /* Registers and time                                                  */
 /* ------------------------------------------------------------------ */
 
+/* Every ordinary register read goes through the protected read. */
 uint32_t cedar_hal_reg_read(uint32_t addr)
 {
     return esp_dport_access_reg_read(addr);
 }
 
+/* One volatile load, for the single access made through the
+ * 0x6000xxxx view of the peripherals. */
 uint32_t cedar_hal_reg_read_raw(uint32_t addr)
 {
     return REG32(addr);
 }
 
+/* One volatile store. */
 void cedar_hal_reg_write(uint32_t addr, uint32_t value)
 {
     REG32(addr) = value;
@@ -77,52 +118,56 @@ void cedar_hal_delay_us(uint32_t us)
 
 uint8_t cedar_hal_i2c_read(uint8_t block, uint8_t host, uint8_t reg)
 {
-    return ROM_ENTRY(rom38_fn, 38)(block, host, reg);
+    return ROM_ENTRY(rom38_fn, ROM_I2C_READ)(block, host, reg);
 }
 
 void cedar_hal_i2c_write(uint8_t block, uint8_t host, uint8_t reg,
                          uint8_t data)
 {
-    ROM_ENTRY(rom40_fn, 40)(block, host, reg, data);
+    ROM_ENTRY(rom40_fn, ROM_I2C_WRITE)(block, host, reg, data);
 }
 
 uint8_t cedar_hal_i2c_read_mask(uint8_t block, uint8_t host, uint8_t reg,
                                 uint8_t msb, uint8_t lsb)
 {
-    return ROM_ENTRY(rom41_fn, 41)(block, host, reg, msb, lsb);
+    return ROM_ENTRY(rom41_fn, ROM_I2C_READ_MASK)(block, host, reg, msb, lsb);
 }
 
 void cedar_hal_i2c_write_mask(uint8_t block, uint8_t host, uint8_t reg,
                               uint8_t msb, uint8_t lsb, uint8_t data)
 {
-    ROM_ENTRY(rom42_fn, 42)(block, host, reg, msb, lsb, data);
+    ROM_ENTRY(rom42_fn, ROM_I2C_WRITE_MASK)(block, host, reg, msb, lsb, data);
 }
 
 /* ------------------------------------------------------------------ */
 /* Kept ROM entries: 11, 24, 61, 99                                    */
 /* ------------------------------------------------------------------ */
 
+/* 11 clamps a value; 24 programs one spur notch; 61 is the slow
+ * tune-with-calibration used before the frequency memory is ready; 99
+ * subtracts a capped backoff from the six power levels. */
+
 int32_t cedar_hal_rom11_get_data_sat(int32_t value, int32_t upper,
                                      int32_t lower)
 {
-    return ROM_ENTRY(rom11_fn, 11)(value, upper, lower);
+    return ROM_ENTRY(rom11_fn, ROM_GET_DATA_SAT)(value, upper, lower);
 }
 
 void cedar_hal_rom24_spur_write_one_tone(uint8_t notch, int coef)
 {
-    ROM_ENTRY(rom24_fn, 24)(notch, coef);
+    ROM_ENTRY(rom24_fn, ROM_SPUR_WRITE_ONE_TONE)(notch, coef);
 }
 
 uint16_t cedar_hal_rom61_set_channel_freq(int8_t channel, uint8_t xtal_sel,
                                           int16_t freq_offset)
 {
-    return ROM_ENTRY(rom61_fn, 61)(channel, xtal_sel, freq_offset);
+    return ROM_ENTRY(rom61_fn, ROM_SET_CHANNEL_FREQ)(channel, xtal_sel, freq_offset);
 }
 
 void cedar_hal_rom99_target_power_add_backoff(uint8_t *out, uint8_t *in,
                                               int16_t backoff)
 {
-    ROM_ENTRY(rom99_fn, 99)(out, in, backoff);
+    ROM_ENTRY(rom99_fn, ROM_TARGET_POWER_BACKOFF)(out, in, backoff);
 }
 
 /* ------------------------------------------------------------------ */
@@ -146,6 +191,7 @@ int cedar_hal_rtc_get_xtal(void)
 
 void cedar_hal_log(const char *msg)
 {
-    /* The format is exactly "%s", as the spec requires. */
+    /* The format is exactly "%s": the message is data, never a
+     * format string. */
     (void)phy_printf("%s", msg);
 }
