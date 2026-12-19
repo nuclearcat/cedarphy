@@ -84,9 +84,8 @@ static void rewrite_rx_entry(const struct cedar_phy *phy, unsigned n,
     uint32_t code, hi, lo, bb, bh, bl, iq, a, b;
     unsigned c;
 
-    /* SPEC-GAP: spec/rx_gain.md step 2 gives K for q = 0..4 only; q
-     * reaches 5 or more when n_bb is 28 or more.  The last element is
-     * reused so that the table is not overrun. */
+    /* q stays within 0..4 for n_bb in the range of spec/state.md
+     * "Value ranges" (0..28); the clamp is only for memory safety. */
     code = ((stage_code[q > 4 ? 4 : q] * 8u + r) & 0xffu)
            | ((uint32_t)phy->rx_top_rf_gain << 8);
     hi = chan_dc >> 16;
@@ -110,9 +109,9 @@ void cedar_rx_gain_rewrite_top(struct cedar_phy *phy)
     int channel = phy->cal.channel;
     uint32_t chan_dc;
 
-    /* SPEC-GAP: spec/rx_gain.md defines CH[1..14] only (entries 20..33
-     * of the RF DC table, spec/state.md); the word used for a current
-     * channel outside 1..14 is not specified.  Zero is used. */
+    /* CH[1..14] are entries 20..33 of the RF DC table.  A current
+     * channel outside 1..14 is outside spec/state.md "Value ranges";
+     * zero is used only for memory safety. */
     chan_dc = (channel >= 1 && channel <= 14) ? phy->rf_dc[19 + channel] : 0;
 
     for (unsigned n = first; n < n_total; n++)

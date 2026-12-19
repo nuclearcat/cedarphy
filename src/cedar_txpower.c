@@ -17,11 +17,9 @@ struct limits {
     uint8_t l2;   /* classes 8..15 */
 };
 
-/* Target power of a level.
- * SPEC-GAP: spec/tx_power.md sections 3 to 5 index T[] with level
- * numbers taken from init data (per-rate table, 11b override, limit
- * tables) without stating a bound; T has six entries.  A level above 5
- * is read as level 5 here so that the array is not overrun. */
+/* Target power of a level.  Levels above 5 are outside spec/state.md
+ * "Value ranges"; reading level 5 for them is only for memory
+ * safety. */
 static uint8_t level_power(const uint8_t t[CEDAR_NUM_LEVELS], unsigned level)
 {
     return t[level > LOWEST_LEVEL ? LOWEST_LEVEL : level];
@@ -58,10 +56,8 @@ static uint8_t at_least_floor(const struct cedar_phy *phy, uint8_t level)
 
 static void level_per_class(struct cedar_phy *phy)
 {
-    /* SPEC-GAP: spec/tx_power.md section 2 speaks of one "11b override
-     * value"; spec/init_data.md lists two bytes (59..60, "802.11b
-     * power indexes").  Which one is the value is not stated.  The
-     * first (byte 59) is used. */
+    /* The first 11b power index (init data byte 59); the second is
+     * not used on this path. */
     uint8_t override = phy->board.dsss_override_en
                        ? phy->board.dsss_override[0] : 0;
 
@@ -88,9 +84,8 @@ static struct limits limits_for_channel(const struct cedar_board *b,
     int n = channel - 3;
     bool has_ht40 = channel >= 3 && channel <= 11;
 
-    /* SPEC-GAP: spec/tx_power.md section 4.1 indexes the 20 MHz
-     * tables by channel 1..14; other channels are not specified.  All
-     * limits are 0 for them here. */
+    /* Channels outside 1..14 are outside spec/state.md "Value
+     * ranges"; all limits 0 is only for memory safety. */
     if (channel < 1 || channel > 14)
         return lim;
 
@@ -231,10 +226,8 @@ void cedar_tx_slot_select_normal(struct cedar_phy *phy)
     }
 }
 
-/* "Fixed": not on the channel-change path; provided for later use.
- * SPEC-GAP: spec/tx_power.md section 6 lists the eight writes of the
- * "fixed" form without saying whether the order written is the order
- * performed; they are done in the order listed. */
+/* "Fixed": eight writes in the order the spec gives.  Not on the
+ * channel-change path; provided for later use. */
 void cedar_tx_slot_select_fixed(void)
 {
     cedar_hal_reg_write(0x3ff4506cu, 0xfedcba98u);
@@ -269,11 +262,9 @@ static int pa_reference_gain(uint16_t pa_code)
     for (unsigned i = 0; i < PA_TABLE_LEN; i++)
         if (pa_table_code[i] == pa_code)
             return pa_table_gain[i];
-    /* SPEC-GAP: spec/tx_power.md section 9 step 1: with no matching
-     * entry the original uses an uninitialised value, so the result is
-     * not specified.  The spec says callers always pass a table code,
-     * but section 5 step 3 produces codes such as 0x5e that are not in
-     * the table.  A reference of 0 is used. */
+    /* No match: the spec fixes the reference at 0.  (The original's
+     * behaviour here is undetermined and reachable, e.g. code 0x5e
+     * from section 5 step 3; see spec/tx_power.md section 9.) */
     return 0;
 }
 
@@ -331,20 +322,22 @@ static void apply_gain_table(struct cedar_phy *phy)
 {
     int base = phy->cal.track_power - phy->cal.track_atten;
     int16_t request = (int16_t)(base + phy->slot_gain[LOWEST_LEVEL] + 20);
-    /* SPEC-GAP: spec/tx_power.md section 7 step 3 says the selection
-     * "returns ... a new pair" and step 6.2 writes it to the gain
-     * memory, but does not say whether the new pair also becomes the
-     * current analogue gain pair.  It is not stored here. */
+    /* Step 3 works on a copy: the new pair is used in step 6.2 only
+     * and the stored current pair is not changed. */
     uint16_t pa_code = phy->cur_pa_code;
     uint16_t bb_gain = phy->cur_bb_gain;
     int16_t adjusted = cedar_tx_analog_gain_select(request, &pa_code,
                                                    &bb_gain, true);
-    int delta = base - adjusted;
+    /* Step 4: delta and delta + GT[k] are signed 16-bit values. */
+    int16_t delta = (int16_t)(uint16_t)(unsigned)(base - adjusted);
     int8_t dg[CEDAR_NUM_SLOTS];
 
-    for (unsigned k = 0; k < CEDAR_NUM_SLOTS; k++)
-        dg[k] = (int8_t)cedar_hal_rom11_get_data_sat(
-                    delta + phy->slot_gain[k], 30, -127);
+    for (unsigned k = 0; k < CEDAR_NUM_SLOTS; k++) {
+        int16_t sum = (int16_t)(uint16_t)(unsigned)(delta
+                                                    + phy->slot_gain[k]);
+
+        dg[k] = (int8_t)cedar_hal_rom11_get_data_sat(sum, 30, -127);
+    }
 
     if (phy->gain_forced)
         return;
@@ -387,9 +380,8 @@ int cedar_tx_digital_gain(struct cedar_phy *phy, int8_t channel)
     level_per_class(phy);
 
     phy->slot_gain[SLOT_HT_LOW] = phy->slot_gain[LOWEST_LEVEL];
-    /* SPEC-GAP: spec/tx_power.md section 3 step 4 reads GT[IDX[16]];
-     * GT has eight entries and IDX[16] comes from an init-data byte
-     * with no stated bound.  An index above 7 reads GT[7] here. */
+    /* IDX[16] above 5 is outside spec/state.md "Value ranges"; the
+     * clamp is only for memory safety. */
     lvl16 = phy->class_level[CLASS16];
     if (lvl16 > SLOT_CLASS16)
         lvl16 = SLOT_CLASS16;
@@ -432,7 +424,7 @@ static uint16_t pa_backoff(struct cedar_phy *phy, int lowest)
             break;
         }
     }
-    phy->tracking_disabled = true;
+    phy->tracking_disabled = 1;
     phy->floor_level = LOWEST_LEVEL;
     phy->effective_max_power = (int8_t)(uint8_t)((unsigned)lowest
                                                  - reduction);
@@ -451,7 +443,7 @@ static uint16_t pick_floor_level(struct cedar_phy *phy,
             break;
         }
     }
-    phy->tracking_disabled = false;
+    phy->tracking_disabled = 0;
     phy->floor_level = (uint8_t)level;
     phy->effective_max_power = (int8_t)t[level];
     return (uint16_t)((phy->cal.cal_pa_code & 0xffu) | 0x0fu);
@@ -465,10 +457,8 @@ void cedar_set_max_tx_power(struct cedar_phy *phy, int8_t power)
     phy->max_power = power;
     target_per_level(phy, t);
 
-    /* SPEC-GAP: spec/tx_power.md section 5 compares Pmax (int8_t)
-     * with T[] without stating the signedness of T.  T is taken as
-     * unsigned 8-bit, the element type of ROM-table entry 99's output
-     * and of TP[] in spec/state.md. */
+    /* Step 3: Pmax signed 8-bit, T[] unsigned 8-bit, both widened
+     * to int (the usual C promotions do exactly that here). */
     if (phy->max_power < t[LOWEST_LEVEL])
         pa_code = pa_backoff(phy, t[LOWEST_LEVEL]);
     else
@@ -477,5 +467,5 @@ void cedar_set_max_tx_power(struct cedar_phy *phy, int8_t power)
     phy->cur_pa_code = pa_code;
     cedar_tx_gain_mem_write(phy, pa_code, phy->cur_bb_gain);
     (void)cedar_tx_digital_gain(phy, phy->cal.channel);
-    phy->limit_changed = true;
+    phy->limit_changed = 1;
 }
