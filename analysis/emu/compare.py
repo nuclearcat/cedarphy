@@ -9,8 +9,8 @@ of peripheral accesses and the two final states must be equal.
 
   analysis/emu/compare.py [--seeds N] [--first-seed K] CASE [ARG...]
 
-Cases: set_channel CH BW | agc_disable | agc_enable | hw_switch_off |
-       hw_switch_on | max_tx_power P
+CASE is one of the entry points in the CASES table below, or "all".
+Without ARGs, a case that takes arguments gets seed-derived ones.
 
 Needs gcc. Output is analysis material (it quotes register traffic of
 the original).
@@ -21,6 +21,7 @@ import ctypes as ct
 import glob
 import hashlib
 import os
+import random
 import re
 import subprocess
 import sys
@@ -137,28 +138,63 @@ class Ours:
 
     def run(self, case, args, state, base):
         """state: bytearray copy of the original's variables, starting at
-        address 'base'. Modified in place by the export."""
+        address 'base'. Modified in place by the export. Returns what the
+        entry point returned, or None."""
+        _, name, takes_phy, argtypes, restype, _ = CASES[case]
         fields = orig_map_fields()
         buf = (ct.c_uint8 * len(state)).from_buffer(state)
         ptrs = (ct.c_void_p * len(fields))()
         for i, (_, addr) in enumerate(fields):
             ptrs[i] = ct.addressof(buf) + (addr - base)
         L = self.lib
+        fn = getattr(L, name)
+        fn.restype = restype
+        call_args = [t(a) for t, a in zip(argtypes, args)]
         L.cedar_phy_reset(self.phy)
         L.cedar_hybrid_import(self.phy, ptrs)
-        if case == "set_channel":
-            L.cedar_set_channel(self.phy, ct.c_uint8(args[0]), ct.c_uint8(args[1]))
-        elif case == "agc_disable":
-            L.cedar_agc_disable()
-        elif case == "agc_enable":
-            L.cedar_agc_enable()
-        elif case == "hw_switch_off":
-            L.cedar_hw_freq_switch_off()
-        elif case == "hw_switch_on":
-            L.cedar_hw_freq_switch_on(self.phy)
-        elif case == "max_tx_power":
-            L.cedar_set_max_tx_power(self.phy, ct.c_int8(args[0]))
+        result = fn(self.phy, *call_args) if takes_phy else fn(*call_args)
         L.cedar_hybrid_export(self.phy, ptrs)
+        return result
+
+
+U8, I8, INT, BOOL = ct.c_uint8, ct.c_int8, ct.c_int, ct.c_bool
+BW = (0, 1, 2, 3, 5)
+
+# case -> (exported symbol of the original, our function, whether ours takes
+# the state first, argument types, result type, argument generator)
+CASES = {
+    "set_channel": ("chip_v7_set_chan_nomac", "cedar_set_channel", True, [U8, U8], None,
+                    lambda r: [r.randint(1, 14), r.choice(BW)]),
+    "agc_disable": ("disable_wifi_agc", "cedar_agc_disable", False, [], None, None),
+    "agc_enable": ("enable_wifi_agc", "cedar_agc_enable", False, [], None, None),
+    "hw_switch_off": ("phy_dis_hw_set_freq", "cedar_hw_freq_switch_off", False, [], None, None),
+    "hw_switch_on": ("phy_en_hw_set_freq", "cedar_hw_freq_switch_on", True, [], None, None),
+    # spec/runtime.md
+    "read_hw_noisefloor": ("read_hw_noisefloor", "cedar_read_hw_noisefloor", True, [], INT, None),
+    "noise_check_loop": ("noise_check_loop", "cedar_noise_check_loop", True, [INT, INT], None,
+                         lambda r: [r.randint(0, 1), r.randint(0, 1)]),
+    "bb_wdt_int_enable": ("bb_wdt_int_enable", "cedar_bb_wdt_int_enable", True, [U8], None,
+                          lambda r: [r.choice((0, 1, 2, 255))]),
+    "bb_wdt_timeout_clear": ("bb_wdt_timeout_clear", "cedar_bb_wdt_timeout_clear", True, [], None, None),
+    "ant_dft_cfg": ("ant_dft_cfg", "cedar_ant_dft_cfg", True, [BOOL], None, lambda r: [r.randint(0, 1)]),
+    "ant_tx_cfg": ("ant_tx_cfg", "cedar_ant_tx_cfg", True, [U8], None, lambda r: [r.choice((0, 1, 2, 3, 255))]),
+    "ant_rx_cfg": ("ant_rx_cfg", "cedar_ant_rx_cfg", True, [BOOL, U8, U8], None,
+                   lambda r: [r.randint(0, 1), r.choice((0, 1, 2, 3)), r.choice((0, 1, 2, 3))]),
+    "phy_force_wifi_chan": ("phy_force_wifi_chan", "cedar_phy_force_wifi_chan", True, [], None, None),
+    "phy_unforce_wifi_chan": ("phy_unforce_wifi_chan", "cedar_phy_unforce_wifi_chan", True, [], None, None),
+    "phy_get_fetx_delay": ("phy_get_fetx_delay", "cedar_phy_get_fetx_delay", True, [], ct.c_uint16, None),
+    "phy_disable_low_rate": ("phy_disable_low_rate", "cedar_phy_disable_low_rate", True, [], None, None),
+    "phy_wifi_enable_set": ("phy_wifi_enable_set", "cedar_phy_wifi_enable_set", True, [U8], None,
+                            lambda r: [r.choice((0, 1, 2, 255))]),
+    "phy_init_param_set": ("phy_init_param_set", "cedar_phy_init_param_set", True, [U8], None,
+                           lambda r: [r.randint(0, 255)]),
+    "phy_get_rf_cal_version": ("phy_get_rf_cal_version", "cedar_phy_get_rf_cal_version", True, [], ct.c_uint32, None),
+    "phy_set_most_tpw": ("phy_set_most_tpw", "cedar_phy_set_most_tpw", True, [I8], None,
+                         lambda r: [r.randint(-20, 100)]),
+    "phy_get_most_tpw": ("phy_get_most_tpw", "cedar_phy_get_most_tpw", True, [], I8, None),
+    "set_rx_sense": ("set_rx_sense", "cedar_set_rx_sense", True, [INT], None,
+                     lambda r: [r.randint(-128, 127)]),
+}
 
 
 CAL, BOARD = 0x3FFB0058, 0x3FFB01A8  # blocks of spec/state.md
@@ -181,12 +217,12 @@ def constrain(m, seed):
     mod(0x3FFB0045, 6)                   # floor level
     mod(0x3FFB0264, 6, 17)               # level per rate class
     mod(0x3FFB02C0, 28, 11)              # channel data source map
-    mem.write(0x3FFB003E, 1, 0)          # CCA threshold correction: never set
     # Random bytes are almost never zero, which would leave the "flag
     # clear" side of every test unexercised: clear each flag half the time.
     flags = [0x3FFB0040, 0x3FFB0041, 0x3FFB0042, 0x3FFB0043, 0x3FFB0044, 0x3FFB0048,
              0x3FFB0049, 0x3FFB0255, 0x3FFB0257, 0x3FFB02A5, 0x3FFB02A6, 0x3FFB02A7,
-             CAL + 82, BOARD + 28, BOARD + 78]
+             CAL + 82, BOARD + 28, BOARD + 78,
+             0x3FFB003E]                 # CCA threshold correction: usually 0
     pick = hashlib.sha256(f"{seed}:flags".encode()).digest()
     for i, addr in enumerate(flags):
         if pick[i] & 1:
@@ -194,15 +230,6 @@ def constrain(m, seed):
     rx_max = 30 + mem.read(CAL + 176, 1) % 90
     mem.write(CAL + 176, 1, rx_max)
     mem.write(0x3FFB0012, 1, mem.read(0x3FFB0012, 1) % 29)
-
-
-ORIG_ENTRY = {  # case -> exported symbol of the original, or None when it has none
-    "set_channel": "chip_v7_set_chan_nomac",
-    "agc_disable": "disable_wifi_agc",
-    "agc_enable": "enable_wifi_agc",
-    "hw_switch_off": "phy_dis_hw_set_freq",
-    "hw_switch_on": "phy_en_hw_set_freq",
-}
 
 
 def one_seed(lib, case, args, seed, verbose):
@@ -225,15 +252,23 @@ def one_seed(lib, case, args, seed, verbose):
     end = a.sections[".bss"][0] + a.sections[".bss"][1]
     state = bytearray(a.mem.raw(base, end - base))
 
-    a.call(ORIG_ENTRY[case], *args)
+    if not args and CASES[case][5]:
+        args = CASES[case][5](random.Random(seed))
+    r_orig = a.call(CASES[case][0], *args)
     t_orig = list(a.per.trace)
     s_orig = a.mem.raw(base, end - base)
 
     b = prepare()
-    Ours(lib, b).run(case, args, state, base)
+    r_ours = Ours(lib, b).run(case, args, state, base)
     t_ours = list(b.per.trace)
 
     ok = True
+    restype = CASES[case][4]
+    if restype is not None:
+        mask = (1 << (8 * ct.sizeof(restype))) - 1
+        if (r_orig & mask) != (int(r_ours) & mask):
+            ok = False
+            print(f"seed {seed}: args {args}: result {r_orig & mask:#x} (original), {int(r_ours) & mask:#x} (ours)")
     if t_orig != t_ours:
         ok = False
         n = next((i for i, (x, y) in enumerate(zip(t_orig, t_ours)) if x != y), min(len(t_orig), len(t_ours)))
@@ -261,7 +296,7 @@ def one_seed(lib, case, args, seed, verbose):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("case", choices=sorted(ORIG_ENTRY))
+    ap.add_argument("case", choices=sorted(CASES) + ["all"])
     ap.add_argument("args", nargs="*", type=lambda s: int(s, 0))
     ap.add_argument("--seeds", type=int, default=20)
     ap.add_argument("--first-seed", type=int, default=1)
@@ -269,16 +304,19 @@ def main():
     args = ap.parse_args()
 
     lib = build()
-    passed = 0
-    for seed in range(args.first_seed, args.first_seed + args.seeds):
-        try:
-            ok, n = one_seed(lib, args.case, args.args, seed, args.verbose)
-        except Exception as e:  # interpreter limits, unsupported paths
-            print(f"seed {seed}: not run: {e}")
-            continue
-        passed += ok
-    print(f"{args.case} {args.args}: {passed} of {args.seeds} seeds identical")
-    sys.exit(0 if passed == args.seeds else 1)
+    failed = 0
+    for case in (sorted(CASES) if args.case == "all" else [args.case]):
+        passed = 0
+        for seed in range(args.first_seed, args.first_seed + args.seeds):
+            try:
+                ok, n = one_seed(lib, case, args.args, seed, args.verbose)
+            except Exception as e:  # interpreter limits, unsupported paths
+                print(f"seed {seed}: not run: {type(e).__name__}: {e}")
+                continue
+            passed += ok
+        print(f"{case} {args.args or ''}: {passed} of {args.seeds} seeds identical")
+        failed += passed != args.seeds
+    sys.exit(1 if failed else 0)
 
 
 if __name__ == "__main__":
