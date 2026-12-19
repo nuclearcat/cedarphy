@@ -6,7 +6,7 @@ buildable as a drop-in for ESP-IDF, written as a clean-room
 reimplementation so that it can be licensed freely.
 
 Status: analysis tooling in place, specification of the channel-change
-path nearly complete, nothing implemented yet. This file
+path complete but unverified, nothing implemented yet. This file
 records the survey of the blobs and tools (2026-12-19) and the planned
 order of work.
 
@@ -152,16 +152,16 @@ Written (`spec/`): `interface.md`, `rom_table.md`, `channel_change.md`
 (top level, AGC, retune, per-channel settings, channel-14 filter,
 baseband reset), `synthesiser.md`, `bandwidth.md`, `spur.md`,
 `init_data.md`, `state.md` (layout of the original's state that hybrid
-builds must read), `tx_power.md` (power levels, limits, gain tables).
+builds must read), `tx_power.md` (power levels, limits, gain tables), `rx_gain.md`.
 
-Still to specify before M1 can be implemented:
-
-- RX gain table rewrite
-- RX sensitivity (only reached when a CCA correction is set)
-- `cal_data.md`: the stored calibration format (needed from M3)
+Every step of a channel change is now specified. RX sensitivity is left
+out because nothing in the target firmware can reach it. Remaining
+related spec: `cal_data.md`, the stored calibration format (needed from
+M3).
 
 None of the specs has been checked against hardware or by emulation
-yet.
+yet. Next: an emulation harness that runs the original functions and
+ours against a model of the registers and compares the writes.
 
 ## 5. Phases
 

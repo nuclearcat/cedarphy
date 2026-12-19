@@ -6,8 +6,8 @@ Addresses in "Observed at" are in the reference ELF built by
 
 Status: top level, AGC gating, baseband reset and the synthesiser
 retune sequence are specified; the retune helpers are in
-`spec/synthesiser.md`. Sub-procedures marked **(pending)** have
-their inputs listed here and get their own section or file later.
+`spec/synthesiser.md`. The other procedures are in the files referenced
+from each step.
 
 ## Conventions
 
@@ -190,7 +190,7 @@ Observed at 0x400d24d0..0x400d254a. Input: `channel`.
 1. Set the noise floor (7.1) to the stored RX noise value (int16_t, from
    the saved calibration block).
 2. Unless the PHY is being re-enabled (initialised and re-entry both
-   true): rewrite the RX gain table **(pending)**.
+   true): rewrite the top of the RX gain table (`spec/rx_gain.md`).
 3. Apply RX gain compensation (7.2) with offset 0.
 4. Set the TX capacitor registers (7.3) from the stored TX capacitor
    values and `channel`.
@@ -208,7 +208,8 @@ Observed at 0x400808bc..0x4008091d. Input: `noise`, int16_t, in units of
    value.
 3. Same register: bit 4 <- 1.
 4. If the CCA threshold correction (int8_t state, default 0) is non-zero:
-   apply RX sensitivity **(pending)** with that value.
+   apply RX sensitivity with that value. Not reachable in the target
+   firmware; see `spec/rx_gain.md`.
 
 ### 7.2 RX gain compensation
 
@@ -291,9 +292,5 @@ Off:
 Power values are in 0.25 dBm (48 is 12 dBm, 78 is 19.5 dBm).
 ## Pending sub-procedures
 
-In rough order of the work they need:
-
-| Procedure | Used in | Notes |
-|-----------|---------|-------|
-| RX sensitivity | 7.1 | only when a CCA correction is set |
-| RX gain table rewrite | 7 | |
+None. Every step of a channel change is specified, down to ROM
+functions that are kept and used as they are.

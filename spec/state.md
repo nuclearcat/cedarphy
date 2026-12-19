@@ -30,6 +30,7 @@ address in the reference ELF.
 | 4 | int16_t[4] | target power backoff anchors | tx power 1 |
 | 12 | uint16_t[5][4] | TX DC table | tx power 8 |
 | 52 | uint16_t[2] | TX IQ words | tx power 8 |
+| 56 | uint16_t[4] | RX IQ words | rx gain |
 | 64 | uint8_t[12] | TX capacitor values, 4 channel groups x 3 | channel change 7.3 |
 | 78 | int16_t | RX noise floor, 0.25 dBm | channel change 7.1 |
 | 81 | int8_t | current channel | channel change 1 |
@@ -38,6 +39,7 @@ address in the reference ELF.
 | 84 | uint8_t[4] | filter capacitor codes `F[0..3]` | bandwidth 3 |
 | 90 | uint8_t[6] | calibrated target power per level | tx power 1 |
 | 96 | int8_t[4][6] | TX attenuation, anchor x level | tx power 3 |
+| 176 | uint8_t | RX gain maximum (table entries minus 1) | rx gain |
 | 182 | int16_t | tracking: accumulated attenuation correction | tx power 7 |
 | 184 | int8_t | tracking: correction power | tx power 7 |
 | 188 | uint16_t[2] | calibrated analogue gain: PA code, baseband gain | tx power 5 |
@@ -55,6 +57,15 @@ Fields specified so far:
 | 60, 62, 64 | uint16_t, uint8_t, uint16_t | spur source 1: numerator, denominator, enable mask |
 | 66, 68, 70 | same | spur source 2 |
 | 72, 74, 76 | same | spur source 3 |
+
+## RX DC tables
+
+| Address | Type | Meaning |
+|---------|------|---------|
+| 0x3ffb0120 | uint32_t[34] | RF DC words: entries 9..19 per RF gain, entries 20..33 per channel 1..14 |
+| 0x3ffb0218 | uint32_t[4] | baseband DC words |
+| 0x3ffb0012 | uint8_t | `n_bb` of `spec/rx_gain.md` |
+| 0x3ffb001d | uint8_t | RF gain setting for the top entries |
 
 ## Single variables
 
