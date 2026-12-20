@@ -108,6 +108,25 @@
 #define CEDAR_REG_TX_DELAY_B    (CEDAR_BASE_FE2 + 0x0f0u)
 #define CEDAR_TX_DELAY_B_TICKS    8, 0
 
+/* Antenna switch patterns.  A row of 4-bit fields, one every 8 bits,
+ * runs from bit 8 of the first register to bit 0 of the fourth.  Each
+ * field appears to be the pattern driven on the external
+ * antenna-switch lines in one situation, two fields per situation
+ * (what distinguishes the two is not known): */
+#define CEDAR_REG_ANT_PATTERN(n) (CEDAR_BASE_FE2 + 0x104u + 4u * (n))
+#define CEDAR_ANT0_WIFI_TX_A      11, 8
+#define CEDAR_ANT0_WIFI_TX_B      19, 16
+#define CEDAR_ANT0_WIFI_RX0_A     27, 24
+#define CEDAR_ANT1_WIFI_RX0_B     3, 0
+#define CEDAR_ANT1_WIFI_RX1_A     11, 8
+#define CEDAR_ANT1_WIFI_RX1_B     19, 16
+#define CEDAR_ANT1_BT_TX_A        27, 24
+#define CEDAR_ANT2_BT_TX_B        3, 0
+#define CEDAR_ANT2_BT_RX0_A       11, 8
+#define CEDAR_ANT2_BT_RX0_B       19, 16
+#define CEDAR_ANT2_BT_RX1_A       27, 24
+#define CEDAR_ANT3_BT_RX1_B       3, 0
+
 /* ------------------------------------------------------------------ */
 /* FE: digital TX gain, TX/RX force                                    */
 /* ------------------------------------------------------------------ */
@@ -172,6 +191,11 @@
 #define CEDAR_REG_BT_IFS        (CEDAR_BASE_BT + 0x03cu)
 #define CEDAR_BT_IFS_TIMING       20, 11
 
+/* Bit 0: our best guess is "Bluetooth may request frequency changes";
+ * it is cleared while the radio is held on the Wi-Fi channel. */
+#define CEDAR_REG_BT_HOP        (CEDAR_BASE_BT + 0x040u)
+#define CEDAR_BT_HOP_ALLOWED      0, 0
+
 /* ------------------------------------------------------------------ */
 /* Receiver digital front end                                          */
 /* ------------------------------------------------------------------ */
@@ -182,6 +206,29 @@
 #define CEDAR_REG_NOISE_FLOOR   (CEDAR_BASE_RXFE + 0x018u)
 #define CEDAR_NOISE_FLOOR_VALUE   14, 5
 #define CEDAR_NOISE_FLOOR_USE_SW  4, 4
+/* Pulsed to restart the hardware's noise estimator (the exact role is
+ * unverified). */
+#define CEDAR_NOISE_FLOOR_RESTART 27, 27
+/* The hardware's own noise estimate, same format as the value above. */
+#define CEDAR_REG_NOISE_MEASURED (CEDAR_BASE_RXFE + 0x050u)
+#define CEDAR_NOISE_MEASURED_VALUE 9, 0
+
+/* Receiver sensitivity thresholds.  Which detector each one belongs to
+ * is not known; they are named after their units.  The first group is
+ * relative to the noise floor in 0.5 dB steps (two 9-bit and two
+ * 8-bit fields, plus the detection threshold in AGC_DETECT); the
+ * second holds three absolute levels in 0.25 dBm, 10 bits each. */
+#define CEDAR_REG_SENSE_REL_A   (CEDAR_BASE_RXFE + 0x010u)
+#define CEDAR_REG_SENSE_REL_B   (CEDAR_BASE_RXFE + 0x014u)
+#define CEDAR_SENSE_REL_9BIT      31, 23
+#define CEDAR_REG_SENSE_REL_C   (CEDAR_BASE_RXFE + 0x044u)
+#define CEDAR_SENSE_REL_C_VALUE   7, 0
+#define CEDAR_REG_SENSE_REL_D   (CEDAR_BASE_RXFE + 0x124u)
+#define CEDAR_SENSE_REL_D_VALUE   23, 16
+#define CEDAR_REG_SENSE_ABS     (CEDAR_BASE_RXFE + 0x0ccu)
+#define CEDAR_SENSE_ABS_A         9, 0
+#define CEDAR_SENSE_ABS_B         19, 10
+#define CEDAR_SENSE_ABS_C         29, 20
 
 /* [23:16] appears to be a detection threshold, our best guess dB above
  * the noise floor needed to start packet detection. */
@@ -202,6 +249,26 @@
 /* Bit 0 appears to hold the AGC, parking the receiver. */
 #define CEDAR_REG_AGC_HOLD      (CEDAR_BASE_RXFE + 0x080u)
 #define CEDAR_AGC_HOLD_BIT        0, 0
+/* [7:6] appear to force the Wi-Fi receiver idle: 3 keeps it shut while
+ * only Bluetooth uses the radio, 0 lets it receive. */
+#define CEDAR_AGC_WIFI_RX_IDLE    7, 6
+
+/* Antenna selection control.  Bits 1 and 3 appear to enable automatic
+ * RX antenna selection for Wi-Fi and for Bluetooth; bit 11 picks the
+ * default antenna when selection is not automatic. */
+#define CEDAR_REG_ANT_CTRL      (CEDAR_BASE_RXFE + 0x11cu)
+#define CEDAR_ANT_CTRL_WIFI_AUTO  1, 1
+#define CEDAR_ANT_CTRL_BT_AUTO    3, 3
+#define CEDAR_ANT_CTRL_DEFAULT    11, 11
+
+/* Three bits that are cleared to turn the vendor's long-range mode
+ * off; most likely the receiver's enables for long-range detection
+ * and decoding. */
+#define CEDAR_REG_LR_A          (CEDAR_BASE_RXFE + 0x860u)
+#define CEDAR_LR_A_BIT10          10, 10
+#define CEDAR_LR_A_BIT11          11, 11
+#define CEDAR_REG_LR_B          (CEDAR_BASE_RXFE + 0x87cu)
+#define CEDAR_LR_B_BIT11          11, 11
 
 /* RX gain (RSSI) offsets, one signed byte each, for what appear to be
  * three receivers: OFDM, 802.11b (unverified) and Bluetooth. */
@@ -266,6 +333,27 @@
 /* A TX timing delay, most likely in sample-clock ticks. */
 #define CEDAR_REG_TX_DELAY_A    (CEDAR_BASE_BB + 0x030u)
 #define CEDAR_TX_DELAY_A_TICKS    9, 0
+
+/* Baseband watchdog on the receive state machine.  In the interrupt
+ * register bit 30 appears to enable the interrupt and writing 1 to bit
+ * 29 to acknowledge a pending one (it is never written back to 0, so
+ * it is presumably write-one-to-clear or self-clearing).  Bit 31 there
+ * and bit 30 of the other register most likely let the watchdog reset
+ * the baseband by itself. */
+#define CEDAR_REG_BB_WDT_RESET  (CEDAR_BASE_BB + 0x03cu)
+#define CEDAR_BB_WDT_RESET_EN_A   30, 30
+#define CEDAR_REG_BB_WDT_INT    (CEDAR_BASE_BB + 0x040u)
+#define CEDAR_BB_WDT_INT_ACK      29, 29
+#define CEDAR_BB_WDT_INT_ENABLE   30, 30
+#define CEDAR_BB_WDT_RESET_EN_B   31, 31
+
+/* Hardware noise measurement: bit 0 of the first appears to gate it,
+ * bit 0 of the second to re-arm it.  The roles are our best guess;
+ * the order of use is what is established. */
+#define CEDAR_REG_NOISE_GATE    (CEDAR_BASE_BB + 0x044u)
+#define CEDAR_NOISE_GATE_OPEN     0, 0
+#define CEDAR_REG_NOISE_ARM     (CEDAR_BASE_BB + 0x050u)
+#define CEDAR_NOISE_ARM_BIT       0, 0
 
 /* ------------------------------------------------------------------ */
 /* MAC block                                                           */
