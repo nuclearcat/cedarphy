@@ -143,6 +143,24 @@ void cedar_hal_rom58_write_rfpll_sdm(uint8_t *divider);
  * Entry 94 (rom_get_power_db): one conversion (entry 76); the offset
  * plus the logarithmic ratio of signal to reference, 1/16 dB.
  */
+/*
+ * Entry 10 (rom_loopback_mode_en): close or open the on-chip path from
+ * the transmitter output back into the receiver, and with it switch
+ * both sample clocks on or off.
+ * Entry 69 (rom_txdc_cal_init): the whole Wi-Fi TX DC calibration:
+ * the DC search (entry 70 of the table) at each
+ * of the five baseband gains, twenty words into table.  flag selects
+ * the Bluetooth transmit path.
+ * Entry 74 (rom_txiq_set_reg): clamp a TX I/Q correction to its field
+ * (gain: 15, phase: 31) and write it; returns the clamped value.
+ * Entry 80 (rom_abs_temp): absolute value.
+ */
+void cedar_hal_rom10_loopback_mode_en(bool en);
+void cedar_hal_rom69_txdc_cal_init(uint16_t *table, uint16_t pa,
+                                   uint16_t bb, bool flag);
+int8_t cedar_hal_rom74_txiq_set_reg(int8_t value, bool gain);
+int32_t cedar_hal_rom80_abs_temp(int32_t value);
+
 void cedar_hal_rom17_start_tx_tone_step(bool en1, int16_t step1,
                                         uint8_t att1, bool en2,
                                         int16_t step2, uint8_t att2);
