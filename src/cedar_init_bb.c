@@ -107,7 +107,7 @@ static void rc_filter(struct cedar_phy *phy)
 static void tx_operating_point(struct cedar_phy *phy)
 {
     if (!(phy->cal.done_flags & CEDAR_CAL_FLAG_TX_POWER)) {
-        cedar_hook_tx_power_cal(phy, 1);
+        cedar_cal_run_tx_power(phy);
         return;
     }
     phy->cur_pa_code = phy->cal.cal_pa_code;
@@ -293,8 +293,8 @@ void cedar_init_bb_half(struct cedar_phy *phy)
 
     /* B4 to B7.  Each of these tests its own flag first and does
      * nothing when its result is already there. */
-    cedar_hook_tx_cap_tune(phy);
-    cedar_hook_supply_temp_ref(phy, 0);
+    cedar_cal_run_tx_cap(phy);
+    cedar_cal_run_supply_ref(phy);
     tx_operating_point(phy);
     cedar_hook_tx_iq_cal(phy);
 

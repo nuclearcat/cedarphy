@@ -563,10 +563,12 @@ static void hook_leave(struct cedar_phy *phy,
     cedar_hybrid_import(phy, map);
 }
 
-/* Four of the hooks below stand for work the portable code does
+/* Seven of the hooks below stand for work the portable code does
  * itself unless the build says otherwise (the CEDAR_USE_HOOK_...
  * macros of cedar_hooks.h): the synthesiser calibration, the RC
- * measurement, the comparison and the export.  They are defined
+ * measurement, the comparison, the export, the TX capacitor tuning,
+ * the supply and temperature reference and the TX power
+ * calibration.  They are defined
  * either way and simply never called, and never counted, in a build
  * that does not route them here. */
 
