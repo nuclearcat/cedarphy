@@ -277,11 +277,40 @@ four. That mode none took the stored-data path, and not the fallback
 to a full calibration, is inferred from the configuration and the
 emulator, not yet shown by a trace on the chip.
 
-Still open for M3: CedarMAC as the MAC on top; wake and close
-exercised on purpose (modem sleep, deep sleep); wake latency (our wake
-and close are in flash, the original's in IRAM); whether the MAC
-protection wait clears without a MAC running; an on-chip A/B check of
-the init path like `tests/idf_app` has for channel change.
+Further M3 checks on hardware, same day, one board
+(`tests/idf_radio`):
+
+- **No calibration in mode none.** The wrappers count their calls
+  (`target/esp32/cedar_wrap_stats.h`). A mode-none boot reports one
+  init with mode 1 and result 0 and only the four hooks that return at
+  once; a default boot reports every hook once and RX DC twice.
+- **On-chip comparison of the init result** (role `initdump`): the
+  PHY register ranges (1 153 words), four internal I2C blocks, the 85
+  frequency memory records, the 196-byte saved block, the board block
+  and the source map are printed after a mode-none boot and again
+  after five Wi-Fi stop/start cycles, by a build with cedarphy and by
+  one where it takes over nothing. Of 1 502 items, 54 differ between
+  two boots of the same build (receiver status); the other 1 448 are
+  the same in both builds, after boot and after the cycles.
+- **Wake and close.** Each stop/start cycle runs them (13 of each in
+  the dump run, 20 in a radio run with `-DRT_RESTART=ON`); beacons
+  after 20 cycles: 153 and 152 per pass, the original 148 and 149.
+  So the frequency memory, gain memory and sequencer set-up do
+  survive a close, as the wake path assumes.
+- **Latency.** Stop 4.75 ms and start 5.57 ms per cycle against 3.8
+  and 4.2 ms with the original; the first start 25.9 ms against
+  21.3 ms. About 1 ms more per wake or close, from running in flash
+  and from the state copies of the hybrid wrappers; nothing was moved
+  to IRAM for it.
+- **CedarMAC on top** (it restarts the PHY on every channel move, 21
+  wakes and closes per run): 158, 158, 157, 159, 158, 157 beacons per
+  pass; the original 157, 155, 156, 159, 156, 156. The noise floor
+  read-out moves between -384 and -392 from run to run with either.
+
+Still open for M3: modem sleep with a connected station and deep
+sleep (the stop/start cycles use the same two entry points, but not
+from those callers); the MAC protection wait without a MAC running,
+which no test has provoked.
 
 Narrower channels: `spec/narrowband.md`; the read-only survey
 (experiment A) is done, the experiments that transmit are not.

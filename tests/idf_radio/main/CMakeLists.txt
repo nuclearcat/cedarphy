@@ -1,4 +1,4 @@
-set(reqs esp_wifi nvs_flash esp_event esp_netif)
+set(reqs esp_wifi nvs_flash esp_event esp_netif esp_timer)
 if(WITH_CEDARPHY)
     list(APPEND reqs cedarphy)
 endif()
