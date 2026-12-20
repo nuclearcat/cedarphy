@@ -242,6 +242,15 @@ def constrain(m, seed):
     for i, addr in enumerate(flags):
         if pick[i] & 1:
             mem.write(addr, 1, 0)
+    # TX power tracking (spec/tx_tracking.md): random values almost never
+    # pass the measurement gate, so steer towards it on half the seeds.
+    if pick[20] & 1:
+        mem.write(0x3FFB0256, 1, 1)                  # a measurement is armed
+        m.per.fixed[0x3FF4E050] = (0x07000000, 0)    # detector result valid
+    if pick[21] & 1:
+        mem.write(0x3FFB025F, 1, mem.read(0x3FFB025F, 1) % 6)   # early passes
+    if pick[22] & 1:                                 # small error accumulator
+        mem.write(CAL + 180, 2, (mem.read(CAL + 180, 2) % 200 - 100) & 0xFFFF)
     rx_max = 30 + mem.read(CAL + 176, 1) % 90
     mem.write(CAL + 176, 1, rx_max)
     mem.write(0x3FFB0012, 1, mem.read(0x3FFB0012, 1) % 29)
@@ -284,6 +293,8 @@ def one_seed(lib, case, args, seed, verbose):
         if (r_orig & mask) != (int(r_ours) & mask):
             ok = False
             print(f"seed {seed}: args {args}: result {r_orig & mask:#x} (original), {int(r_ours) & mask:#x} (ours)")
+    if os.environ.get("CEDAR_TRACE_LEN"):
+        print(f"seed {seed}: args {args}: {len(t_orig)} accesses")
     if t_orig != t_ours:
         ok = False
         n = next((i for i, (x, y) in enumerate(zip(t_orig, t_ours)) if x != y), min(len(t_orig), len(t_ours)))
