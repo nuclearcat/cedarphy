@@ -70,6 +70,41 @@ entry points at once, and none is added.
   short critical sections inside), and so does the replacement
   (**Likely**).
 
+## Entry points taken over in M2
+
+All of these have the signatures of `spec/runtime.md` and
+`spec/tx_tracking.md`:
+
+`read_hw_noisefloor`, `noise_check_loop`, `bb_wdt_int_enable`,
+`bb_wdt_timeout_clear`, `ant_dft_cfg`, `ant_tx_cfg`, `ant_rx_cfg`,
+`phy_force_wifi_chan`, `phy_unforce_wifi_chan`, `phy_get_fetx_delay`,
+`phy_disable_low_rate`, `phy_wifi_enable_set`, `phy_init_param_set`,
+`phy_get_rf_cal_version`, `phy_set_most_tpw`, `phy_get_most_tpw`,
+`set_rx_sense`, `tx_pwctrl_background`.
+
+`get_phy_version_str` is not taken over in a hybrid build: it returns
+the address of a buffer, and callers should keep seeing the original's.
+
+The wrappers follow the same four steps as in M1, with this rule for
+step 4: a wrapper calls exactly the export or exports that cover state
+its entry point can change, and none if it changes no state. The state
+is exchanged in three groups, each with its own export, so that a
+wrapper never writes back a group it did not need:
+
+| Group | Written back by |
+|-------|-----------------|
+| channel and TX power state | channel set, `phy_set_most_tpw` |
+| run-time state (noise estimate, CCA correction, long-range flag, hold flags, option bits) | the entry points of `spec/runtime.md` that change one of those |
+| tracking state (detector, accumulator, correction) | `tx_pwctrl_background` |
+
+Where an entry point changes state of two groups (for example a noise
+check that ends in the RX sensitivity procedure, or tracking that
+rewrites the gain table), it calls each export concerned.
+
+`phy_wifi_enable_set` and `phy_init_param_set` can be called before
+the original's initialisation has run. They use no ROM table and no
+state other than their own option bits, so this is safe.
+
 ## Hardware layer on the target
 
 | HAL function | Target implementation |
@@ -83,6 +118,8 @@ entry points at once, and none is added.
 | critical section enter, exit | `phy_enter_critical()`, `phy_exit_critical(level)` |
 | crystal query | `rtc_get_xtal()` |
 | log | `phy_printf`, printf-style: format exactly `"%s"`, the message as its argument |
+| formatted print | format into a local buffer, then `phy_printf("%s", buffer)` |
+| SAR ADC power | `set_xpd_sar(on)`, the ESP-IDF function |
 
 The ROM table is reached through the exported variable `g_phyFuns`: a
 pointer to an array of 106 function pointers, indexed by entry number.

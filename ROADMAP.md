@@ -319,3 +319,27 @@ The rules are in README.md. How they are applied here:
 - Blob versions move with each IDF release; the work is pinned to one hash
   and re-diffed on update.
 - Chip revisions (ECO) change ROM contents and which functions are patched.
+
+## 8. Related public work
+
+Looked up on 2026-12-20; none of it covers the PHY library itself.
+
+- esp32-open-mac (github.com/esp32-open-mac): an open Wi-Fi MAC for the
+  ESP32. It documents the MAC-side registers needed to send and receive
+  and keeps Espressif's PHY library for initialisation and calibration;
+  its authors name PHY init as the hard part and mention a mechanical
+  translation as a possible future route. Its QEMU fork models enough
+  Wi-Fi registers for a station to associate.
+- "Reverse Engineering the ESP32-C3 Wi-Fi Drivers ..." (arXiv
+  2501.17684): the same approach on the ESP32-C3.
+- Cayre et al., WOOT '23: analysis of the ESP32 Bluetooth Low Energy
+  stack and its hardware interface.
+- ESP-IDF's own `soc/bb_reg.h` and the Rust `esp32` peripheral crate
+  name one baseband register; Espressif's ESP8266 "PHY init bin
+  parameter configuration guide" documents an older 128-byte init data
+  layout that may help with the init-data fields still unexplained.
+
+No public description of the RF synthesiser, the internal I2C blocks or
+the calibration algorithms was found, and no openly licensed
+implementation of this PHY. Anything that is leaked vendor source is
+out of bounds for this project and must not be read.
