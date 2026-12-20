@@ -1,8 +1,9 @@
 /*
  * Entry points taken over from the original PHY library.
  *
- * The firmware keeps the original library for the calibrations and
- * for everything not replaced yet, and is linked with --wrap=NAME for
+ * The firmware keeps the original library for the calibrations a
+ * build leaves to it and for everything not replaced yet, and is
+ * linked with --wrap=NAME for
  * each of the functions below (the list is in cedar_wrap_list.h).  A
  * call to NAME then arrives at __wrap_NAME here.  That includes calls
  * the original library makes to these functions itself, but only
@@ -364,10 +365,10 @@ void __wrap_tx_pwctrl_background(int apply, int print)
 
 /*
  * These three drive the whole bring-up from the portable code.  The
- * original library still supplies the ROM table install and every
- * calibration; the portable code reaches those through the hooks at
- * the end of this file.  With stored calibration data and mode "none"
- * no calibration of the original runs at all.
+ * original library still supplies the ROM table install, and those
+ * calibrations the build routes to it; the portable code reaches
+ * them through the hooks at the end of this file.  A build that
+ * routes none runs every calibration itself.
  *
  * They have a state structure of their own.  The other wrappers reset
  * and refill the shared one on every entry, and an init runs for a
@@ -410,7 +411,7 @@ const char *cedar_wrap_hook_name(unsigned index)
     static const char *const name[CEDAR_HOOK_COUNT] = {
         "synth_cal", "rc_filter", "tx_dc", "tx_cap", "supply_temp",
         "tx_iq", "tx_power", "bt_tx_dc", "bt_tx_iq", "bt_tx_power",
-        "rx_dc", "compare", "export",
+        "rx_dc", "compare", "export", "rx_iq",
     };
 
     return index < CEDAR_HOOK_COUNT ? name[index] : "?";
@@ -527,7 +528,7 @@ void __wrap_phy_close_rf(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* The calibrations, still the original's (src/cedar_hooks.h)          */
+/* Calibrations handed to the original (src/cedar_hooks.h)             */
 /* ------------------------------------------------------------------ */
 
 /*
@@ -563,12 +564,11 @@ static void hook_leave(struct cedar_phy *phy,
     cedar_hybrid_import(phy, map);
 }
 
-/* All but two of the hooks below stand for work the portable code
- * does itself unless the build says otherwise (the CEDAR_USE_HOOK_...
- * macros of cedar_hooks.h); the RX DC calibration and the Bluetooth
- * TX power calibration are the two it does not have.  They are defined
- * either way and simply never called, and never counted, in a build
- * that does not route them here. */
+/* Every hook below stands for work the portable code does itself
+ * unless the build says otherwise (the CEDAR_USE_HOOK_... macros of
+ * cedar_hooks.h).  They are defined either way and simply never
+ * called, and never counted, in a build that does not route them
+ * here. */
 
 /* Synthesiser calibration at every frequency; fills the frequency
  * memory and sets flag bit 4. */
@@ -682,6 +682,21 @@ void cedar_hook_rx_dc_cal(struct cedar_phy *phy, bool bt, const uint8_t *rf,
     (void)n_total;
     (void)codes;
     cedar_shim_rx_dc_cal(bt, rf, n_rf);
+    hook_leave(phy, map);
+}
+
+/* The RX IQ calibration alone, for a build that runs our RX DC
+ * calibration and leaves this step inside it to the original.  The
+ * original's routine reads the loopback TX IQ word and writes the
+ * four RX IQ words in its saved block; the flag is the caller's.  It
+ * makes no retune and returns with the loopback off and the sample
+ * clocks gated off, which our calibration does not depend on. */
+void cedar_hook_rx_iq_cal(struct cedar_phy *phy)
+{
+    const struct cedar_orig_map *map =
+        hook_enter(phy, CEDAR_HOOK_RX_IQ_CAL);
+
+    cedar_shim_rx_iq_cal();
     hook_leave(phy, map);
 }
 
