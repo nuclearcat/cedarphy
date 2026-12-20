@@ -12,7 +12,10 @@
  * assume), entry 99 subtracts the backoff, at most 24, from each
  * input, entry 61 returns a marker value.  Entries 17, 19, 52, 77 and
  * 94 follow spec/cal_tx_power.md section 1; the two detector ones
- * reach entry 76 as the table would, in the portable code.
+ * reach entry 76 as the table would, in the portable code.  Entries
+ * 10, 69, 74 and 80 follow spec/cal_tx_dc_iq.md; 69 reaches entries 68
+ * and 70 in the portable code likewise.  A peripheral register is one
+ * register under its 0x3ff4xxxx and its 0x6000xxxx address.
  */
 #include <stdarg.h>
 #include <stdio.h>
