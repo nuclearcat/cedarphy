@@ -563,6 +563,13 @@ static void hook_leave(struct cedar_phy *phy,
     cedar_hybrid_import(phy, map);
 }
 
+/* Four of the hooks below stand for work the portable code does
+ * itself unless the build says otherwise (the CEDAR_USE_HOOK_...
+ * macros of cedar_hooks.h): the synthesiser calibration, the RC
+ * measurement, the comparison and the export.  They are defined
+ * either way and simply never called, and never counted, in a build
+ * that does not route them here. */
+
 /* Synthesiser calibration at every frequency; fills the frequency
  * memory and sets flag bit 4. */
 void cedar_hook_synth_calibrate_all(struct cedar_phy *phy)

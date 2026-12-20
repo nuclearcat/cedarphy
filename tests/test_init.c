@@ -431,15 +431,28 @@ static void test_rf_half(void)
     CHECK_EQ(fake_reg(REG_FSW) & 0x7c00u, 11u << 10);
     CHECK_EQ(fake_reg(0x3ff4e0c8) & 0xffffffu, 0xb01707);
 
-    /* probe fails; synthesiser never calibrated: the hook runs;
-     * sequencer already programmed: only the defaults */
+    /* probe fails; synthesiser never calibrated: the calibration
+     * runs; sequencer already programmed: only the defaults */
     fresh();
     phy.initialised = true;
     phy.cal.done_flags = 1u << 13;
+    fake_set_i2c(0x62, 7, 0x80);        /* every search finishes at once */
     cedar_init_rf_half(&phy);
     CHECK_EQ(phy.bias_value, 0x2a);
     CHECK_EQ(fake_i2c(0x6a, 0), 0x2a);
+#ifdef CEDAR_USE_HOOK_SYNTH_CAL
     CHECK_EQ(fake_count_op(OP_HOOK), 1);
+#else
+    CHECK_EQ(fake_count_op(OP_HOOK), 0);
+    {
+        size_t words = 0;
+
+        for (size_t i = 0; i < fake_count(); i++)
+            words += fake_at(i)->op == OP_WRITE
+                     && fake_at(i)->a[0] == 0x3ff4e148u;
+        CHECK_EQ(words, 85 * 3);
+    }
+#endif
     CHECK_EQ(phy.cal.done_flags, (1u << 4) | (1u << 13));
     CHECK_EQ(fake_reg(0x3ff4e164), 0);
 }

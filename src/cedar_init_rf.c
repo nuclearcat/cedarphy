@@ -748,7 +748,7 @@ void cedar_seq_program(struct cedar_phy *phy)
 static void seq_setup(struct cedar_phy *phy)
 {
     if ((phy->cal.done_flags & CEDAR_CAL_FLAG_SYNTH_DATA) == 0)
-        cedar_hook_synth_calibrate_all(phy);
+        cedar_cal_run_synth(phy);
 
     if ((phy->cal.done_flags & CAL_FLAG_SEQ_PROGRAMMED) == 0) {
         uint32_t v;

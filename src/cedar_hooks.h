@@ -1,13 +1,27 @@
 /*
- * Work that is not specified yet.
+ * Calibrations that can run outside this code.
  *
- * Initialisation from stored calibration data is implemented; the
- * calibrations themselves, and the comparison and export of their
- * results, are not.  Where the init sequence would run one of them it
+ * Initialisation is implemented; of the calibrations it runs, only
+ * some are.  Where the init sequence would run one that is not, it
  * calls a hook from this file instead.  A build that keeps the
  * original library beside this code routes each hook to the original's
  * routine; a host test supplies stubs.  The portable code attaches no
  * behaviour to a hook beyond what its comment states.
+ *
+ * Four of them are implemented here as well: the synthesiser
+ * calibration, the RC filter measurement, and the comparison and the
+ * export of the results.  For those the hook remains as a build-time
+ * alternative, one macro each, so that a hybrid build can hand any one
+ * of them back to the original while the others stay:
+ *
+ *   CEDAR_USE_HOOK_SYNTH_CAL    step A6 through cedar_hook_synth_calibrate_all
+ *   CEDAR_USE_HOOK_RC_FILTER    step B2's measurement through
+ *                           cedar_hook_rc_filter_measure
+ *   CEDAR_USE_HOOK_CAL_COMPARE  the comparison through cedar_hook_cal_compare
+ *   CEDAR_USE_HOOK_CAL_EXPORT   the export through cedar_hook_cal_export
+ *
+ * With none defined all four run in this code.  The cedar_cal_run_...
+ * macros at the end of this file are what the init sequence calls.
  *
  * Each hook's comment names the step of spec/init_overview.md section
  * 3 it stands for and the calibration-done flag that guards it.
@@ -25,7 +39,9 @@ void cedar_hook_synth_calibrate_all(struct cedar_phy *phy);
 
 /* Step B2, flag bit 23: measure the RC time constant, compute the six
  * filter capacitor codes (cal.rc_raw, filter_cap, bt_filter_cap) and
- * set the flag.  Called only while the flag is clear. */
+ * set the flag.  Called only while the flag is clear.  The caller
+ * sets the filters up from the codes afterwards; a hook that does so
+ * too only repeats those writes. */
 void cedar_hook_rc_filter_measure(struct cedar_phy *phy);
 
 /* Step B3, flag bit 19: TX DC calibration for the five baseband gain
@@ -74,5 +90,30 @@ int cedar_hook_cal_compare(struct cedar_phy *phy, const uint8_t *ref);
  * (spec/cal_data.md section 4).  The frequency memory is read back
  * from the hardware. */
 void cedar_hook_cal_export(struct cedar_phy *phy, uint8_t *cal_data);
+
+/* What the init sequence runs for the four that exist in both forms. */
+#ifdef CEDAR_USE_HOOK_SYNTH_CAL
+#define cedar_cal_run_synth(phy)         cedar_hook_synth_calibrate_all(phy)
+#else
+#define cedar_cal_run_synth(phy)         cedar_synth_calibrate_all(phy)
+#endif
+
+#ifdef CEDAR_USE_HOOK_RC_FILTER
+#define cedar_cal_run_rc_filter(phy)     cedar_hook_rc_filter_measure(phy)
+#else
+#define cedar_cal_run_rc_filter(phy)     cedar_rc_filter_measure(phy)
+#endif
+
+#ifdef CEDAR_USE_HOOK_CAL_COMPARE
+#define cedar_cal_run_compare(phy, ref)  cedar_hook_cal_compare(phy, ref)
+#else
+#define cedar_cal_run_compare(phy, ref)  cedar_cal_data_compare(phy, ref)
+#endif
+
+#ifdef CEDAR_USE_HOOK_CAL_EXPORT
+#define cedar_cal_run_export(phy, k)     cedar_hook_cal_export(phy, k)
+#else
+#define cedar_cal_run_export(phy, k)     cedar_cal_data_export(phy, k)
+#endif
 
 #endif /* CEDAR_HOOKS_H */

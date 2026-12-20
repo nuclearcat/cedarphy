@@ -7,12 +7,19 @@ O       ?= .out
 STRICT  := -std=c11 -Wall -Wextra -Werror -pedantic
 SAN     := -fsanitize=undefined,address -fno-sanitize-recover=all -g
 SRC     := $(wildcard ../src/*.c)
-TESTS   := test_channel test_runtime test_tracking test_init test_init_bb
+TESTS   := test_channel test_runtime test_tracking test_init test_init_bb \
+           test_cal
 
 TARGET  := $(wildcard ../target/esp32/*.c)
 # The hybrid wrappers and hooks of the target layer, run on the host
 # against a stand-in for the shim.
 WRAP    := ../target/esp32/cedar_wrap_esp32.c
+# The calibrations that exist both here and behind a hook: everything
+# is built and tested a second time with all of them routed to their
+# hooks (src/cedar_hooks.h).
+HOOKED  := -DCEDAR_USE_HOOK_SYNTH_CAL -DCEDAR_USE_HOOK_RC_FILTER \
+           -DCEDAR_USE_HOOK_CAL_COMPARE -DCEDAR_USE_HOOK_CAL_EXPORT
+HTESTS  := test_init test_init_bb
 
 .PHONY: check strict test target-syntax clean
 
@@ -23,6 +30,8 @@ strict:
 	@mkdir -p $(O)
 	@for f in $(SRC); do \
 		$(CC) $(STRICT) -c $$f -o $(O)/$$(basename $$f .c).o || exit 1; \
+		$(CC) $(STRICT) $(HOOKED) -c $$f -o $(O)/$$(basename $$f .c).h.o \
+			|| exit 1; \
 	done
 	@echo "strict build: ok"
 
@@ -33,9 +42,18 @@ test:
 			-o $(O)/$$t || exit 1; \
 		$(O)/$$t || exit 1; \
 	done
+	@for t in $(HTESTS); do \
+		$(CC) $(STRICT) $(SAN) $(HOOKED) -I../src $(SRC) fake_hal.c $$t.c \
+			-o $(O)/$$t.hooked || exit 1; \
+		$(O)/$$t.hooked || exit 1; \
+	done
 	@$(CC) $(STRICT) $(SAN) -DFAKE_NO_HOOKS -I../src -I../target/esp32 \
 		$(SRC) $(WRAP) fake_hal.c test_wrap.c -o $(O)/test_wrap
 	@$(O)/test_wrap
+	@$(CC) $(STRICT) $(SAN) $(HOOKED) -DFAKE_NO_HOOKS -I../src \
+		-I../target/esp32 $(SRC) $(WRAP) fake_hal.c test_wrap.c \
+		-o $(O)/test_wrap.hooked
+	@$(O)/test_wrap.hooked
 
 # The ESP32 target layer cannot be built here; check that it at least
 # parses cleanly with the host compiler.

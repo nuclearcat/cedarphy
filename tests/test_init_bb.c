@@ -49,6 +49,33 @@ static int checks;
 #define REG_TIMER   0x60033c00u
 #define REG_MACP    0x60033cb8u
 
+/* Which of the calibrations that exist in both forms this build
+ * routes to their hooks (src/cedar_hooks.h). */
+#ifdef CEDAR_USE_HOOK_SYNTH_CAL
+#define SYNTH_HOOKED 1
+#else
+#define SYNTH_HOOKED 0
+#endif
+#ifdef CEDAR_USE_HOOK_RC_FILTER
+#define RC_HOOKED 1
+#else
+#define RC_HOOKED 0
+#endif
+#ifdef CEDAR_USE_HOOK_CAL_COMPARE
+#define COMPARE_HOOKED 1
+#else
+#define COMPARE_HOOKED 0
+#endif
+#ifdef CEDAR_USE_HOOK_CAL_EXPORT
+#define EXPORT_HOOKED 1
+#else
+#define EXPORT_HOOKED 0
+#endif
+/* Record word 2 and the first filter code our own calibrations give
+ * when every I2C register they read holds 0. */
+#define WORD2_ALL_ZERO   0x4141u
+#define FILTER_CAP_RAW_0 38
+
 #define FLAGS_STORED   0x00dfff38u  /* a block written after a full run */
 #define FLAGS_BB_ENTRY 0x00defd18u  /* the same, entering step B1 */
 
@@ -824,7 +851,8 @@ static void test_bb_half(void)
     CHECK_EQ(gain_entry(118, &a, &b), 0);
     CHECK_EQ(fake_reg(REG_BTG0), 0);
 
-    /* nothing calibrated: every hook once, in the order of the steps */
+    /* nothing calibrated: every hook once, in the order of the steps;
+     * the RC measurement is among them only when it is routed out */
     fresh();
     phy.cal.done_flags = 0x2008;
     cedar_init_bb_half(&phy);
@@ -832,18 +860,21 @@ static void test_bb_half(void)
         static const uint32_t all[11] = {
             23, 19, 18, 22, 20, 14, 12, 11, 15, 8, 17
         };
+        const uint32_t *want = all + !RC_HOOKED;
+        size_t n_want = 11 - !RC_HOOKED;
         size_t k = 0;
 
         for (size_t i = 0; i < fake_count(); i++)
             if (fake_at(i)->op == OP_HOOK) {
-                if (k < 11)
-                    CHECK_EQ(fake_at(i)->a[0], all[k]);
-                if (k == 4)
+                if (k < n_want)
+                    CHECK_EQ(fake_at(i)->a[0], want[k]);
+                if (fake_at(i)->a[0] == 20)
                     CHECK_EQ(fake_at(i)->a[2], 1);
                 k++;
             }
-        CHECK_EQ(k, 11);
+        CHECK_EQ(k, n_want);
     }
+    CHECK_EQ(phy.cal.filter_cap[0], RC_HOOKED ? 0 : FILTER_CAP_RAW_0);
     CHECK_EQ(phy.cal.done_flags, 0x00dfff28 | 0x2008);
 }
 
@@ -1048,8 +1079,8 @@ static void test_entry_point(void)
     fresh();
     make_cal_data(FLAGS_STORED & ~0x10u);
     CHECK_EQ(cedar_register_chipv7_phy(&phy, init_data, cal_data, 1), 0);
-    CHECK_EQ(count_hook(4), 1);
-    CHECK_EQ(fake_mem(2), 0);
+    CHECK_EQ(count_hook(4), SYNTH_HOOKED);
+    CHECK_EQ(fake_mem(2), SYNTH_HOOKED ? 0 : WORD2_ALL_ZERO);
     CHECK_EQ(count_hook(FAKE_HOOK_EXPORT), 0);
     CHECK_EQ(phy.cal.done_flags, FLAGS_STORED);
 
@@ -1058,14 +1089,21 @@ static void test_entry_point(void)
     make_cal_data(FLAGS_STORED);
     cal_data[1036 + 84] ^= 1;
     CHECK_EQ(cedar_register_chipv7_phy(&phy, init_data, cal_data, 1), 1);
-    CHECK_EQ(count_hook(4), 1);
-    CHECK_EQ(count_hook(23), 1);
+    CHECK_EQ(count_hook(4), SYNTH_HOOKED);
+    CHECK_EQ(count_hook(23), RC_HOOKED);
     CHECK_EQ(count_hook(20), 1);
     CHECK_EQ(count_hook(17), 1);
     CHECK_EQ(count_hook(FAKE_HOOK_COMPARE), 0);
-    CHECK_EQ(count_hook(FAKE_HOOK_EXPORT), 1);
-    CHECK_EQ(fake_mem(2), 0);                   /* nothing restored */
-    CHECK_EQ(phy.cal.filter_cap[0], 0);
+    CHECK_EQ(count_hook(FAKE_HOOK_EXPORT), EXPORT_HOOKED);
+    /* nothing restored: the records and the codes are new or absent */
+    CHECK_EQ(fake_mem(2), SYNTH_HOOKED ? 0 : WORD2_ALL_ZERO);
+    CHECK_EQ(phy.cal.filter_cap[0], RC_HOOKED ? 0 : FILTER_CAP_RAW_0);
+    if (!EXPORT_HOOKED) {
+        /* our export wrote the block before the stamp */
+        CHECK_EQ(cal_data[1036 + 2], 0xdf);
+        CHECK_EQ(cal_data[1036 + 81], 11);
+        CHECK_EQ(cal_data[12 + 8], fake_mem(2) & 0xff);
+    }
     CHECK_EQ(cedar_cal_data_check(true, cal_data, init_data), 0);
     /* 0x8 at the start, then every step sets its bit; bit 21 is not
      * among them */
@@ -1079,26 +1117,41 @@ static void test_entry_point(void)
     make_cal_data(FLAGS_STORED);
     fake_set_compare_result(0);
     CHECK_EQ(cedar_register_chipv7_phy(&phy, init_data, cal_data, 0), 0);
-    CHECK_EQ(phy.cal.filter_cap[0], 55);
-    CHECK_EQ(count_hook(4), 1);
+    /* the stored code, or the one measured again */
+    CHECK_EQ(phy.cal.filter_cap[0], RC_HOOKED ? 55 : FILTER_CAP_RAW_0);
+    CHECK_EQ(count_hook(4), SYNTH_HOOKED);
     CHECK_EQ(count_hook(19), 1);
-    CHECK_EQ(count_hook(FAKE_HOOK_COMPARE), 1);
-    CHECK_EQ(count_hook(FAKE_HOOK_EXPORT), 1);
+    CHECK_EQ(count_hook(FAKE_HOOK_COMPARE), COMPARE_HOOKED);
+    CHECK_EQ(count_hook(FAKE_HOOK_EXPORT), EXPORT_HOOKED);
     CHECK_EQ(phy.cal.done_flags, FLAGS_STORED | 0x00200000);
+    /* a comparison that counts something: 1.  Only the stand-in can
+     * be told to; in this mode our own comparison meets the restored
+     * block again, since the stand-in calibrations change nothing.
+     * It gets its difference in the full mode below. */
     fresh();
     make_cal_data(FLAGS_STORED);
     fake_set_compare_result(3);
-    CHECK_EQ(cedar_register_chipv7_phy(&phy, init_data, cal_data, 0), 1);
+    CHECK_EQ(cedar_register_chipv7_phy(&phy, init_data, cal_data, 0),
+             COMPARE_HOOKED);
 
-    /* full, valid block: not restored, compared */
+    /* full, valid block: not restored, compared with what the state
+     * held before the call plus the new results */
     fresh();
     make_cal_data(FLAGS_STORED);
     fake_set_compare_result(68);
+    phy.cal.tx_cap[3] = 5;
     CHECK_EQ(cedar_register_chipv7_phy(&phy, init_data, cal_data, 2), 1);
-    CHECK_EQ(phy.cal.filter_cap[0], 0);
-    CHECK_EQ(count_hook(FAKE_HOOK_COMPARE), 1);
-    CHECK_EQ(count_hook(FAKE_HOOK_EXPORT), 1);
+    CHECK_EQ(phy.cal.filter_cap[0], RC_HOOKED ? 0 : FILTER_CAP_RAW_0);
+    CHECK_EQ(count_hook(FAKE_HOOK_COMPARE), COMPARE_HOOKED);
+    CHECK_EQ(count_hook(FAKE_HOOK_EXPORT), EXPORT_HOOKED);
     CHECK_EQ(phy.cal.done_flags, FLAGS_STORED);
+    if (!EXPORT_HOOKED)
+        CHECK_EQ(cal_data[1036 + 64 + 3], 5);
+    /* a difference of 4 does not count */
+    fresh();
+    make_cal_data(FLAGS_STORED);
+    phy.cal.tx_cap[3] = 4;
+    CHECK_EQ(cedar_register_chipv7_phy(&phy, init_data, cal_data, 2), 0);
     fresh();
     make_cal_data(FLAGS_STORED);
     CHECK_EQ(cedar_register_chipv7_phy(&phy, init_data, cal_data, 255), 0);

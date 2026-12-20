@@ -100,6 +100,7 @@ static struct {
 } shim_log[MAX_SHIM];
 static int n_shim;
 static int compare_count;
+static uint8_t tx_cap_result;   /* what the TX capacitor tuning finds */
 static int seen_ref_byte84 = -1; /* from the reference copy, while it lives */
 static uint8_t *seen_cal_data;
 static int nest_close_in = -1;  /* enter the close wrapper inside this one */
@@ -159,6 +160,7 @@ void cedar_shim_tx_dc_cal(void)
 void cedar_shim_tx_cap_tune(void)
 {
     self_gated(S_TX_CAP, 0, 18);
+    orig.cal[64] = tx_cap_result;
 }
 
 void cedar_shim_supply_temp_ref(int arg)
@@ -236,6 +238,7 @@ static void power_on(void)
     orig.cur_gain[3] = 0x01;
     n_shim = 0;
     compare_count = 0;
+    tx_cap_result = 0;
     seen_ref_byte84 = -1;
     seen_cal_data = NULL;
     nest_close_in = -1;
@@ -454,63 +457,120 @@ static void test_wake_close(void)
     CHECK_EQ(orig.reentry, 0);
 }
 
-/* (d), (f): a calibrating init; every calibration runs in the
- * original, on the original's variables */
+/* Which of the calibrations that exist in both forms this build
+ * routes to the original (src/cedar_hooks.h). */
+#ifdef CEDAR_USE_HOOK_SYNTH_CAL
+#define SYNTH_HOOKED 1
+#else
+#define SYNTH_HOOKED 0
+#endif
+#ifdef CEDAR_USE_HOOK_RC_FILTER
+#define RC_HOOKED 1
+#else
+#define RC_HOOKED 0
+#endif
+#ifdef CEDAR_USE_HOOK_CAL_COMPARE
+#define COMPARE_HOOKED 1
+#else
+#define COMPARE_HOOKED 0
+#endif
+#ifdef CEDAR_USE_HOOK_CAL_EXPORT
+#define EXPORT_HOOKED 1
+#else
+#define EXPORT_HOOKED 0
+#endif
+#define N_HOOKED (SYNTH_HOOKED + RC_HOOKED + COMPARE_HOOKED + EXPORT_HOOKED)
+
+/* (d), (f): a calibrating init; every calibration that is not ours
+ * runs in the original, on the original's variables, and finds there
+ * what ours produced before it */
 static void test_init_full(void)
 {
-    static const int want[14] = {
-        S_SYNTH, S_RC, S_TX_DC, S_TX_CAP, S_SUPPLY, S_TX_POWER,
+    static const int middle[10] = {
+        S_TX_DC, S_TX_CAP, S_SUPPLY, S_TX_POWER,
         S_TX_IQ, S_BT_DC, S_BT_IQ, S_BT_POWER, S_RX_DC, S_RX_DC,
-        S_COMPARE, S_EXPORT
     };
+    int want[14];
+    int n_want = 0;
+    int first;                  /* index of the TX DC calibration */
+
+    if (SYNTH_HOOKED)
+        want[n_want++] = S_SYNTH;
+    if (RC_HOOKED)
+        want[n_want++] = S_RC;
+    first = n_want;
+    for (int i = 0; i < 10; i++)
+        want[n_want++] = middle[i];
+    if (COMPARE_HOOKED)
+        want[n_want++] = S_COMPARE;
+    if (EXPORT_HOOKED)
+        want[n_want++] = S_EXPORT;
+    CHECK_EQ(n_want, 10 + N_HOOKED);
 
     power_on();
     make_cal_data(FLAGS_STORED);
     compare_count = 2;
+    tx_cap_result = 9;          /* the stored block has 0 */
     stats_mark();
     CHECK_EQ(__wrap_register_chipv7_phy(init_data, cal_data, 2), 1);
 
-    /* statistics: every hook once, the RX DC one twice */
+    /* statistics: every routed hook once, the RX DC one twice */
     CHECK_EQ(ADDED(init_calls), 1);
     CHECK_EQ(ADDED(nested_calls), 0);
     CHECK_EQ(cedar_wrap_stats()->last_init_mode, 2);
     CHECK_EQ(cedar_wrap_stats()->last_init_result, 1);
-    CHECK_EQ(hooks_added(), 14);
-    for (unsigned i = 0; i < CEDAR_HOOK_COUNT; i++)
-        CHECK_EQ(ADDED(hook_calls[i]), i == CEDAR_HOOK_RX_DC_CAL ? 2 : 1);
+    CHECK_EQ(hooks_added(), (unsigned)n_want);
+    for (unsigned i = 0; i < CEDAR_HOOK_COUNT; i++) {
+        unsigned n = i == CEDAR_HOOK_RX_DC_CAL ? 2 : 1;
 
-    CHECK_EQ(n_shim, 14);
-    for (int i = 0; i < 14 && i < n_shim; i++) {
+        if ((i == CEDAR_HOOK_SYNTH_CALIBRATE_ALL && !SYNTH_HOOKED)
+            || (i == CEDAR_HOOK_RC_FILTER_MEASURE && !RC_HOOKED)
+            || (i == CEDAR_HOOK_CAL_COMPARE && !COMPARE_HOOKED)
+            || (i == CEDAR_HOOK_CAL_EXPORT && !EXPORT_HOOKED))
+            n = 0;
+        CHECK_EQ(ADDED(hook_calls[i]), n);
+    }
+
+    CHECK_EQ(n_shim, n_want);
+    for (int i = 0; i < n_want && i < n_shim; i++) {
         CHECK_EQ(shim_log[i].id, want[i]);
         CHECK_EQ(shim_log[i].initialised, 1);
         CHECK_EQ(shim_log[i].keep_off, 1);
         CHECK_EQ(shim_log[i].reentry, 0);
     }
     /* each routine finds the flags as the steps before it left them:
-     * 0x8 entering the RF half; bits 4, 13 after it; 16 from B1; ... */
-    CHECK_EQ(shim_log[0].flags, 0x00000008);
-    CHECK_EQ(shim_log[1].flags, 0x00012018);
-    CHECK_EQ(shim_log[2].flags, 0x00812018);
-    CHECK_EQ(shim_log[3].flags, 0x00892018);    /* our code set bit 19 */
-    CHECK_EQ(shim_log[4].arg, 0);
-    CHECK_EQ(shim_log[5].arg, 1);
+     * 0x8 entering the RF half; bits 4, 13 after it; 16 from B1; then
+     * bit 23.  The first routine of the original that runs sees bits 4
+     * and 23 whether the original set them or our calibrations did. */
+    if (SYNTH_HOOKED)
+        CHECK_EQ(shim_log[0].flags, 0x00000008);
+    if (RC_HOOKED)
+        CHECK_EQ(shim_log[SYNTH_HOOKED].flags, 0x00012018);
+    CHECK_EQ(shim_log[first].flags, 0x00812018);
+    CHECK_EQ(shim_log[first + 1].flags, 0x00892018); /* our code set 19 */
+    CHECK_EQ(shim_log[first + 2].arg, 0);
+    CHECK_EQ(shim_log[first + 3].arg, 1);
     /* RX DC: Bluetooth first, nine RF settings each, the top ones
      * 0x54 and 0x50; the tables exist by then (bit 9) */
-    CHECK_EQ(shim_log[10].arg, 0x10000 | 0x54 << 8 | 9);
-    CHECK_EQ(shim_log[11].arg, 0x50 << 8 | 9);
-    CHECK_EQ(shim_log[10].flags & 0x300, 0x200);
-    CHECK_EQ(shim_log[11].flags & 0x20300, 0x300);
-    /* compare and export see the finished flags word */
-    CHECK_EQ(shim_log[12].flags, FLAGS_STORED);
-    CHECK_EQ(seen_ref_byte84, 55);              /* the stored block */
-    CHECK_EQ(seen_cal_data == cal_data, 1);
+    CHECK_EQ(shim_log[first + 8].arg, 0x10000 | 0x54 << 8 | 9);
+    CHECK_EQ(shim_log[first + 9].arg, 0x50 << 8 | 9);
+    CHECK_EQ(shim_log[first + 8].flags & 0x300, 0x200);
+    CHECK_EQ(shim_log[first + 9].flags & 0x20300, 0x300);
+    if (COMPARE_HOOKED) {
+        /* the finished flags word, and the stored block */
+        CHECK_EQ(shim_log[first + 10].flags, FLAGS_STORED);
+        CHECK_EQ(seen_ref_byte84, 55);
+    }
+    if (EXPORT_HOOKED)
+        CHECK_EQ(seen_cal_data == cal_data, 1);
 
     /* (d) step 3: results of the original came into our state and
      * went back with the final export instead of being overwritten */
     CHECK_EQ(orig_flags(), FLAGS_STORED);
     CHECK_EQ(orig.cur_gain[0], 0x6f);
     CHECK_EQ(orig.cal[188], 0x6f);
-    CHECK_EQ(orig.cal[84], 55);
+    /* the filter codes: the original's, or ours for a raw code of 0 */
+    CHECK_EQ(orig.cal[84], RC_HOOKED ? 55 : 38);
     CHECK_EQ(orig.cal[192], 0xa5);
     CHECK_EQ(orig.rf_dc[4 * 30], 0x77);
     CHECK_EQ(orig.cal[81], 11);
@@ -518,7 +578,8 @@ static void test_init_full(void)
     CHECK_EQ(orig.keep_off, 0);
     CHECK_EQ(orig.reentry, 1);
     /* the filter set-up after the measurement used the new codes: ten
-     * I2C writes of step B2 with register 8 <- 98 among them */
+     * I2C writes of step B2 with register 8 <- the Bluetooth code
+     * among them */
     {
         int found = 0;
 
@@ -526,13 +587,18 @@ static void test_init_full(void)
             const struct fake_call *c = fake_at(i);
 
             found |= c->op == OP_I2C_WRITE && c->a[0] == 0x67
-                     && c->a[2] == 8 && c->a[3] == 98;
+                     && c->a[2] == 8 && c->a[3] == (RC_HOOKED ? 98 : 68);
         }
         CHECK_EQ(found, 1);
     }
-    /* our entry point stamped what the original exported */
+    /* the block is whole and stamped whoever exported it: the flags,
+     * a result of the original, and a byte our state has no field for */
     CHECK_EQ(cedar_cal_data_check(true, cal_data, init_data), 0);
     CHECK_EQ(cal_data[1036 + 2], 0xdf);
+    CHECK_EQ(cal_data[1036 + 64], 9);
+    CHECK_EQ(cal_data[1036 + 192], 0xa5);
+    if (!EXPORT_HOOKED)         /* the stand-in copies the block only */
+        CHECK_EQ(cal_data[1232 + 4 * 30], 0x77);
 
     /* a compare that counts nothing: 0 */
     power_on();
@@ -541,8 +607,8 @@ static void test_init_full(void)
     CHECK_EQ(__wrap_register_chipv7_phy(init_data, cal_data, 0), 0);
     CHECK_EQ(cedar_wrap_stats()->last_init_mode, 0);
     CHECK_EQ(cedar_wrap_stats()->last_init_result, 0);
-    CHECK_EQ(hooks_added(), 14);
-    CHECK_EQ(n_shim, 14);
+    CHECK_EQ(hooks_added(), (unsigned)n_want);
+    CHECK_EQ(n_shim, n_want);
     CHECK_EQ(orig_flags(), FLAGS_STORED | 0x00200000);
 }
 

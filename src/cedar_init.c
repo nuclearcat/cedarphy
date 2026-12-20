@@ -423,10 +423,10 @@ int cedar_register_chipv7_phy(struct cedar_phy *phy, const uint8_t *init_data,
 
     if (calibrate) {
         if (!chk)
-            ret = cedar_hook_cal_compare(phy, reference) != 0;
+            ret = cedar_cal_run_compare(phy, reference) != 0;
         else
             ret = 1;
-        cedar_hook_cal_export(phy, cal_data);
+        cedar_cal_run_export(phy, cal_data);
         (void)cedar_cal_data_check(false, cal_data, init_data);
     } else {
         ret = chk;

@@ -11,7 +11,9 @@
  * calibration-done flags.  With stored calibration data all those
  * bits are set and what remains is to load the stored results into
  * the hardware, which is what this file implements; the calibrations
- * themselves are reached through cedar_hooks.h.
+ * themselves are reached through cedar_hooks.h, except the RC
+ * measurement of step B2, which is cedar_cal_rc.c unless the build
+ * routes it out.
  *
  * spec/init_baseband.md sections 1 to 5, spec/init_overview.md
  * section 3.
@@ -78,7 +80,7 @@
 static void rc_filter(struct cedar_phy *phy)
 {
     if (!(phy->cal.done_flags & CEDAR_CAL_FLAG_RC_FILTER))
-        cedar_hook_rc_filter_measure(phy);
+        cedar_cal_run_rc_filter(phy);
 
     cedar_bw_analog_filter(phy, false);
     cedar_hal_i2c_write(CEDAR_I2C_BBFILT, CEDAR_I2C_BBFILT_HOST,
