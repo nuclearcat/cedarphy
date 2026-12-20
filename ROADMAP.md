@@ -345,6 +345,37 @@ steps) cedarphy writes different TX gain words than the original
 above, which is what the earlier tests used, agree. Being fixed: the
 emulator's register model, `spec/tx_power.md` 9, then the code.
 
+Fixed the same day (reference = floor level on that path): the sweep
+shows 0 differences in 21 cases.
+
+**M4 on hardware, first look** (2026-12-20, one board, role
+`initdump`, default calibration mode, four boots per build, the
+196-byte saved block compared). Ours: synthesiser calibration, RC
+measurement, TX capacitor tuning, supply reference, TX power
+calibration, compare and export; the original's: TX DC/IQ, RX DC,
+Bluetooth TX.
+
+- Everything boots and the station test still associates. Most
+  calibration bytes scatter by a count or two from boot to boot in
+  both builds, with overlapping ranges.
+- **RC result differs by a count.** The original alone gives 38 on
+  every boot; all ours gives 37, 36, 37, 37; only the RC measurement
+  ours (`-DCEDARPHY_ORIG_CALS=...`) gives 37 four times; only the RC
+  measurement the original's, after our synthesiser calibration, gives
+  38, 36, 36, 38. So the result depends on what ran before the
+  measurement and how, not only on who measures: probably settling
+  time of the analogue block (**Guess**; the original itself gave 37
+  once at a 240 MHz CPU clock). One count is 1.5 % of the filter
+  corner. Not understood yet; the emulator cannot show timing.
+- **TX power calibration has two outcomes** on this board: a PA code of
+  0x5a or 0x7a on the reference channel, with the per-level
+  attenuations three steps apart. The original produced each on
+  different occasions today; ours produced the other one on one boot
+  of four. Whether ours picks them with the same odds needs many more
+  boots.
+- One boot of ours stored a backoff of 6 (offset 178 = 122) where all
+  others have 128.
+
 M3 is complete as far as these two boards and no instruments can show.
 Not done: proof that light sleep is entered, and anything about
 output power or sensitivity after our init beyond "the registers and

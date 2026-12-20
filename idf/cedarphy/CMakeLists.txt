@@ -23,6 +23,15 @@ idf_component_register(
     PRIV_INCLUDE_DIRS "${cedar_root}/target/esp32"
     PRIV_REQUIRES esp_phy)
 
+# CEDARPHY_ORIG_CALS: calibrations to leave to the original library, as
+# a list of the switch names of src/cedar_hooks.h without their prefix,
+# for example -DCEDARPHY_ORIG_CALS="RC_FILTER;TX_POWER". For finding out
+# which calibration a difference on the chip comes from.
+set(CEDARPHY_ORIG_CALS "" CACHE STRING "Calibrations routed to the original (CEDAR_USE_HOOK_ suffixes)")
+foreach(cal ${CEDARPHY_ORIG_CALS})
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE "CEDAR_USE_HOOK_${cal}=1")
+endforeach()
+
 if(NOT CONFIG_IDF_TARGET_ESP32)
     message(FATAL_ERROR "cedarphy: only the classic ESP32 is supported so far")
 endif()
