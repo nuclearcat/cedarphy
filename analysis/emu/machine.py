@@ -124,6 +124,53 @@ I2C_RESIDUE = Residue(32, deep=True, source="not modelled: use the model option 
 
 STALE = {"mode": "real", "residue": {}}   # what a new Machine uses; see set_stale()
 
+# The time axis (Machine.now()). An estimate, for comparing the two
+# sides of a comparison and for seeing what an access sequence costs;
+# not a cycle-accurate model. Time is the sum of
+#   - instructions executed outside flash (ROM, code linked for RAM)
+#     times "cpi" cycles, at "mhz" MHz;
+#   - instructions executed in flash times cpi * "flash";
+#   - "miss_us" for every 32-byte line of flash code executed for the
+#     first time since the cache model was reset (0: no cache model);
+#   - for a function that runs in Python (HOOK_COST), its estimated
+#     instruction count, as if it ran from RAM;
+#   - programmed delays in full;
+#   - "i2c_us" for every internal I2C transaction (a command stored in
+#     a master's command word, or one access by a hooked accessor).
+# The defaults were chosen so that phy_wakeup_init and phy_close_rf of
+# the original come out near what was measured on a board (see
+# analysis/README.md); --clock of trace_orig.py and compare.py
+# replaces any of them.
+CLOCK = {"mhz": 160.0, "cpi": 1.5, "flash": 1.0, "miss_us": 0.0, "i2c_us": 0.0}
+
+# Instructions a function hooked in Python would have cost, roughly.
+# Both sides of a comparison call the same hooks, so only a difference
+# in how often they are called shows. A callable gets the arguments.
+HOOK_COST = {
+    "esp_dport_access_reg_read": 20,     # interrupt lock, a dummy bus read, the load, unlock
+    "ets_delay_us": 12,                  # besides the delay itself
+    "phy_enter_critical": 60,
+    "phy_exit_critical": 40,
+    "phy_printf": 0,                     # not modelled: both sides print the same
+    "rtc_get_xtal": 10,
+    "temprature_sens_read": 100,
+    # the ROM's two routines, run in the interpreter for 0 to 1312 bytes: within a few
+    # instructions of these lines for aligned pointers, up to 17 more for unaligned ones
+    "memcpy": lambda a: 16 + 5 * a[2] // 8,
+    "memset": lambda a: 16 + 5 * a[2] // 16,
+    "__divdi3": 150, "__divdf3": 150, "__floatunsidf": 30, "__truncdfsf2": 40, "__divsf3": 80,
+}
+I2C_HOOK_COST = 120                      # one of the four ROM accessors, when it is a hook
+
+
+def set_clock(text):
+    """'cpi=1.8,i2c_us=20' -> CLOCK, for every Machine made afterwards."""
+    for item in filter(None, (text or "").split(",")):
+        key, _, value = item.partition("=")
+        if key not in CLOCK:
+            raise SystemExit(f"--clock: unknown parameter '{key}'; known: {', '.join(CLOCK)}")
+        CLOCK[key] = float(value)
+
 
 def set_stale(mode="real", residue=()):
     """Choose how registers nobody set are modelled by every Machine made
@@ -217,6 +264,10 @@ class Peripherals:
         self.trace = []
         self.origins = None   # when a list: one entry per trace entry, from self.where()
         self.where = None
+        self.stamps = None    # when a list: one entry per trace entry, from self.clock() (Machine.stamp)
+        self.clock = None
+        self.delay_us = 0     # programmed delays so far
+        self.i2c_count = 0    # internal I2C transactions so far
         self.fixed = {}       # addr -> (mask, value) forced on reads
         if forced_bits:
             for addr, mask, value in FORCED_BITS:
@@ -241,11 +292,15 @@ class Peripherals:
         self.trace.append((kind, a, v))
         if self.origins is not None:
             self.origins.append(self.where() if self.where else None)
+        if self.stamps is not None:
+            self.stamps.append(self.clock())
 
     def clear_trace(self):
         self.trace.clear()
         if self.origins is not None:
             self.origins.clear()
+        if self.stamps is not None:
+            self.stamps.clear()
 
     def model_state(self):
         """What the model holds besides the trace, for comparing two runs."""
@@ -313,6 +368,7 @@ class Peripherals:
                     entry = (entry & ~(0xFF << shift)) | ((data >> (shift & 31) & 0xFF) << shift)
             self.gain_mem[(v >> 8) & 0xFF] = entry
         elif (self.i2c_master or self.i2c_burst) and addr in I2C_MASTERS and size == 4:
+            self.i2c_count += 1
             key = (v & 0xFF, (addr - I2C_MASTERS[0]) // 4, (v >> 8) & 0xFF)
             if v & (1 << 24):
                 self.i2c[key] = (v >> 16) & 0xFF
@@ -323,15 +379,18 @@ class Peripherals:
     def delay(self, us):
         self.record("D", None, us)
         self.usec = (self.usec + us) & M32
+        self.delay_us += us
 
     # internal I2C
     def i2c_read(self, block, host, reg):
         key = (block, host, reg)
         v = self._i2c_value(key)
         self.record("IR", key, v)
+        self.i2c_count += 1
         return v
 
     def i2c_write(self, block, host, reg, data):
+        self.i2c_count += 1
         self.record("IW", (block, host, reg), data & 0xFF)
         self.i2c[(block, host, reg)] = data & 0xFF
 
@@ -363,6 +422,11 @@ class Machine:
         self.cpu = Cpu(self.mem)
         self.cpu.stale = STALE["mode"]
         self.cpu.junk_seed = seed
+        self.cpu.snapshot = self.snapshot
+        self.clock = dict(CLOCK)
+        self.hook_instr = 0      # estimated instructions of the functions that ran in Python
+        if self.clock["miss_us"]:
+            self.cpu.flash_lines = set()
 
         root = os.environ.get("IDF_TOOLS_PATH") or os.path.expanduser("~/.espressif")
         rom = sorted(glob.glob(os.path.join(root, "tools", "esp-rom-elfs", "*", f"{target}_rev{rom_rev}_rom.elf")))[-1]
@@ -372,9 +436,21 @@ class Machine:
         rom_syms = dict(self.cpu.symbols)
         elf = os.path.join(ref, "libphy.elf")
         load_elf(self.mem, elf)
+        self.sections = {}
+        # Where the library's code runs from on the chip, by section: the
+        # reference link (extract.py) puts the sections the library names
+        # for RAM into .iram and all other code into .text, which a
+        # firmware places in flash.
+        self.flash = []
+        for line in env.run(target, "readelf", "-SW", elf).splitlines():
+            p = line.replace("[", " ").replace("]", " ").split()
+            if len(p) > 5 and p[1] in (".data", ".bss"):
+                self.sections[p[1]] = (int(p[3], 16), int(p[5], 16))
+            elif len(p) > 5 and p[1] == ".text":
+                self.flash.append((int(p[3], 16), int(p[3], 16) + int(p[5], 16)))
         with open(os.path.join(ref, "libphy.dis")) as f:
             self.cpu.symbols = {}
-            self.cpu.load_disassembly(f.read())
+            self.cpu.load_disassembly(f.read(), flash=self.flash)
         self.lib_syms = dict(self.cpu.symbols)
         self.cpu.symbols.update({k: v for k, v in rom_syms.items() if k not in self.cpu.symbols})
         # addresses of all symbols, including data and externals
@@ -383,11 +459,6 @@ class Machine:
             p = line.split()
             if len(p) == 3:
                 self.addr[p[2]] = int(p[0], 16)
-        self.sections = {}
-        for line in env.run(target, "readelf", "-SW", elf).splitlines():
-            p = line.replace("[", " ").replace("]", " ").split()
-            if len(p) > 5 and p[1] in (".data", ".bss"):
-                self.sections[p[1]] = (int(p[3], 16), int(p[5], 16))
         self._hooks()
 
     # -- hooks ---------------------------------------------------------
@@ -396,7 +467,7 @@ class Machine:
         c, per = self.cpu, self.per
 
         def ext(name, fn):
-            c.func_hooks[self.addr[name]] = fn
+            c.func_hooks[self.addr[name]] = self.costed(name, fn)
             c.residue[self.addr[name]] = STALE["residue"].get(name) or HOOK_RESIDUE[name]
             c.names.setdefault(self.addr[name], name)
 
@@ -458,8 +529,73 @@ class Machine:
             return      # the ROM accessors and what they call run as code
         for name, fn in (("rom_i2c_readReg", rd), ("rom_i2c_writeReg", wr),
                          ("rom_i2c_readReg_Mask", rd_mask), ("rom_i2c_writeReg_Mask", wr_mask)):
-            c.func_hooks[c.symbols[name]] = fn
+            c.func_hooks[c.symbols[name]] = self.costed(name, fn, I2C_HOOK_COST)
             c.residue[c.symbols[name]] = I2C_RESIDUE
+
+    def costed(self, name, fn, cost=None):
+        """fn as a hook that also adds the function's estimated
+        instruction count (HOOK_COST) to the time axis."""
+        cost = HOOK_COST.get(name, 0) if cost is None else cost
+        if not cost:
+            return fn
+
+        def hook(cpu, a):
+            self.hook_instr += cost(a) if callable(cost) else cost
+            return fn(cpu, a)
+        return hook
+
+    # -- time ----------------------------------------------------------
+
+    def instructions(self):
+        """Instructions executed so far, with the estimates for the
+        functions that ran in Python."""
+        return self.cpu.steps + self.hook_instr
+
+    def now(self):
+        """Estimated time since the machine was made, in microseconds
+        (CLOCK says what is counted)."""
+        c, k = self.cpu, self.clock
+        cycles = (c.steps - c.flash_steps + self.hook_instr + c.flash_steps * k["flash"]) * k["cpi"]
+        t = cycles / k["mhz"] + self.per.delay_us + self.per.i2c_count * k["i2c_us"]
+        if c.flash_lines is not None:
+            t += len(c.flash_lines) * k["miss_us"]
+        return t
+
+    def stamp(self):
+        """What is recorded with every traced access once track_time()
+        was called: time, instructions with estimates, of those in flash."""
+        return (self.now(), self.instructions(), self.cpu.flash_steps)
+
+    def snapshot(self):
+        """What a timed span records at each end (Cpu.watch): time,
+        instructions with estimates, of those in flash, I2C
+        transactions, delays, accesses traced."""
+        return (self.now(), self.instructions(), self.cpu.flash_steps, self.per.i2c_count,
+                self.per.delay_us, len(self.per.trace))
+
+    def track_time(self):
+        """Record the time of every traced access from now on (stamp()):
+        per.stamps, parallel to per.trace. The cache model, if on,
+        starts cold."""
+        self.per.stamps = [None] * len(self.per.trace)
+        self.per.clock = self.stamp
+        if self.cpu.flash_lines is not None:
+            self.cpu.flash_lines.clear()
+
+    def load_image(self, elf, disassembly, flash=True):
+        """Add a second program to the machine: the sections of 'elf' and
+        its objdump text. flash: whether its code counts as running
+        from flash on the time axis. Its symbols do not become callable
+        by name; the caller keeps their addresses."""
+        load_elf(self.mem, elf)
+        ranges = []
+        if flash:
+            for line in env.run(self.target, "readelf", "-SW", elf).splitlines():
+                p = line.replace("[", " ").replace("]", " ").split()
+                if len(p) > 5 and p[1] == ".text":
+                    ranges.append((int(p[3], 16), int(p[3], 16) + int(p[5], 16)))
+        self.cpu.load_disassembly(disassembly, flash=ranges, symbols=False)
+        self._starts = None
 
     def _memcpy(self, cpu, a):
         for i in range(a[2]):
