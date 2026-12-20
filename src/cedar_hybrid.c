@@ -269,6 +269,12 @@ static void import_init_vars(struct cedar_phy *phy,
         phy->bt_atten_offset = s8(*map->bt_atten_offset);
     if (map->temp_code_at_init)
         phy->temp_code_at_init = *map->temp_code_at_init;
+    /* Read by the RC filter measurement; never written by this code,
+     * so never exported. */
+    if (map->tx_corner_40)
+        phy->tx_corner_40 = *map->tx_corner_40;
+    if (map->tx_corner_20)
+        phy->tx_corner_20 = *map->tx_corner_20;
 }
 
 /* Copy every item of spec/state.md, spec/runtime.md and

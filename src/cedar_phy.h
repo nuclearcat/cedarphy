@@ -345,6 +345,13 @@ struct cedar_phy {
                                                at init */
 
     /* Initialisation (spec/init_*.md) */
+    uint8_t  tx_corner_20;                  /* transmit filter corner the
+                                               filter codes are computed
+                                               for, most likely 0.1 MHz:
+                                               95 at 20 MHz and */
+    uint8_t  tx_corner_40;                  /* 195 at 40 MHz.  Only a
+                                               routine nothing is known
+                                               to call changes them */
     uint8_t  bias_value;                    /* register 0 of the bias
                                                block: 38, or 42 after a
                                                failed synthesiser probe */
@@ -599,11 +606,25 @@ void cedar_rom59_wait_rfpll_cal_end(void);
 void cedar_rom60_rfpll_set_freq(uint32_t freq_mhz, uint8_t xtal,
                                 int16_t offset, uint8_t *out);
 
-/* The calibration data block (spec/cal_data.md sections 2, 3.1, 5). */
+/* The calibration data block (spec/cal_data.md sections 2 to 5). */
 int cedar_cal_data_check(bool check, uint8_t *cal_data,
                          const uint8_t *init_data);
 void cedar_cal_data_restore(struct cedar_phy *phy, const uint8_t *cal_data);
 void cedar_cal_data_reference(const uint8_t *cal_data, uint8_t *ref);
+int cedar_cal_data_compare(const struct cedar_phy *phy, const uint8_t *ref);
+void cedar_cal_data_export(const struct cedar_phy *phy, uint8_t *cal_data);
+
+/* Calibrations (spec/cal_synth_rc.md): the synthesiser at every
+ * frequency with the frequency memory fill, and the RC time constant
+ * with the filter codes computed from it. */
+void cedar_synth_calibrate_all(struct cedar_phy *phy);
+void cedar_synth_calibrate_one(struct cedar_phy *phy, uint16_t freq_mhz,
+                               int16_t offset, uint8_t *divider,
+                               uint8_t *result);
+void cedar_synth_rx_cap_write(uint8_t level);
+uint8_t cedar_synth_bt_rx_cap_byte(uint8_t reg);
+void cedar_rc_filter_measure(struct cedar_phy *phy);
+void cedar_rc_filter_codes(struct cedar_phy *phy, uint8_t raw);
 
 /* Baseband half (spec/init_baseband.md): steps B1..B16, the RX gain
  * tables, the register init; ROM-table entries 71 and 105. */
