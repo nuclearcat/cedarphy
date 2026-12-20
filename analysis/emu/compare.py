@@ -51,9 +51,10 @@ HAL = [  # name, result type, argument types
     ("exit_critical", None, [ct.c_uint32]),
     ("rtc_get_xtal", ct.c_int, []),
     ("log", None, [ct.c_char_p]),
+    ("set_xpd_sar", None, [ct.c_bool]),
 ]
 CTYPE_NAMES = {ct.c_uint32: "uint32_t", ct.c_uint8: "uint8_t", ct.c_int32: "int32_t", ct.c_int: "int",
-               ct.c_uint16: "uint16_t", ct.c_int8: "int8_t", ct.c_int16: "int16_t",
+               ct.c_uint16: "uint16_t", ct.c_int8: "int8_t", ct.c_int16: "int16_t", ct.c_bool: "_Bool",
                ct.POINTER(ct.c_uint8): "uint8_t *", ct.c_char_p: "const char *", None: "void"}
 
 
@@ -67,6 +68,8 @@ def build():
         call = ", ".join(f"a{i}" for i in range(len(args)))
         glue.append(f"{rt} (*glue_{name})({params});")
         glue.append(f"{rt} cedar_hal_{name}({params}) {{ {'return ' if res else ''}glue_{name}({call}); }}")
+    # the diagnostic print is variadic and has no effect on the hardware
+    glue.append("void cedar_hal_printf(const char *fmt, ...) { (void)fmt; }")
     path = os.path.join(OUT, "hal_glue.c")
     with open(path, "w") as f:
         f.write("\n".join(glue) + "\n")
@@ -107,6 +110,11 @@ class Ours:
             for i, b in enumerate(machine.mem.raw(SCRATCH, 6)):
                 out[i] = b
 
+        def set_xpd_sar(on):
+            # what the library's own weak default does (spec/tx_tracking.md 5)
+            v = per.read(0x3FF4880C)
+            per.write(0x3FF4880C, 4, (v & ~(3 << 18)) | ((3 << 18) if on else 0))
+
         def rom_entry(n, *a):
             table = machine.mem.read(machine.addr["g_phyFuns"], 4)
             return cpu.call(machine.mem.read(table + 4 * n, 4), *a)
@@ -128,6 +136,7 @@ class Ours:
             "exit_critical": lambda level: None,
             "rtc_get_xtal": lambda: 40,
             "log": lambda msg: None,
+            "set_xpd_sar": set_xpd_sar,
         }
         for name, res, args in HAL:
             cb = ct.CFUNCTYPE(res, *args)(impl[name])
@@ -154,8 +163,9 @@ class Ours:
         L.cedar_hybrid_import(self.phy, ptrs)
         result = fn(self.phy, *call_args) if takes_phy else fn(*call_args)
         L.cedar_hybrid_export(self.phy, ptrs)
-        if hasattr(L, "cedar_hybrid_export_runtime"):
-            L.cedar_hybrid_export_runtime(self.phy, ptrs)
+        for extra in ("cedar_hybrid_export_runtime", "cedar_hybrid_export_tracking"):
+            if hasattr(L, extra):
+                getattr(L, extra)(self.phy, ptrs)
         return result
 
 
@@ -194,6 +204,9 @@ CASES = {
     "phy_set_most_tpw": ("phy_set_most_tpw", "cedar_phy_set_most_tpw", True, [I8], None,
                          lambda r: [r.randint(-20, 100)]),
     "phy_get_most_tpw": ("phy_get_most_tpw", "cedar_phy_get_most_tpw", True, [], I8, None),
+    # spec/tx_tracking.md
+    "tx_pwctrl_background": ("tx_pwctrl_background", "cedar_tx_pwctrl_background", True, [INT, INT], None,
+                             lambda r: [r.randint(0, 1), r.randint(0, 1)]),
     "set_rx_sense": ("set_rx_sense", "cedar_set_rx_sense", True, [INT], None,
                      lambda r: [r.randint(-128, 127)]),
 }
