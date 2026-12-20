@@ -366,7 +366,22 @@ Bluetooth TX.
   measurement and how, not only on who measures: probably settling
   time of the analogue block (**Guess**; the original itself gave 37
   once at a 240 MHz CPU clock). One count is 1.5 % of the filter
-  corner. Not understood yet; the emulator cannot show timing.
+  corner.
+  A sweep on the chip (role `rcsweep`, 48 boots, our measurement)
+  does not support the settling guess: with nothing added the result
+  is 38, 38, 36, 36; a delay of 20 us to 10 ms before the measurement
+  gives 38 in 21 boots, 36 in 6 and 37 in 1, with no trend (100, 200
+  and 500 us gave 38 twelve times, 2 ms and 10 ms were mixed again);
+  10 or 200 us more conversion time gives 37 four times each, 50 us
+  gives 38, 38, 38, 36, 1 ms gives 36, 37, 38, 37. So the measurement
+  has three outcomes on this board, 36 to 38, that follow its timing
+  in a way that is neither monotonic nor fully repeatable: it looks
+  like a count caught at an arbitrary phase (**Guess**). The original
+  sits at one such phase and reads 38; any reimplementation with
+  different code timing will sit at another. Matching it would need
+  cycle-exact timing and would not make the filter more right. An
+  improvement over the original would be to measure several times and
+  take the median, as a deliberate deviation; not done.
 - **TX power calibration has two outcomes** on this board: a PA code of
   0x5a or 0x7a on the reference channel, with the per-level
   attenuations three steps apart. The original produced each on
