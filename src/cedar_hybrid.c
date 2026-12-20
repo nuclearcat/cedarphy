@@ -248,6 +248,23 @@ static void import_tracking_vars(struct cedar_phy *phy,
         phy->ref_temp_code = *map->ref_temp_code;
 }
 
+/* Single variables of spec/init_baseband.md section 9 and
+ * spec/init_entry.md section 8. */
+static void import_init_vars(struct cedar_phy *phy,
+                             const struct cedar_orig_map *map)
+{
+    if (map->bt_pa_code)
+        phy->bt_pa_code = get16(map->bt_pa_code);
+    if (map->bias_value)
+        phy->bias_value = *map->bias_value;
+    if (map->bt_gain_forced)
+        phy->bt_gain_forced = *map->bt_gain_forced;
+    if (map->bt_atten_offset)
+        phy->bt_atten_offset = s8(*map->bt_atten_offset);
+    if (map->temp_code_at_init)
+        phy->temp_code_at_init = *map->temp_code_at_init;
+}
+
 /* Copy every item of spec/state.md, spec/runtime.md and
  * spec/tx_tracking.md from the original into phy.  An item whose pointer in the map is null is
  * left as it is. */
@@ -267,6 +284,7 @@ void cedar_hybrid_import(struct cedar_phy *phy,
     import_chan_vars(phy, map);
     import_runtime_vars(phy, map);
     import_tracking_vars(phy, map);
+    import_init_vars(phy, map);
 }
 
 /*
@@ -420,3 +438,89 @@ void cedar_hybrid_export(const struct cedar_phy *phy,
     export_tx_vars(phy, map);
     export_synth_vars(phy, map);
 }
+
+static void put32(uint8_t *p, uint32_t v)
+{
+    put16(p, (uint16_t)v);
+    put16(p + 2, (uint16_t)(v >> 16));
+}
+
+/* The board parameter block, as parsing the init data fills it. */
+static void export_board(const struct cedar_board *b, uint8_t *blk)
+{
+    blk[BOARD_XTAL_SEL] = b->xtal_sel;
+    for (unsigned g = 0; g < CEDAR_NUM_GROUPS; g++) {
+        blk[BOARD_RX_COMP + g] = (uint8_t)b->rx_comp[g];
+        blk[BOARD_BT_RX_OFFSET + g] = (uint8_t)b->bt_rx_offset[g];
+    }
+    memcpy(blk + BOARD_TARGET_POWER, b->target_power,
+           sizeof(b->target_power));
+    memcpy(blk + BOARD_RATE_LEVEL, b->rate_level, sizeof(b->rate_level));
+    blk[BOARD_DSSS_OVERRIDE_EN] = b->dsss_override_en;
+    memcpy(blk + BOARD_DSSS_OVERRIDE, b->dsss_override,
+           sizeof(b->dsss_override));
+    blk[BOARD_LIMIT_MODE] = b->limit_mode;
+    memcpy(blk + BOARD_LIMIT_20_FIRST, b->limit_20_first,
+           sizeof(b->limit_20_first));
+    memcpy(blk + BOARD_LIMIT_40_FIRST, b->limit_40_first,
+           sizeof(b->limit_40_first));
+    blk[BOARD_PWDET_OPTION] = b->pwdet_option;
+    memcpy(blk + BOARD_LIMIT_40_SECOND, b->limit_40_second,
+           sizeof(b->limit_40_second));
+    for (unsigned k = 0; k < 3; k++) {
+        uint8_t *dst = blk + BOARD_SPUR + BOARD_SPUR_STRIDE * k;
+
+        put16(dst, b->spur[k].num);
+        dst[2] = b->spur[k].den;
+        put16(dst + 4, b->spur[k].en);
+    }
+    blk[BOARD_FORCE_FREQ_EN] = b->force_freq_offset_en;
+    blk[BOARD_FORCE_FREQ] = (uint8_t)b->force_freq_offset;
+    memcpy(blk + BOARD_LIMIT_20_SECOND, b->limit_20_second,
+           sizeof(b->limit_20_second));
+}
+
+/* What initialisation, wake and close write.  Init fills almost
+ * everything, so this group is wide: both blocks, the RX DC words,
+ * and the single variables the three entry points assign.  It
+ * includes the channel-change group, because init ends with channel
+ * changes. */
+void cedar_hybrid_export_init(const struct cedar_phy *phy,
+                              const struct cedar_orig_map *map)
+{
+    if (map->cal_block)
+        cedar_cal_block_store(&phy->cal, map->cal_block);
+    if (map->board_block)
+        export_board(&phy->board, map->board_block);
+    if (map->rf_dc)
+        for (unsigned i = 0; i < 34; i++)
+            put32(map->rf_dc + 4 * i, phy->rf_dc[i]);
+    if (map->bb_dc)
+        for (unsigned i = 0; i < 4; i++)
+            put32(map->bb_dc + 4 * i, phy->bb_dc[i]);
+    if (map->rx_bb_entries)
+        *map->rx_bb_entries = phy->rx_bb_entries;
+    if (map->rx_top_rf_gain)
+        *map->rx_top_rf_gain = phy->rx_top_rf_gain;
+
+    export_tx_vars(phy, map);
+    export_synth_vars(phy, map);
+
+    if (map->reentry)
+        *map->reentry = phy->reentry;
+    if (map->initialised)
+        *map->initialised = phy->initialised;
+    if (map->keep_hw_switch_off)
+        *map->keep_hw_switch_off = phy->keep_hw_switch_off;
+    if (map->freq_offset)
+        put16(map->freq_offset, (uint16_t)phy->freq_offset);
+    if (map->pwdet_offset)
+        put16(map->pwdet_offset, phy->pwdet_offset);
+    if (map->ref_temp_code)
+        *map->ref_temp_code = phy->ref_temp_code;
+    if (map->temp_code_at_init)
+        *map->temp_code_at_init = phy->temp_code_at_init;
+    if (map->bias_value)
+        *map->bias_value = phy->bias_value;
+}
+

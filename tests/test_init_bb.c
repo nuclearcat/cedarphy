@@ -12,6 +12,7 @@
 #include <string.h>
 #include "cedar_phy.h"
 #include "cedar_hooks.h"
+#include "cedar_hybrid.h"
 #include "fake_hal.h"
 
 static int failures;
@@ -1187,6 +1188,94 @@ static void test_wake_and_close(void)
     check_update(n - 3, REG_AGC_D, 0xc0);
 }
 
+/* The init export puts back what the import took: both blocks, field
+ * for field, and the RX DC words. */
+static void test_hybrid_export_init(void)
+{
+    static struct cedar_phy other;
+    struct cedar_orig_map map, out;
+    uint8_t cal[196], board[94], rf[136], bb[16];
+    uint8_t cal2[196], board2[94], rf2[136], bb2[16];
+    uint8_t v8[8];
+
+    for (unsigned i = 0; i < sizeof(cal); i++)
+        cal[i] = (uint8_t)(i * 5 + 1);
+    for (unsigned i = 0; i < sizeof(board); i++)
+        board[i] = (uint8_t)(i * 3 + 2);
+    for (unsigned i = 0; i < sizeof(rf); i++)
+        rf[i] = (uint8_t)(i + 9);
+    for (unsigned i = 0; i < sizeof(bb); i++)
+        bb[i] = (uint8_t)(i + 77);
+    memset(&map, 0, sizeof(map));
+    map.cal_block = cal;
+    map.board_block = board;
+    map.rf_dc = rf;
+    map.bb_dc = bb;
+    fresh();
+    cedar_hybrid_import(&phy, &map);
+    CHECK_EQ(memcmp(phy.cal_image, cal, sizeof(cal)), 0);
+    CHECK_EQ(phy.cal.rc_raw, cal[80]);
+    CHECK_EQ(phy.cal.bt_tx_dc[2][3], cal[174] | cal[175] << 8);
+
+    memset(cal2, 0, sizeof(cal2));
+    memset(board2, 0, sizeof(board2));
+    memset(rf2, 0, sizeof(rf2));
+    memset(bb2, 0, sizeof(bb2));
+    memset(v8, 0xee, sizeof(v8));
+    memset(&out, 0, sizeof(out));
+    out.cal_block = cal2;
+    out.board_block = board2;
+    out.rf_dc = rf2;
+    out.bb_dc = bb2;
+    out.reentry = &v8[0];
+    out.ref_temp_code = &v8[1];
+    out.temp_code_at_init = &v8[2];
+    out.bias_value = &v8[3];
+    out.pwdet_offset = &v8[4];
+    phy.reentry = true;
+    phy.ref_temp_code = 0x5a;
+    phy.temp_code_at_init = 0x5b;
+    phy.pwdet_offset = 0x138;
+    cedar_hybrid_export_init(&phy, &out);
+    CHECK_EQ(memcmp(rf2, rf, sizeof(rf)), 0);
+    CHECK_EQ(memcmp(bb2, bb, sizeof(bb)), 0);
+    CHECK_EQ(v8[0], 1);
+    CHECK_EQ(v8[1], 0x5a);
+    CHECK_EQ(v8[2], 0x5b);
+    CHECK_EQ(v8[3], 38);
+    CHECK_EQ(v8[4], 0x38);
+    CHECK_EQ(v8[5], 0x01);
+    CHECK_EQ(v8[6], 0xee);
+    /* every field the state has came back; the bytes it has no field
+     * for stay as the destination had them */
+    CHECK_EQ(memcmp(cal2, cal, 76), 0);
+    CHECK_EQ(cal2[76], 0);
+    CHECK_EQ(memcmp(cal2 + 78, cal + 78, 50), 0);
+    CHECK_EQ(cal2[128], 0);
+    CHECK_EQ(memcmp(cal2 + 129, cal + 129, 8), 0);
+    CHECK_EQ(cal2[137], 0);
+    CHECK_EQ(cal2[138], cal[138]);
+    CHECK_EQ(cal2[139], 0);
+    CHECK_EQ(memcmp(cal2 + 144, cal + 144, 42), 0);
+    CHECK_EQ(memcmp(cal2 + 188, cal + 188, 4), 0);
+    CHECK_EQ(cal2[192], 0);
+    /* a second import of the exported blocks gives the same state */
+    cedar_phy_reset(&other);
+    cedar_hybrid_import(&other, &out);
+    CHECK_EQ(other.cal.done_flags, phy.cal.done_flags);
+    CHECK_EQ(other.cal.bt_bb_gain, phy.cal.bt_bb_gain);
+    CHECK_EQ(other.cal.track_atten, phy.cal.track_atten);
+    CHECK_EQ(other.board.xtal_sel, phy.board.xtal_sel);
+    CHECK_EQ(other.board.pwdet_option, phy.board.pwdet_option);
+    CHECK_EQ(other.board.force_freq_offset, phy.board.force_freq_offset);
+    CHECK_EQ(other.board.spur[2].en, phy.board.spur[2].en);
+    CHECK_EQ(other.board.spur[1].num, phy.board.spur[1].num);
+    CHECK_EQ(memcmp(other.board.limit_20_second, phy.board.limit_20_second,
+                    sizeof(phy.board.limit_20_second)), 0);
+    CHECK_EQ(memcmp(other.board.target_power, phy.board.target_power,
+                    sizeof(phy.board.target_power)), 0);
+}
+
 int main(void)
 {
     test_agc_table_entries();
@@ -1202,6 +1291,7 @@ int main(void)
     test_freq_offset();
     test_entry_point();
     test_wake_and_close();
+    test_hybrid_export_init();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

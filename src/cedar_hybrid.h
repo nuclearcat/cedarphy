@@ -77,6 +77,12 @@ struct cedar_orig_map {
     uint8_t *track_passes;        /* 0x3ffb025f, uint8_t */
     uint8_t *track_meas_power;    /* 0x3ffb0260, int16_t */
     uint8_t *ref_temp_code;       /* 0x3ffb02a1, uint8_t */
+
+    uint8_t *bt_pa_code;          /* 0x3ffb0004, uint16_t */
+    uint8_t *bias_value;          /* 0x3ffb002f, uint8_t */
+    uint8_t *bt_gain_forced;      /* 0x3ffb0038, uint8_t */
+    uint8_t *bt_atten_offset;     /* 0x3ffb029e, int8_t */
+    uint8_t *temp_code_at_init;   /* 0x3ffb02a0, uint8_t */
 };
 
 /* Copy every item of spec/state.md from the original into phy. */
@@ -98,5 +104,13 @@ void cedar_hybrid_export_runtime(const struct cedar_phy *phy,
  * modifies, on the same terms. */
 void cedar_hybrid_export_tracking(const struct cedar_phy *phy,
                                   const struct cedar_orig_map *map);
+
+/* Write back everything initialisation, wake and close write
+ * (spec/init_entry.md section 8): the whole saved block, the board
+ * parameters, the RX DC words and the single variables.  Of the two
+ * blocks only the fields struct cedar_phy has are written; the other
+ * bytes keep what they held. */
+void cedar_hybrid_export_init(const struct cedar_phy *phy,
+                              const struct cedar_orig_map *map);
 
 #endif /* CEDAR_HYBRID_H */
