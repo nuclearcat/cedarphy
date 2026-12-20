@@ -580,25 +580,25 @@ static void test_analog_select(void)
 {
     uint16_t pa = 0x5f, bb = 0;
 
-    CHECK_EQ(cedar_tx_analog_gain_select(0, &pa, &bb, true), 0);
+    CHECK_EQ(cedar_tx_analog_gain_select(0, &pa, &bb, true, 0), 0);
     CHECK_EQ(pa, 0x5f);         /* first below 0 is entry 3; select 2 */
     CHECK_EQ(bb, 0x120);
 
     pa = 0x5f;
-    CHECK_EQ(cedar_tx_analog_gain_select(20, &pa, &bb, true), 10);
+    CHECK_EQ(cedar_tx_analog_gain_select(20, &pa, &bb, true, 0), 10);
     CHECK_EQ(pa, 0x7f);         /* entry 0 already below: select 0 */
 
     pa = 0x5f;
     bb = 0x55;
-    CHECK_EQ(cedar_tx_analog_gain_select(-200, &pa, &bb, false), -151);
+    CHECK_EQ(cedar_tx_analog_gain_select(-200, &pa, &bb, false, 0), -151);
     CHECK_EQ(pa, 0x00);         /* none below: entry 15 */
     CHECK_EQ(bb, 0x55);         /* untouched outside Wi-Fi mode */
 
     pa = 0x5f;
-    CHECK_EQ(cedar_tx_analog_gain_select(-158, &pa, &bb, true), -151);
+    CHECK_EQ(cedar_tx_analog_gain_select(-158, &pa, &bb, true, 0), -151);
 
     pa = 0x7f;                  /* reference 10: rel = gain - 10 */
-    CHECK_EQ(cedar_tx_analog_gain_select(-10, &pa, &bb, true), -10);
+    CHECK_EQ(cedar_tx_analog_gain_select(-10, &pa, &bb, true, 0), -10);
     CHECK_EQ(pa, 0x5f);
 }
 

@@ -135,7 +135,12 @@ static void bt_level_table(struct cedar_phy *phy)
          * code nor the stored baseband gain changes. */
         uint16_t pa = phy->bt_pa_code;
         uint16_t bb = phy->cal.bt_bb_gain;
-        int16_t got = cedar_tx_analog_gain_select(want, &pa, &bb, false);
+        /* SPEC-GAP: spec/cal_tx_power.md section 6, last paragraph:
+         * for a Bluetooth PA code outside the table the reference
+         * library's value on this path is not determined (unrelated
+         * left-overs in its runs).  0 is used; the code is a table
+         * code in every run observed. */
+        int16_t got = cedar_tx_analog_gain_select(want, &pa, &bb, false, 0);
         int8_t d;
 
         phy->cal.bt_pa_level[k] = (uint8_t)pa;
