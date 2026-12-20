@@ -89,6 +89,25 @@ void cedar_hal_rom99_target_power_add_backoff(uint8_t *out, uint8_t *in,
                                               int16_t backoff);
 
 /*
+ * Parallel bus helpers that stay in the ROM.  Each is a short sequence
+ * of calls, through the ROM table, of entry 46 (force one word), 43
+ * (forced mode) or 44/45 (where a word reads back); those entries are
+ * replaced, by cedar_rom46_pbus_force_test() and so on, so the
+ * register traffic is the portable code's either way.
+ *
+ * Entry 47 (rom_pbus_rd): read back word (bus, word), 9 bits.
+ * Entry 49 (rom_pbus_workmode): back to memory-driven mode.
+ * Entry 51 (rom_pbus_xpd_rx_off): receive chain words to "off".
+ * Entry 53 (rom_pbus_xpd_tx_off): transmit chain words to "off".
+ * Entry 55 (rom_pbus_set_dco): force the four DC correction words.
+ */
+uint16_t cedar_hal_rom47_pbus_rd(uint8_t bus, uint8_t word);
+void cedar_hal_rom49_pbus_workmode(void);
+void cedar_hal_rom51_pbus_xpd_rx_off(void);
+void cedar_hal_rom53_pbus_xpd_tx_off(void);
+void cedar_hal_rom55_pbus_set_dco(uint16_t *words);
+
+/*
  * Interrupt lock around multi-step register sequences
  * (phy_enter_critical / phy_exit_critical).  The value returned by
  * enter is handed back to exit.

@@ -128,6 +128,98 @@
 #define CEDAR_ANT3_BT_RX1_B       3, 0
 
 /* ------------------------------------------------------------------ */
+/* Initialisation: resets, supplies, internal I2C masters, parallel bus */
+/* ------------------------------------------------------------------ */
+
+/* Bit 1 of DPORT_WIFI_BB_CFG_REG appears to be the baseband's enable:
+ * closing the radio clears it. */
+#define CEDAR_BB_CFG_ENABLE       1, 1
+/* DPORT_CORE_RST_EN_REG: bit 0 DPORT_WIFIBB_RST (per the public header
+ * name; the spec reads it as the baseband reset), bit 1 DPORT_FE_RST,
+ * the RF front end's digital part. */
+#define CEDAR_REG_CORE_RST      (CEDAR_BASE_DPORT + 0x0d0u)
+#define CEDAR_CORE_RST_BB_FE      1, 0
+/* RTC_CNTL_ANA_CONF_REG.  Bits 31, 30, 28 and 27 (PLL_I2C_PU,
+ * CKGEN_I2C_PU, RFRX_PBUS_PU, TXRF_I2C_PU) power the internal I2C and
+ * parallel bus interfaces of the analogue blocks; bit 29 has no
+ * public name and is switched on with them but never off. */
+#define CEDAR_REG_RTC_ANA_CONF  0x3ff48030u
+#define CEDAR_RTC_ANA_IF_POWER_ON  0xf8000000u
+#define CEDAR_RTC_ANA_IF_POWER_OFF_MASK 0x27ffffffu
+/* APB_CTRL_SYSCLK_CONF_REG, APB_CTRL_CLK_320M_EN: the fast clock the
+ * baseband converters most likely need. */
+#define CEDAR_REG_APB_SYSCLK_CONF 0x3ff66000u
+#define CEDAR_APB_CLK_320M_EN     10, 10
+
+/* Command word of internal I2C master h (0..4).  One store performs a
+ * whole register access: [7:0] block, [15:8] register, [23:16] data,
+ * bit 24 write, bit 25 busy. */
+#define CEDAR_REG_I2C_MASTER(h) (CEDAR_BASE_SEQ + 4u * (h))
+#define CEDAR_I2C_CMD_WRITE       (1u << 24)
+#define CEDAR_I2C_CMD_BUSY        (1u << 25)
+#define CEDAR_I2C_CMD_DATA        23, 16
+/* ANA_CONFIG_REG: [17:8] gate the I2C slave of one analogue block
+ * each, active low. */
+#define CEDAR_REG_ANA_CONFIG    (CEDAR_BASE_SEQ + 0x044u)
+
+/* More fields of the sequencer control word. */
+#define CEDAR_SEQ_STEP_COUNT      14, 10
+#define CEDAR_SEQ_BIT24           24, 24  /* these three: our best guess */
+#define CEDAR_SEQ_BIT29           29, 29  /* is enables of the */
+#define CEDAR_SEQ_BIT30           30, 30  /* sequencer's I2C path */
+/* Sequencer configuration: which I2C writes make up a channel switch.
+ * Per step: a host (4 bits), a target (register << 8 | block) and a
+ * data source (5 bits: low nibble and top bit kept apart).  The
+ * sources exist twice, in two identical sets. */
+#define CEDAR_REG_SEQ_CONST(n)  (CEDAR_BASE_SEQ + ((n) < 2u ? 0x0c8u + 4u * (n) : 0x114u + 4u * ((n) - 2u)))
+#define CEDAR_REG_SEQ_SRC_LOW_A(n) (CEDAR_BASE_SEQ + 0x0d0u + 4u * (n))
+#define CEDAR_REG_SEQ_TARGET(n) (CEDAR_BASE_SEQ + ((n) < 8u ? 0x0d8u + 4u * (n) : 0x10cu + 4u * ((n) - 8u)))
+#define CEDAR_REG_SEQ_HOST(n)   (CEDAR_BASE_SEQ + 0x100u + 4u * (n))
+#define CEDAR_REG_SEQ_SRC_LOW_B(n) (CEDAR_BASE_SEQ + 0x11cu + 4u * (n))
+#define CEDAR_REG_SEQ_SRC_BOTH  (CEDAR_BASE_SEQ + 0x124u)
+#define CEDAR_REG_SEQ_SRC_TOP_A (CEDAR_BASE_SEQ + 0x128u)
+#define CEDAR_REG_SEQ_SRC_TOP_B (CEDAR_BASE_SEQ + 0x12cu)
+#define CEDAR_REG_SEQ_STEP_FLAGS (CEDAR_BASE_SEQ + 0x164u)
+
+/* Parallel bus: 9-bit control words from the digital part to the
+ * analogue blocks, addressed by bus 0..5 and word 1 or 2.  Normally
+ * they come from the gain memory; in forced mode software sets them
+ * one at a time here. */
+#define CEDAR_REG_PBUS_FORCE    (CEDAR_BASE_FE + 0x094u)
+#define CEDAR_PBUS_FORCE_MODE     0, 0
+#define CEDAR_PBUS_FORCE_STROBE   1, 1
+#define CEDAR_REG_FE_9C         (CEDAR_BASE_FE + 0x09cu)
+#define CEDAR_FE_9C_BIT14         14, 14
+#define CEDAR_FE_9C_BIT27         27, 27  /* only ever cleared */
+/* The lists of parallel bus words the hardware plays by itself: two
+ * 16-bit descriptors per register (last address << 8 | first). */
+#define CEDAR_REG_PBUS_LIST(k)  (CEDAR_BASE_FE + 0x030u + 4u * (k))
+#define CEDAR_REG_FE_4C         (CEDAR_BASE_FE + 0x04cu)
+#define CEDAR_FE_4C_VALUE         15, 8
+#define CEDAR_REG_FE_B8         (CEDAR_BASE_FE + 0x0b8u)
+#define CEDAR_FE_B8_BIT29         29, 29
+/* More fields of the TX/RX force register: three two-bit force
+ * fields (2 appears to mean "forced off"), the sample clock gates and
+ * the busy flag of the parallel bus force strobe. */
+#define CEDAR_TXRX_FORCE_RX       9, 8
+#define CEDAR_TXRX_FORCE_TX       11, 10
+#define CEDAR_TXRX_FORCE_THIRD    13, 12
+#define CEDAR_TXRX_RX_CLK_EN      15, 14
+#define CEDAR_TXRX_TX_CLK_EN      17, 16
+#define CEDAR_TXRX_BIT24          24, 24
+#define CEDAR_TXRX_PBUS_BUSY      31, 31
+/* Three single enables in the gain memory block, purpose unknown. */
+#define CEDAR_REG_FE2_D8        (CEDAR_BASE_FE2 + 0x0d8u)
+#define CEDAR_REG_FE2_DC        (CEDAR_BASE_FE2 + 0x0dcu)
+#define CEDAR_REG_FE2_114       (CEDAR_BASE_FE2 + 0x114u)
+/* Forced RX gain table index and its enable. */
+#define CEDAR_RX_FORCE_GAIN_INDEX 31, 24
+#define CEDAR_RX_FORCE_GAIN_EN    23, 23
+/* A MAC register; [31:16] is our best guess a time the MAC allows for
+ * a hardware-triggered channel switch. */
+#define CEDAR_REG_MAC_D38       (CEDAR_BASE_MAC + 0xd38u)
+
+/* ------------------------------------------------------------------ */
 /* TX power detector and the SAR ADC that reads it                     */
 /* ------------------------------------------------------------------ */
 
@@ -432,6 +524,17 @@
 #define CEDAR_I2C_BBFILT_HOST  1u
 #define CEDAR_I2C_TXRF         0x6bu  /* RF transmitter: PA driver and PA */
 #define CEDAR_I2C_TXRF_HOST    2u
+#define CEDAR_I2C_DIVIDER      0x63u  /* synthesiser divider */
+#define CEDAR_I2C_DIVIDER_HOST 0u
+#define CEDAR_I2C_RXRF         0x64u  /* receive capacitor codes live here */
+#define CEDAR_I2C_RXRF_HOST    0u
+#define CEDAR_I2C_BBPLL        0x66u  /* I2C_BBPLL: system PLL, ADC/DAC
+                                         clock dividers and delays */
+#define CEDAR_I2C_BBPLL_HOST   4u
+#define CEDAR_I2C_ADC          0x68u  /* our best guess: ADC/DAC block */
+#define CEDAR_I2C_ADC_HOST     3u
+#define CEDAR_I2C_BIAS         0x6au  /* bias and references */
+#define CEDAR_I2C_BIAS_HOST    2u
 
 /* ------------------------------------------------------------------ */
 /* Access helpers                                                      */

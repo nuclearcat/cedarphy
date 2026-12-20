@@ -153,6 +153,8 @@ struct cedar_cal {
     int16_t  noise_est;                     /* smoothed noise estimate
                                                of the periodic noise
                                                check, 0.25 dBm */
+    uint8_t  bt_filter_cap[2];              /* Bluetooth channel filter
+                                               capacitor codes */
     int16_t  track_acc;                     /* power tracking: the loop
                                                filter's accumulator,
                                                1/16 dB */
@@ -297,6 +299,11 @@ struct cedar_phy {
                                                sample was usable */
     uint8_t  ref_temp_code;                 /* temperature sensor code
                                                at init */
+
+    /* Initialisation (spec/init_*.md) */
+    uint8_t  bias_value;                    /* register 0 of the bias
+                                               block: 38, or 42 after a
+                                               failed synthesiser probe */
 };
 
 /*
@@ -464,5 +471,44 @@ int16_t cedar_rom93_linear_to_db(int32_t x, uint8_t frac_bits);
 int16_t cedar_rom103_get_sar_dout(uint16_t offset);
 int8_t cedar_rom104_get_pwctrl_correct(int16_t err, int16_t *acc,
                                        uint8_t shift, uint8_t step);
+
+/*
+ * Initialisation, radio side (spec/init_defaults.md).
+ */
+
+/* Internal I2C: the two low-level accessors (ROM-table entries 37 and
+ * 39), a write on several masters at once, and the abort of transfers
+ * left hanging (sections 2.1, 2.2, 2.4, 2.5). */
+uint8_t cedar_rom37_chip_i2c_read_reg(struct cedar_phy *phy, uint8_t block,
+                                      uint8_t host, uint8_t reg);
+void cedar_rom39_chip_i2c_write_reg(struct cedar_phy *phy, uint8_t block,
+                                    uint8_t host, uint8_t reg, uint8_t data);
+void cedar_i2c_burst_write(uint8_t n, const uint8_t *block,
+                           const uint8_t *host, const uint8_t *reg,
+                           const uint8_t *data);
+void cedar_i2c_master_reset(void);
+/* Parallel bus (ROM-table entries 43, 46, 48, 54; section 3) and the
+ * sample clock gates (entries 15, 16; section 4.1). */
+void cedar_rom43_pbus_force_mode(bool on);
+void cedar_rom46_pbus_force_test(uint8_t bus, uint8_t word, uint16_t value);
+void cedar_rom48_pbus_debugmode(void);
+void cedar_rom54_pbus_xpd_tx_on(uint16_t pa, uint16_t bb);
+void cedar_rom15_set_txclk_en(bool en);
+void cedar_rom16_set_rxclk_en(bool en);
+/* Hold transmitter and receiver off, or release them (section 4.2). */
+void cedar_txrx_force(bool on);
+/* Reset of the RF digital part (section 5). */
+void cedar_rf_digital_reset(void);
+/* The RF half of init and the parts wake-up reuses (section 6). */
+void cedar_init_rf_half(struct cedar_phy *phy);
+void cedar_rf_power_up(bool wake);
+void cedar_i2c_defaults(struct cedar_phy *phy);
+void cedar_seq_defaults(void);
+/* Program the hardware channel sequencer (section 7). */
+void cedar_seq_program(struct cedar_phy *phy);
+/* Lists of parallel bus words (ROM-table entry 12; section 8) and the
+ * forced-mode default words (section 9). */
+void cedar_rom12_set_pbus_mem(void);
+void cedar_pbus_default_words(void);
 
 #endif /* CEDAR_PHY_H */

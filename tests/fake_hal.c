@@ -18,6 +18,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "cedar_hal.h"
+#include "cedar_phy.h"
+#include "cedar_hooks.h"
 #include "fake_hal.h"
 
 #define MAX_CALLS 16384
@@ -316,4 +318,67 @@ const char *fake_last_print(void)
 void cedar_hal_set_xpd_sar(bool on)
 {
     record(OP_XPD_SAR, on, 0, 0, 0, 0, 0);
+}
+
+/* ------------------------------------------------------------------ */
+/* ROM parallel bus helpers, modelled as spec/init_defaults.md section */
+/* 3 describes them: sequences of the replaced entries.                */
+/* ------------------------------------------------------------------ */
+
+uint16_t cedar_hal_rom47_pbus_rd(uint8_t bus, uint8_t word)
+{
+    static const struct { uint8_t bus, word1; uint32_t addr; uint8_t shift; }
+    where[] = {
+        { 0, 1, 0x600060a8u, 9 }, { 0, 0, 0x600060a8u, 9 },
+        { 1, 1, 0x600060a8u, 0 }, { 1, 0, 0x600060acu, 18 },
+        { 2, 1, 0x600060acu, 9 }, { 2, 0, 0x600060acu, 0 },
+        { 3, 1, 0x600060b0u, 18 }, { 3, 0, 0x600060b0u, 9 },
+        { 4, 1, 0x600060b0u, 0 }, { 5, 1, 0x600060b4u, 0 },
+    };
+
+    for (size_t i = 0; i < sizeof(where) / sizeof(where[0]); i++)
+        if (where[i].bus == bus && where[i].word1 == (word == 1))
+            return (uint16_t)((cedar_hal_reg_read_raw(where[i].addr)
+                               >> where[i].shift) & 0x1ffu);
+    return 0;
+}
+
+void cedar_hal_rom49_pbus_workmode(void)
+{
+    cedar_rom43_pbus_force_mode(false);
+}
+
+void cedar_hal_rom51_pbus_xpd_rx_off(void)
+{
+    cedar_rom46_pbus_force_test(0, 1, 0);
+    cedar_rom46_pbus_force_test(1, 1, 0);
+    cedar_rom46_pbus_force_test(1, 2, 0);
+}
+
+void cedar_hal_rom53_pbus_xpd_tx_off(void)
+{
+    cedar_rom46_pbus_force_test(4, 1, 0);
+    cedar_rom46_pbus_force_test(5, 1, 0);
+    cedar_rom46_pbus_force_test(1, 1, 0);
+    cedar_rom46_pbus_force_test(1, 2, 0);
+    cedar_rom46_pbus_force_test(0, 1, 0);
+}
+
+void cedar_hal_rom55_pbus_set_dco(uint16_t *words)
+{
+    cedar_rom46_pbus_force_test(2, 1, words[0]);
+    cedar_rom46_pbus_force_test(3, 1, words[1]);
+    cedar_rom46_pbus_force_test(2, 2, words[2]);
+    cedar_rom46_pbus_force_test(3, 2, words[3]);
+}
+
+/* ------------------------------------------------------------------ */
+/* Hooks for the unspecified calibrations: recorded, and each sets the */
+/* flag its comment in cedar_hooks.h says it sets.                     */
+/* ------------------------------------------------------------------ */
+
+void cedar_hook_synth_calibrate_all(struct cedar_phy *phy)
+{
+    record(OP_HOOK, 4, 0, 0, 0, 0, 0);
+    phy->cal.done_flags |= 1u << 4;
 }

@@ -54,6 +54,9 @@
  * setting, 0x5c. */
 #define DEFAULT_RX_BB_ENTRIES     22
 #define DEFAULT_RX_TOP_RF_GAIN    0x5c
+/* Register 0 of the bias block, unless the synthesiser probe at init
+ * selects the other setting. */
+#define DEFAULT_BIAS_VALUE        38
 
 /* Noise floor limits, in 0.25 dBm. */
 #define NOISE_FLOOR_MIN           (-392)     /* -98 dBm */
@@ -99,6 +102,7 @@ void cedar_phy_reset(struct cedar_phy *phy)
     phy->rx_bb_entries = DEFAULT_RX_BB_ENTRIES;
     phy->rx_top_rf_gain = DEFAULT_RX_TOP_RF_GAIN;
     phy->synth_track_enabled = 1;
+    phy->bias_value = DEFAULT_BIAS_VALUE;
 }
 
 /* ------------------------------------------------------------------ */
