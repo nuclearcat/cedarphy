@@ -66,6 +66,7 @@ extern cedar_rom_entry *g_phyFuns;
 
 /* Entry numbers used here, with the ROM's public names. */
 enum {
+    ROM_SET_LOOPBACK_GAIN     = 8,   /* rom_set_loopback_gain */
     ROM_LOOPBACK_MODE_EN      = 10,  /* rom_loopback_mode_en */
     ROM_GET_DATA_SAT          = 11,  /* rom_get_data_sat */
     ROM_START_TX_TONE_STEP    = 17,  /* rom_start_tx_tone_step */
@@ -78,6 +79,7 @@ enum {
     ROM_I2C_WRITE_MASK        = 42,  /* rom_i2c_writeReg_Mask */
     ROM_PBUS_RD               = 47,  /* rom_pbus_rd */
     ROM_PBUS_WORKMODE         = 49,  /* rom_pbus_workmode */
+    ROM_PBUS_SET_RXGAIN       = 50,  /* rom_pbus_set_rxgain */
     ROM_PBUS_XPD_RX_OFF       = 51,  /* rom_pbus_xpd_rx_off */
     ROM_PBUS_XPD_RX_ON        = 52,  /* rom_pbus_xpd_rx_on */
     ROM_PBUS_XPD_TX_OFF       = 53,  /* rom_pbus_xpd_tx_off */
@@ -90,6 +92,7 @@ enum {
     ROM_TXIQ_SET_REG          = 74,  /* rom_txiq_set_reg */
     ROM_TXTONE_LINEAR_PWR     = 77,  /* rom_txtone_linear_pwr */
     ROM_ABS_TEMP              = 80,  /* rom_abs_temp */
+    ROM_GET_RFCAL_RXIQ_DATA   = 89,  /* rom_get_rfcal_rxiq_data */
     ROM_GET_POWER_DB          = 94,  /* rom_get_power_db */
     ROM_TARGET_POWER_BACKOFF  = 99,  /* rom_target_power_add_backoff */
 };
@@ -114,6 +117,9 @@ typedef int8_t (*rom74_fn)(int8_t, bool);
 typedef int16_t (*rom77_fn)(bool);
 typedef int32_t (*rom80_fn)(int32_t);
 typedef int16_t (*rom94_fn)(uint16_t);
+typedef void (*rom8_fn)(uint16_t, uint16_t, uint16_t);
+typedef void (*rom50_fn)(uint32_t);
+typedef uint16_t (*rom89_fn)(int16_t, uint8_t, bool);
 typedef void (*rom58_fn)(uint8_t *);
 typedef uint16_t (*rom61_fn)(int8_t, uint8_t, int16_t);
 typedef void (*rom62_fn)(bool, int16_t);
@@ -247,6 +253,25 @@ void cedar_hal_rom53_pbus_xpd_tx_off(void)
 void cedar_hal_rom52_pbus_xpd_rx_on(uint16_t bb)
 {
     ROM_ENTRY(rom52_fn, ROM_PBUS_XPD_RX_ON)(bb);
+}
+
+void cedar_hal_rom50_pbus_set_rxgain(uint32_t code)
+{
+    ROM_ENTRY(rom50_fn, ROM_PBUS_SET_RXGAIN)(code);
+}
+
+void cedar_hal_rom8_set_loopback_gain(uint16_t pa, uint16_t chain_en,
+                                      uint16_t bb)
+{
+    ROM_ENTRY(rom8_fn, ROM_SET_LOOPBACK_GAIN)(pa, chain_en, bb);
+}
+
+/* The RX I/Q measurement.  It runs the estimator through entries 81
+ * and 82 of the table. */
+uint16_t cedar_hal_rom89_get_rfcal_rxiq_data(int16_t tone, uint8_t atten,
+                                             bool print)
+{
+    return ROM_ENTRY(rom89_fn, ROM_GET_RFCAL_RXIQ_DATA)(tone, atten, print);
 }
 
 /* The test tone and the detector readings the ROM serves.  77 and 94
