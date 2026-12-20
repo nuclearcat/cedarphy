@@ -2,10 +2,7 @@
  * Host test of the whole init sequence with every calibration this
  * code has running in it (the default build), against the radio model:
  * a first boot without stored data, then boots from what it stored,
- * in each calibration mode.
- *
- * Two calibrations are still behind hooks, the RX DC calibration and
- * the Bluetooth TX power calibration; stand-ins record their calls.
+ * in each calibration mode.  No calibration goes to a hook.
  */
 #include <stdio.h>
 #include <string.h>
@@ -32,6 +29,7 @@ static int checks;
 #define REG_DCC     0x3ff4e04cu
 #define REG_BKO     0x3ff460f8u
 #define REG_MWR     0x3ff4e148u
+#define REG_EST     0x3ff4607cu
 #define SAVED       1036
 
 #define FLAGS_FULL  0x00dfff38u  /* after a calibrating init */
@@ -40,6 +38,13 @@ static struct cedar_phy phy;
 static uint8_t init_data[128];
 static uint8_t cal_data[1904];
 static const uint8_t targets[6] = { 78, 76, 72, 66, 60, 52 };
+/* The RF gain settings of the two RX gain tables as init uses them. */
+static const uint8_t wifi_rf[9] = {
+    0x00, 0x04, 0x30, 0x34, 0x38, 0x40, 0x44, 0x48, 0x50
+};
+static const uint8_t bt_rf[9] = {
+    0x00, 0x04, 0x30, 0x34, 0x38, 0x40, 0x44, 0x50, 0x54
+};
 
 /* Power-up: registers and state gone, the radio the same. */
 static void boot(void)
@@ -62,6 +67,15 @@ static size_t count_hook(uint32_t id)
     return n;
 }
 
+static size_t count_rom(uint32_t id)
+{
+    size_t n = 0;
+
+    for (size_t i = 0; i < fake_count(); i++)
+        n += fake_at(i)->op == OP_ROM && fake_at(i)->a[0] == id;
+    return n;
+}
+
 static size_t count_writes(uint32_t addr)
 {
     size_t n = 0;
@@ -79,6 +93,38 @@ static int field(uint16_t word, int gain)
 static unsigned get16(const uint8_t *p)
 {
     return p[0] | (unsigned)p[1] << 8;
+}
+
+/* A DC word against the pair the model wants, within tol. */
+static void check_dc_word(uint32_t word, int want_hi, int want_lo, int tol)
+{
+    int hi = (int)(word >> 16), lo = (int)(word & 0xffff);
+
+    CHECK_EQ(hi >= want_hi - tol && hi <= want_hi + tol, 1);
+    CHECK_EQ(lo >= want_lo - tol && lo <= want_lo + tol, 1);
+}
+
+/* The receiver: every DC word nulls the offset the model has for its
+ * gain setting, and the I/Q words are the model's best corrections
+ * for each stage count. */
+static void check_rx_results(void)
+{
+    for (unsigned i = 0; i < 9; i++) {
+        int bt = bt_rf[i] >> 3 & 15, wifi = wifi_rf[i] >> 3 & 15;
+
+        check_dc_word(phy.rf_dc[i], 0x0f0 + bt + 3, 0x10c - bt + 3, 1);
+        check_dc_word(phy.rf_dc[9 + i], 0x0f0 + wifi, 0x10c - wifi, 1);
+    }
+    CHECK_EQ(phy.rf_dc[18], 0);
+    CHECK_EQ(phy.rf_dc[19], 0);
+    for (unsigned i = 0; i < 4; i++)
+        check_dc_word(phy.bb_dc[i], 0x104, 0x0f9, 3);
+    for (unsigned i = 0; i < 14; i++)
+        check_dc_word(phy.rf_dc[20 + i], 0x0f0 + 10, 0x10c - 10, 1);
+    for (unsigned i = 0; i < 4; i++) {
+        CHECK_EQ(field(phy.cal.rx_iq[i], 1), 5 + (int)i);
+        CHECK_EQ(field(phy.cal.rx_iq[i], 0), -7 - (int)i);
+    }
 }
 
 static void check_results(void)
@@ -135,6 +181,13 @@ static void check_results(void)
     for (unsigned i = 0; i < 3; i++)
         CHECK_EQ(field(phy.cal.bt_tx_iq[i], 1) >= -2
                  && field(phy.cal.bt_tx_iq[i], 1) <= 0, 1);
+    /* Bluetooth power: the model's transmitter is the same on every
+     * channel */
+    CHECK_EQ(phy.cal.bt_bb_gain, 0x20);
+    for (unsigned i = 1; i < 5; i++)
+        CHECK_EQ(phy.cal.bt_atten_diff[i] >= -1
+                 && phy.cal.bt_atten_diff[i] <= 1, 1);
+    check_rx_results();
 }
 
 static void test_first_boot(void)
@@ -153,11 +206,16 @@ static void test_first_boot(void)
      * full calibration whatever the mode; "store this" */
     CHECK_EQ(cedar_register_chipv7_phy(&phy, init_data, cal_data, 1), 1);
     CHECK_EQ(phy.cal.done_flags, FLAGS_FULL);
-    /* only the two calibrations that are not ours went to hooks */
-    CHECK_EQ(fake_count_op(OP_HOOK), 3);
-    CHECK_EQ(count_hook(15), 1);
-    CHECK_EQ(count_hook(8), 1);
-    CHECK_EQ(count_hook(17), 1);
+    /* every calibration ran here: no hook was reached */
+    CHECK_EQ(fake_count_op(OP_HOOK), 0);
+    CHECK_EQ(count_hook(15) + count_hook(8) + count_hook(17)
+             + count_hook(10), 0);
+    /* the RX I/Q step ran once, four words */
+    CHECK_EQ(count_rom(89), 4);
+    /* the level the Bluetooth ladder is built from was measured, and
+     * the PA code is a table code */
+    CHECK_EQ((int8_t)phy.cal.bt_tx_atten != 0, 1);
+    CHECK_EQ(phy.bt_pa_code != 0, 1);
     /* the order of the steps, by what only each of them touches */
     for (size_t i = 0; i < fake_count(); i++) {
         const struct fake_call *c = fake_at(i);
@@ -173,9 +231,14 @@ static void test_first_boot(void)
             bko = i;
         if (!iq && c->op == OP_WRITE && c->a[0] == 0x600050dcu)
             iq = i;
-        if (c->op == OP_HOOK && c->a[0] == 15)
+        /* the Bluetooth power calibration is the only one with a
+         * tone step of 32, a quarter of that in the tone mode in
+         * force by then; the estimator belongs to the RX
+         * calibrations */
+        if (!bt15 && c->op == OP_WRITE && c->a[0] == 0x600060b8u
+            && (c->a[1] & 0x200403ffu) == (1u << 29 | 1u << 18 | 8u))
             bt15 = i;
-        if (!rx && c->op == OP_HOOK && c->a[0] == 8)
+        if (!rx && c->op == OP_WRITE && c->a[0] == REG_EST)
             rx = i;
     }
     CHECK_EQ(dc > 0 && dc < cap, 1);
@@ -224,8 +287,9 @@ static void test_boots(void)
     CHECK_EQ(count_writes(REG_DCC), 0);
     CHECK_EQ(count_writes(REG_BKO), 0);
     CHECK_EQ(count_writes(0x600050dcu), 0);
-    CHECK_EQ(fake_count_op(OP_HOOK), 1);        /* returns at once */
-    CHECK_EQ(count_hook(15), 1);
+    CHECK_EQ(fake_count_op(OP_HOOK), 0);
+    CHECK_EQ(count_writes(REG_EST), 0);
+    CHECK_EQ(count_rom(89), 0);
     CHECK_EQ(phy.cur_pa_code, pa);
     CHECK_EQ(phy.cal.tx_cap[0], 9);
     CHECK_EQ(memcmp(first, cal_data, sizeof(first)), 0);

@@ -8,11 +8,12 @@
  * variables only.  Expected behaviour is that of spec/hybrid_link.md
  * "Entry points taken over in M3", parts (a), (b), (d) and (e).
  *
- * Built three ways: every calibration that has a hook routed to the
- * stand-in; only the transmitter calibrations routed; and the default,
- * in which the stand-in is left with the two calibrations this code
- * does not have (RX DC, Bluetooth TX power) and ours run against a
- * model of the radio.
+ * Built four ways: every calibration routed to the stand-in; all but
+ * the synthesiser, the RC measurement, the comparison and the export
+ * routed; the default, in which every calibration is ours, running
+ * against a model of the radio, and the stand-in is never reached;
+ * and the default with only the RX IQ step, inside our RX DC
+ * calibration, routed.
  */
 #include <stdio.h>
 #include <string.h>
@@ -23,13 +24,19 @@
 #include "fake_hal.h"
 #include "radio_model.h"
 
-/* The transmitter calibrations run either all behind their hooks (the
- * stand-in shim below plays them) or all in our code, against the
- * radio model.  The Makefile builds both. */
+/* The transmitter and receiver calibrations run either all behind
+ * their hooks (the stand-in shim below plays them) or all in our
+ * code, against the radio model; in the latter case the RX IQ step
+ * may be the one thing routed out.  The Makefile builds each. */
 #ifdef CEDAR_USE_HOOK_TX_DC
 #define TX_HOOKED 1
 #else
 #define TX_HOOKED 0
+#endif
+#if !TX_HOOKED && defined(CEDAR_USE_HOOK_RX_IQ)
+#define RXIQ_ONLY 1
+#else
+#define RXIQ_ONLY 0
 #endif
 
 int __wrap_register_chipv7_phy(const uint8_t *init_data, uint8_t *cal_data,
@@ -68,6 +75,7 @@ static struct {
     uint8_t pwdet_offset[2];
     uint8_t last_noise[2];
     uint8_t att0;               /* search start of the TX calibrations */
+    uint8_t bt_pa[2];           /* Bluetooth PA code */
 } orig;
 
 static struct cedar_orig_map the_map;
@@ -88,6 +96,7 @@ const struct cedar_orig_map *cedar_shim_orig_map(void)
     the_map.pwdet_offset = orig.pwdet_offset;
     the_map.last_noise_meas = orig.last_noise;
     the_map.tone_atten_start = &orig.att0;
+    the_map.bt_pa_code = orig.bt_pa;
     return &the_map;
 }
 
@@ -107,6 +116,7 @@ static void orig_set_flag(unsigned bit)
 enum {
     S_INSTALL, S_SYNTH, S_RC, S_TX_DC, S_TX_CAP, S_SUPPLY, S_TX_IQ,
     S_TX_POWER, S_BT_DC, S_BT_IQ, S_BT_POWER, S_RX_DC, S_COMPARE, S_EXPORT,
+    S_RX_IQ,
 };
 
 #define MAX_SHIM 32
@@ -230,6 +240,16 @@ void cedar_shim_rx_dc_cal(bool bt, const uint8_t *rf, uint8_t n_rf)
     }
 }
 
+/* The four words, from the loopback word it finds; no flag. */
+void cedar_shim_rx_iq_cal(void)
+{
+    shim_called(S_RX_IQ, orig.cal[76] | orig.cal[77] << 8);
+    for (unsigned i = 0; i < 4; i++) {
+        orig.cal[56 + 2 * i] = (uint8_t)(0x41 + i);
+        orig.cal[57 + 2 * i] = 0x01;
+    }
+}
+
 int cedar_shim_cal_compare(const uint8_t *ref)
 {
     shim_called(S_COMPARE, 0);
@@ -258,6 +278,7 @@ static void power_on(void)
     orig.cur_gain[2] = 0x20;
     orig.cur_gain[3] = 0x01;
     orig.att0 = 60;
+    orig.bt_pa[0] = 0x7a;
     if (!TX_HOOKED) {
         radio_model_install();
         radio_model_typical(16 * 30);
@@ -320,7 +341,9 @@ static unsigned hooks_added(void)
 
 static void test_stats_names(void)
 {
-    CHECK_EQ(CEDAR_HOOK_COUNT, 13);
+    CHECK_EQ(CEDAR_HOOK_COUNT, 14);
+    CHECK_EQ(CEDAR_HOOK_CAL_EXPORT, 12);
+    CHECK_EQ(strcmp(cedar_wrap_hook_name(CEDAR_HOOK_RX_IQ_CAL), "rx_iq"), 0);
     CHECK_EQ(strcmp(cedar_wrap_hook_name(CEDAR_HOOK_SYNTH_CALIBRATE_ALL),
                     "synth_cal"), 0);
     CHECK_EQ(strcmp(cedar_wrap_hook_name(CEDAR_HOOK_RX_DC_CAL), "rx_dc"), 0);
@@ -341,9 +364,9 @@ static void test_init_none(void)
     };
     const int n_want = 4;
 #else
-    /* ours test their flags themselves; one is left to the original */
-    static const int want[1] = { S_BT_POWER };
-    const int n_want = 1;
+    /* ours test their flags themselves: the original is not needed */
+    static const int want[1] = { -1 };
+    const int n_want = 0;
 #endif
 
     power_on();
@@ -362,7 +385,7 @@ static void test_init_none(void)
     CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_TX_CAP_TUNE]), TX_HOOKED);
     CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_SUPPLY_TEMP_REF]), TX_HOOKED);
     CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_TX_IQ_CAL]), TX_HOOKED);
-    CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_BT_TX_POWER_CAL]), 1);
+    CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_BT_TX_POWER_CAL]), TX_HOOKED);
     CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_SYNTH_CALIBRATE_ALL]), 0);
 
     /* only the four routines that are always called.  (The table
@@ -381,8 +404,8 @@ static void test_init_none(void)
     /* (d) step 1: the original sees our flags word, here as it is
      * after step B1 (stored word, volatile bits cleared, bits 3, 13
      * and 16 set again) */
-    CHECK_EQ(shim_log[0].flags & 0x00dffd18u, 0x00dffd18u);
     if (TX_HOOKED) {
+        CHECK_EQ(shim_log[0].flags & 0x00dffd18u, 0x00dffd18u);
         CHECK_EQ(shim_log[0].flags, 0x00dffd18);
         CHECK_EQ(shim_log[1].arg, 0);
     }
@@ -571,7 +594,9 @@ static void test_init_full(void)
         if ((i == CEDAR_HOOK_SYNTH_CALIBRATE_ALL && !SYNTH_HOOKED)
             || (i == CEDAR_HOOK_RC_FILTER_MEASURE && !RC_HOOKED)
             || (i == CEDAR_HOOK_CAL_COMPARE && !COMPARE_HOOKED)
-            || (i == CEDAR_HOOK_CAL_EXPORT && !EXPORT_HOOKED))
+            || (i == CEDAR_HOOK_CAL_EXPORT && !EXPORT_HOOKED)
+            /* inside the original's RX DC calibration here */
+            || i == CEDAR_HOOK_RX_IQ_CAL)
             n = 0;
         CHECK_EQ(ADDED(hook_calls[i]), n);
     }
@@ -659,9 +684,10 @@ static void test_init_full(void)
 
 #else /* !TX_HOOKED */
 
-/* (d), (f) with every calibration we have running here: the two the
- * original still does find our results in its variables, and what it
- * produces ends up in the stored data beside ours */
+/* (d), (f) with every calibration running here.  Nothing of the
+ * original is needed, unless the build routes the RX IQ step out:
+ * then that one routine finds our results in its variables, and what
+ * it produces ends up in the stored data beside ours. */
 static void test_init_full(void)
 {
     static uint8_t first[1904];
@@ -674,31 +700,36 @@ static void test_init_full(void)
 
     CHECK_EQ(ADDED(init_calls), 1);
     CHECK_EQ(cedar_wrap_stats()->last_init_result, 1);
-    CHECK_EQ(hooks_added(), 3);
+    CHECK_EQ(hooks_added(), RXIQ_ONLY);
     for (unsigned i = 0; i < CEDAR_HOOK_COUNT; i++)
         CHECK_EQ(ADDED(hook_calls[i]),
-                 i == CEDAR_HOOK_RX_DC_CAL ? 2
-                 : i == CEDAR_HOOK_BT_TX_POWER_CAL ? 1 : 0);
-    CHECK_EQ(n_shim, 3);
-    CHECK_EQ(shim_log[0].id, S_BT_POWER);
-    CHECK_EQ(shim_log[1].id, S_RX_DC);
-    CHECK_EQ(shim_log[2].id, S_RX_DC);
-    for (int i = 0; i < 3 && i < n_shim; i++) {
-        CHECK_EQ(shim_log[i].initialised, 1);
-        CHECK_EQ(shim_log[i].keep_off, 1);
-        CHECK_EQ(shim_log[i].reentry, 0);
+                 i == CEDAR_HOOK_RX_IQ_CAL ? RXIQ_ONLY : 0);
+    CHECK_EQ(n_shim, RXIQ_ONLY);
+    if (RXIQ_ONLY) {
+        CHECK_EQ(shim_log[0].id, S_RX_IQ);
+        CHECK_EQ(shim_log[0].initialised, 1);
+        CHECK_EQ(shim_log[0].keep_off, 1);
+        CHECK_EQ(shim_log[0].reentry, 0);
+        /* the original's routine finds the flags of everything ours
+         * did before it (bits 4, 23, 19, 18, 22, 20, 14, 12, 11, 15,
+         * 8) and not yet its own or the Wi-Fi RX DC one; the results;
+         * the loopback word it works from; and the search start our
+         * power calibration left */
+        CHECK_EQ(shim_log[0].flags & 0x00dedd10u, 0x00dcd910u);
+        CHECK_EQ(shim_log[0].tx_cap0, 9);
+        CHECK_EQ(shim_log[0].att0, (uint8_t)(orig.cal[96 + 12 + 5] + 43));
+        CHECK_EQ(shim_log[0].arg, orig.cal[76] | orig.cal[77] << 8);
+        /* its four words, in the original's variables and stored */
+        CHECK_EQ(orig.cal[56], 0x41);
+        CHECK_EQ(orig.cal[62], 0x44);
+        CHECK_EQ(orig.cal[63], 0x01);
+        CHECK_EQ(cal_data[1036 + 58], 0x42);
+    } else {
+        /* ours: 5 and -7 of the model with no baseband stage */
+        CHECK_EQ(orig.cal[56] | orig.cal[57] << 8, 5 << 6 | (-7 & 0x3f));
     }
-    /* the first routine of the original that runs finds the flags of
-     * everything ours did before it (bits 4, 23, 19, 18, 22, 20, 14,
-     * 12, 11), the results, and the search start our power
-     * calibration left */
-    CHECK_EQ(shim_log[0].flags & 0x00dc5810u, 0x00dc5810u);
-    CHECK_EQ(shim_log[0].tx_cap0, 9);
-    CHECK_EQ(shim_log[0].att0, (uint8_t)(orig.cal[96 + 12 + 5] + 43));
-    CHECK_EQ(shim_log[1].arg, 0x10000 | 0x54 << 8 | 9);
-    CHECK_EQ(shim_log[2].arg, 0x50 << 8 | 9);
 
-    /* in the original's variables afterwards: ours and its own */
+    /* in the original's variables afterwards */
     CHECK_EQ(orig_flags(), FLAGS_STORED);
     CHECK_EQ(orig.cal[64], 9);
     CHECK_EQ(orig.cal[65], 5);
@@ -713,16 +744,29 @@ static void test_init_full(void)
     CHECK_EQ(orig.cur_gain[0], orig.cal[188]);
     CHECK_EQ(orig.cur_gain[2], 0x20);
     CHECK_EQ(orig.cur_gain[3], 0x01);
-    CHECK_EQ(orig.rf_dc[4 * 30], 0x77);
+    /* the RX DC words: Bluetooth, Wi-Fi, baseband, per channel; a
+     * word has the bus 2 value in its high half */
+    CHECK_EQ(orig.rf_dc[2] >= 0xf2 && orig.rf_dc[2] <= 0xf4, 1);
+    CHECK_EQ(orig.rf_dc[4 * 9 + 2] >= 0xef && orig.rf_dc[4 * 9 + 2] <= 0xf1,
+             1);
+    CHECK_EQ(orig.rf_dc[4 * 30 + 2] >= 0xf9 && orig.rf_dc[4 * 30 + 2] <= 0xfb,
+             1);
+    CHECK_EQ(orig.rf_dc[4 * 30 + 3], 0);
+    CHECK_EQ(orig.bb_dc[3], 0x01);
+    CHECK_EQ(orig.bb_dc[2] >= 0x01 && orig.bb_dc[2] <= 0x07, 1);
+    /* Bluetooth power: gain code 0x20 and a level */
+    CHECK_EQ(orig.cal[144], 0x20);
+    CHECK_EQ(orig.cal[138] != 0, 1);
+    CHECK_EQ(orig.bt_pa[0] != 0, 1);
     CHECK_EQ(orig.cal[81], 11);
     CHECK_EQ(orig.initialised, 0);
     CHECK_EQ(orig.keep_off, 0);
     CHECK_EQ(orig.reentry, 1);
-    /* the stored data: stamped, with both sides' results */
+    /* the stored data: stamped, with the results */
     CHECK_EQ(cedar_cal_data_check(true, cal_data, init_data), 0);
     CHECK_EQ(cal_data[1036 + 2], 0xdf);
     CHECK_EQ(cal_data[1036 + 64], 9);
-    CHECK_EQ(cal_data[1232 + 4 * 30], 0x77);
+    CHECK_EQ(memcmp(cal_data + 1232, orig.rf_dc, 136), 0);
     CHECK_EQ(memcmp(cal_data + 1036, orig.cal, 196), 0);
     memcpy(first, cal_data, sizeof(first));
 
@@ -733,8 +777,8 @@ static void test_init_full(void)
     stats_mark();
     CHECK_EQ(__wrap_register_chipv7_phy(init_data, cal_data, 0), 0);
     CHECK_EQ(cedar_wrap_stats()->last_init_result, 0);
-    CHECK_EQ(hooks_added(), 3);
-    CHECK_EQ(n_shim, 3);
+    CHECK_EQ(hooks_added(), RXIQ_ONLY);
+    CHECK_EQ(n_shim, RXIQ_ONLY);
     CHECK_EQ(orig.cal[64], 9);
     CHECK_EQ(orig_flags(), FLAGS_STORED | 0x00200000);
 
@@ -749,27 +793,43 @@ static void test_init_full(void)
 
 /* (e) rule 3: one of the three entered from inside a hook runs on the
  * state as it is and touches nothing else; rules 1 and 2: an M1
- * wrapper entered there cannot disturb the init */
+ * wrapper entered there cannot disturb the init.  A build in which
+ * no hook is reached has no place to nest in; it runs the plain init
+ * and the checks of what follows it. */
 static void test_nesting(void)
 {
+    const int mode = RXIQ_ONLY ? 2 : 1;
+    const int reached = TX_HOOKED ? 4 : RXIQ_ONLY;
+
     power_on();
     make_cal_data(FLAGS_STORED);
-    nest_close_in = TX_HOOKED ? S_TX_CAP : S_BT_POWER;
+    nest_close_in = TX_HOOKED ? S_TX_CAP : S_RX_IQ;
     stats_mark();
-    CHECK_EQ(__wrap_register_chipv7_phy(init_data, cal_data, 1), 0);
+    CHECK_EQ(__wrap_register_chipv7_phy(init_data, cal_data, mode),
+             RXIQ_ONLY);
     /* the nested close is counted as nested, not as a close */
     CHECK_EQ(ADDED(init_calls), 1);
-    CHECK_EQ(ADDED(nested_calls), 1);
+    CHECK_EQ(ADDED(nested_calls), reached ? 1 : 0);
     CHECK_EQ(ADDED(close_calls), 0);
-    CHECK_EQ(hooks_added(), TX_HOOKED ? 4 : 1);
-    CHECK_EQ(cedar_wrap_stats()->last_init_mode, 1);
-    CHECK_EQ(cedar_wrap_stats()->last_init_result, 0);
-    /* only the entry point's own critical section, no wrapper's */
-    CHECK_EQ(nest_crit_enters, 1);
-    /* nothing was written back by the nested wrapper */
-    CHECK_EQ(nest_flags_after, 0x00dffd18 | 0x40000);
+    CHECK_EQ(hooks_added(), (unsigned)reached);
+    CHECK_EQ(cedar_wrap_stats()->last_init_mode, mode);
+    CHECK_EQ(cedar_wrap_stats()->last_init_result, RXIQ_ONLY);
+    if (reached) {
+        /* only the entry point's own critical section, no wrapper's */
+        CHECK_EQ(nest_crit_enters, 1);
+    }
+    if (TX_HOOKED) {
+        /* nothing was written back by the nested wrapper */
+        CHECK_EQ(nest_flags_after, 0x00dffd18 | 0x40000);
+    }
+    if (RXIQ_ONLY) {
+        /* the same: the flags are those the routine was entered with,
+         * bit 10 still clear */
+        CHECK_EQ(nest_flags_after, shim_log[0].flags);
+        CHECK_EQ(nest_flags_after & 0x400u, 0);
+    }
     /* and the init went on to its normal end */
-    CHECK_EQ(n_shim, TX_HOOKED ? 4 : 1);
+    CHECK_EQ(n_shim, reached);
     CHECK_EQ(orig_flags(), FLAGS_STORED);
     CHECK_EQ(orig.reentry, 1);
     CHECK_EQ(orig.initialised, 0);
