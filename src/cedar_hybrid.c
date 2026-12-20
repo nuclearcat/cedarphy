@@ -289,10 +289,11 @@ void cedar_hybrid_import(struct cedar_phy *phy,
 
 /*
  * Copy-back.  Only items some entry point can write are exported,
- * in three groups: what the channel-change path writes
+ * in groups: what the channel-change path writes
  * (cedar_hybrid_export), what only the run-time entry points write
- * (cedar_hybrid_export_runtime) and what the background tracking
- * writes (cedar_hybrid_export_tracking).  The tracking has its own
+ * (cedar_hybrid_export_runtime), what the background tracking
+ * writes (cedar_hybrid_export_tracking), and, at the end of this
+ * file, what initialisation writes (cedar_hybrid_export_init).  The tracking has its own
  * group because it runs often and from the MAC's TX path, and its
  * loop state (the correction, the filter, the pass counter) is also
  * reset by the original's init and calibration code: no other entry
