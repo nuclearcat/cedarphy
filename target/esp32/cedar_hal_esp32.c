@@ -4,8 +4,8 @@
  * Maps each cedar_hal_ function onto what the chip and its firmware
  * provide:
  *  - registers: ESP-IDF's protected read, plain volatile stores;
- *  - the internal I2C bus and four helper routines: the mask ROM,
- *    through its table of PHY function pointers;
+ *  - the internal I2C bus and the helper routines that stay in the
+ *    ROM: through the ROM's table of PHY function pointers;
  *  - critical sections, the crystal frequency, logging and the SAR
  *    ADC's power: the firmware's PHY support code.
  *
@@ -64,11 +64,19 @@ extern cedar_rom_entry *g_phyFuns;
 enum {
     ROM_GET_DATA_SAT          = 11,  /* rom_get_data_sat */
     ROM_SPUR_WRITE_ONE_TONE   = 24,  /* rom_spur_reg_write_one_tone */
+    ROM_NOISE_FLOOR_AUTO_SET  = 30,  /* rom_noise_floor_auto_set */
     ROM_I2C_READ              = 38,  /* rom_i2c_readReg */
     ROM_I2C_WRITE             = 40,  /* rom_i2c_writeReg */
     ROM_I2C_READ_MASK         = 41,  /* rom_i2c_readReg_Mask */
     ROM_I2C_WRITE_MASK        = 42,  /* rom_i2c_writeReg_Mask */
+    ROM_PBUS_RD               = 47,  /* rom_pbus_rd */
+    ROM_PBUS_WORKMODE         = 49,  /* rom_pbus_workmode */
+    ROM_PBUS_XPD_RX_OFF       = 51,  /* rom_pbus_xpd_rx_off */
+    ROM_PBUS_XPD_TX_OFF       = 53,  /* rom_pbus_xpd_tx_off */
+    ROM_PBUS_SET_DCO          = 55,  /* rom_pbus_set_dco */
     ROM_SET_CHANNEL_FREQ      = 61,  /* rom_set_channel_freq */
+    ROM_PHY_FREQ_CORRECT      = 62,  /* rom_phy_freq_correct */
+    ROM_SET_RF_FREQ_OFFSET    = 63,  /* rom_set_rf_freq_offset */
     ROM_TARGET_POWER_BACKOFF  = 99,  /* rom_target_power_add_backoff */
 };
 
@@ -80,7 +88,12 @@ typedef void (*rom40_fn)(uint8_t, uint8_t, uint8_t, uint8_t);
 typedef uint8_t (*rom41_fn)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t);
 typedef void (*rom42_fn)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t,
                          uint8_t);
+typedef void (*rom_void_fn)(void);            /* 30, 49, 51, 53 */
+typedef uint16_t (*rom47_fn)(uint8_t, uint8_t);
+typedef void (*rom55_fn)(uint16_t *);
 typedef uint16_t (*rom61_fn)(int8_t, uint8_t, int16_t);
+typedef void (*rom62_fn)(bool, int16_t);
+typedef void (*rom63_fn)(uint8_t, uint16_t, int16_t);
 typedef void (*rom99_fn)(uint8_t *, uint8_t *, int16_t);
 
 /* Entry n of the table, as a function of type t.  The table is read
@@ -175,6 +188,76 @@ void cedar_hal_rom99_target_power_add_backoff(uint8_t *out, uint8_t *in,
                                               int16_t backoff)
 {
     ROM_ENTRY(rom99_fn, ROM_TARGET_POWER_BACKOFF)(out, in, backoff);
+}
+
+/* ------------------------------------------------------------------ */
+/* Kept ROM entries used by initialisation                             */
+/* ------------------------------------------------------------------ */
+
+/* Parallel bus: 47 reads one word back, 49 returns the bus to
+ * memory-driven mode, 51 and 53 power the receive and transmit chains
+ * down through forced words, 55 forces the four DC correction words.
+ * Where these call entries 43 and 46 they do so through the table and
+ * reach whatever is installed there. */
+
+uint16_t cedar_hal_rom47_pbus_rd(uint8_t bus, uint8_t word)
+{
+    return ROM_ENTRY(rom47_fn, ROM_PBUS_RD)(bus, word);
+}
+
+void cedar_hal_rom49_pbus_workmode(void)
+{
+    ROM_ENTRY(rom_void_fn, ROM_PBUS_WORKMODE)();
+}
+
+void cedar_hal_rom51_pbus_xpd_rx_off(void)
+{
+    ROM_ENTRY(rom_void_fn, ROM_PBUS_XPD_RX_OFF)();
+}
+
+void cedar_hal_rom53_pbus_xpd_tx_off(void)
+{
+    ROM_ENTRY(rom_void_fn, ROM_PBUS_XPD_TX_OFF)();
+}
+
+void cedar_hal_rom55_pbus_set_dco(uint16_t *words)
+{
+    ROM_ENTRY(rom55_fn, ROM_PBUS_SET_DCO)(words);
+}
+
+/* 30 switches the hardware noise floor estimator on; 62 is the
+ * baseband side of a crystal frequency correction; 63 sets a
+ * synthesiser frequency and calibrates the VCO for it, calling entries
+ * 56, 60, 58, 57 and 59 through the table. */
+
+void cedar_hal_rom30_noise_floor_auto_set(void)
+{
+    ROM_ENTRY(rom_void_fn, ROM_NOISE_FLOOR_AUTO_SET)();
+}
+
+void cedar_hal_rom62_phy_freq_correct(bool en, int16_t offset)
+{
+    ROM_ENTRY(rom62_fn, ROM_PHY_FREQ_CORRECT)(en, offset);
+}
+
+void cedar_hal_rom63_set_rf_freq_offset(uint8_t xtal_sel, uint16_t freq_mhz,
+                                        int16_t offset)
+{
+    ROM_ENTRY(rom63_fn, ROM_SET_RF_FREQ_OFFSET)(xtal_sel, freq_mhz, offset);
+}
+
+/* The table's replacements.  While the original library is linked in,
+ * its own install routine is the one to run: it puts all 47 of the
+ * original's replacements in place, of which this code has only some.
+ * The shim that knows the original's link names provides it; without
+ * one nothing is done here, and the table must have been installed by
+ * other means before the init code runs. */
+void cedar_shim_rom_table_install(void) __attribute__((weak));
+
+void cedar_hal_rom_table_install(void)
+{
+    if (cedar_shim_rom_table_install)
+        cedar_shim_rom_table_install();
 }
 
 /* ------------------------------------------------------------------ */
