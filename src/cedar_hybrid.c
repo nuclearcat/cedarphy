@@ -28,8 +28,11 @@
 
 /* Offsets in the board parameter block (94 bytes): the original's
  * parsed copy of the init data.  Meanings are with struct cedar_board. */
+#define BOARD_VERSION         0    /* u8 */
 #define BOARD_XTAL_SEL        1    /* u8, already resolved to 0..2 */
 #define BOARD_RX_COMP         2    /* i8[3] */
+#define BOARD_RX_COMP_SECOND  5    /* i8[3] */
+#define BOARD_RX_COMP_THIRD   8    /* i8[3] */
 #define BOARD_BT_RX_OFFSET    11   /* i8[3] */
 #define BOARD_TARGET_POWER    14   /* u8[6] */
 #define BOARD_RATE_LEVEL      20   /* u8[8] */
@@ -106,9 +109,12 @@ static void import_board_tx(struct cedar_board *b, const uint8_t *blk)
  * specified procedure reads them, and they are left as they are. */
 static void import_board(struct cedar_board *b, const uint8_t *blk)
 {
+    b->version = blk[BOARD_VERSION];
     b->xtal_sel = blk[BOARD_XTAL_SEL];
     for (unsigned g = 0; g < CEDAR_NUM_GROUPS; g++) {
         b->rx_comp[g] = s8(blk[BOARD_RX_COMP + g]);
+        b->rx_comp_second[g] = s8(blk[BOARD_RX_COMP_SECOND + g]);
+        b->rx_comp_third[g] = s8(blk[BOARD_RX_COMP_THIRD + g]);
         b->bt_rx_offset[g] = s8(blk[BOARD_BT_RX_OFFSET + g]);
     }
     import_board_tx(b, blk);
@@ -449,9 +455,12 @@ static void put32(uint8_t *p, uint32_t v)
 /* The board parameter block, as parsing the init data fills it. */
 static void export_board(const struct cedar_board *b, uint8_t *blk)
 {
+    blk[BOARD_VERSION] = b->version;
     blk[BOARD_XTAL_SEL] = b->xtal_sel;
     for (unsigned g = 0; g < CEDAR_NUM_GROUPS; g++) {
         blk[BOARD_RX_COMP + g] = (uint8_t)b->rx_comp[g];
+        blk[BOARD_RX_COMP_SECOND + g] = (uint8_t)b->rx_comp_second[g];
+        blk[BOARD_RX_COMP_THIRD + g] = (uint8_t)b->rx_comp_third[g];
         blk[BOARD_BT_RX_OFFSET + g] = (uint8_t)b->bt_rx_offset[g];
     }
     memcpy(blk + BOARD_TARGET_POWER, b->target_power,
@@ -489,8 +498,12 @@ static void export_board(const struct cedar_board *b, uint8_t *blk)
 void cedar_hybrid_export_init(const struct cedar_phy *phy,
                               const struct cedar_orig_map *map)
 {
-    if (map->cal_block)
+    if (map->cal_block) {
+        /* All 196 bytes: first the image as it was loaded, for the
+         * bytes that have no field here, then the fields over it. */
+        memcpy(map->cal_block, phy->cal_image, CEDAR_SAVED_BLOCK_LEN);
         cedar_cal_block_store(&phy->cal, map->cal_block);
+    }
     if (map->board_block)
         export_board(&phy->board, map->board_block);
     if (map->rf_dc)
@@ -523,5 +536,9 @@ void cedar_hybrid_export_init(const struct cedar_phy *phy,
         *map->temp_code_at_init = phy->temp_code_at_init;
     if (map->bias_value)
         *map->bias_value = phy->bias_value;
+    /* Which register each step of the channel sequence takes its data
+     * from; set when the sequencer is programmed. */
+    if (map->chan_src_map)
+        memcpy(map->chan_src_map, phy->chan_src_map, CEDAR_SRC_MAP_LEN);
 }
 

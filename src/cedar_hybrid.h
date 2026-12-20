@@ -107,9 +107,10 @@ void cedar_hybrid_export_tracking(const struct cedar_phy *phy,
 
 /* Write back everything initialisation, wake and close write
  * (spec/init_entry.md section 8): the whole saved block, the board
- * parameters, the RX DC words and the single variables.  Of the two
- * blocks only the fields struct cedar_phy has are written; the other
- * bytes keep what they held. */
+ * parameters, the RX DC words, the channel data source map and the
+ * single variables.  The saved block goes back whole: bytes that have
+ * no field in struct cedar_cal as they were last loaded.  Of the board
+ * block the fields struct cedar_board has are written. */
 void cedar_hybrid_export_init(const struct cedar_phy *phy,
                               const struct cedar_orig_map *map);
 
