@@ -46,6 +46,7 @@ void cedar_cal_block_load(struct cedar_cal *cal, const uint8_t *blk)
     for (unsigned i = 0; i < 4; i++)
         cal->rx_iq[i] = get16(blk + CAL_RX_IQ + 2 * i);
     memcpy(cal->tx_cap, blk + CAL_TX_CAP, 12);
+    cal->loopback_iq = get16(blk + CAL_LOOPBACK_IQ);
     cal->rx_noise = s16(blk + CAL_RX_NOISE);
     cal->rc_raw = blk[CAL_RC_RAW];
     cal->channel = (int8_t)blk[CAL_CHANNEL];
@@ -99,6 +100,7 @@ void cedar_cal_block_store(const struct cedar_cal *cal, uint8_t *blk)
     for (unsigned i = 0; i < 4; i++)
         put16(blk + CAL_RX_IQ + 2 * i, cal->rx_iq[i]);
     memcpy(blk + CAL_TX_CAP, cal->tx_cap, 12);
+    put16(blk + CAL_LOOPBACK_IQ, cal->loopback_iq);
     put16(blk + CAL_RX_NOISE, (uint16_t)cal->rx_noise);
     blk[CAL_RC_RAW] = cal->rc_raw;
     blk[CAL_CHANNEL] = (uint8_t)cal->channel;

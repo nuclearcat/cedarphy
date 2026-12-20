@@ -46,6 +46,7 @@ static char last_print[256];
 static int compare_result;
 static uint32_t temp_sens_value;
 static uint32_t (*read_hook)(uint32_t addr, uint32_t value);
+static void (*write_hook)(uint32_t addr, uint32_t value);
 
 static void record(enum fake_op op, uint32_t a0, uint32_t a1, uint32_t a2,
                    uint32_t a3, uint32_t a4, uint32_t a5)
@@ -80,6 +81,12 @@ void fake_reset(void)
     compare_result = 0;
     temp_sens_value = 0;
     read_hook = NULL;
+    write_hook = NULL;
+}
+
+void fake_set_write_hook(void (*fn)(uint32_t addr, uint32_t value))
+{
+    write_hook = fn;
 }
 
 void fake_set_temp_sens(uint32_t value)
@@ -115,8 +122,18 @@ size_t fake_count_op(enum fake_op op)
     return n;
 }
 
+/* The peripherals appear twice in the address space: 0x6000xxxx is
+ * the same register as 0x3ff4xxxx. */
+static uint32_t canonical(uint32_t addr)
+{
+    if (addr >= 0x60000000u && addr < 0x60040000u)
+        return addr - 0x60000000u + 0x3ff40000u;
+    return addr;
+}
+
 uint32_t fake_reg(uint32_t addr)
 {
+    addr = canonical(addr);
     for (size_t i = 0; i < n_regs; i++)
         if (regs[i].addr == addr)
             return regs[i].value;
@@ -125,6 +142,7 @@ uint32_t fake_reg(uint32_t addr)
 
 void fake_set_reg(uint32_t addr, uint32_t value)
 {
+    addr = canonical(addr);
     for (size_t i = 0; i < n_regs; i++) {
         if (regs[i].addr == addr) {
             regs[i].value = value;
@@ -199,7 +217,7 @@ static uint32_t model_read(uint32_t addr)
 {
     uint32_t v = model_read_plain(addr);
 
-    return read_hook ? read_hook(addr, v) : v;
+    return read_hook ? read_hook(canonical(addr), v) : v;
 }
 
 uint32_t cedar_hal_reg_read(uint32_t addr)
@@ -224,6 +242,8 @@ void cedar_hal_reg_write(uint32_t addr, uint32_t value)
         && !(fake_reg(REG_FSW) & (1u << 8)))
         fsw_reads_since_start = 0;
     fake_set_reg(addr, value);
+    if (write_hook)
+        write_hook(canonical(addr), value);
 }
 
 void cedar_hal_delay_us(uint32_t us)
@@ -464,6 +484,51 @@ void cedar_hal_rom19_stop_tx_tone(int which)
     if (addr)
         cedar_hal_reg_write(addr,
                             cedar_hal_reg_read_raw(addr) & ~(1u << 18));
+}
+
+void cedar_hal_rom10_loopback_mode_en(bool en)
+{
+    cedar_hal_i2c_write_mask(0x67, 1, 0, 6, 6, en);
+    cedar_rom15_set_txclk_en(en);
+    cedar_rom16_set_rxclk_en(en);
+}
+
+void cedar_hal_rom69_txdc_cal_init(uint16_t *table, uint16_t pa,
+                                   uint16_t bb, bool flag)
+{
+    cedar_rom48_pbus_debugmode();
+    cedar_rom54_pbus_xpd_tx_on(pa, bb);
+    if (flag) {
+        uint16_t r = cedar_hal_rom47_pbus_rd(1, 1);
+
+        cedar_rom46_pbus_force_test(1, 1, (uint16_t)(r | 2u));
+    }
+    for (uint8_t i = 0; i < 5; i++) {
+        cedar_rom46_pbus_force_test(1, 2, cedar_rom68_index_to_txbbgain(i));
+        cedar_rom70_txdc_cal_v70(table + 4 * i);
+    }
+    cedar_hal_rom52_pbus_xpd_rx_on(0);
+    cedar_hal_rom49_pbus_workmode();
+}
+
+int8_t cedar_hal_rom74_txiq_set_reg(int8_t value, bool gain)
+{
+    int lim = gain ? 15 : 31;
+    uint8_t r = value > lim ? (uint8_t)lim
+                : value < -lim ? (uint8_t)-lim : (uint8_t)value;
+    uint32_t v = cedar_hal_reg_read_raw(0x600050dcu);
+
+    if (gain)
+        v = (v & ~0x1fu) | (r & 0x1fu);
+    else
+        v = (v & ~0x7e0u) | (uint32_t)(r & 0x3fu) << 5;
+    cedar_hal_reg_write(0x600050dcu, v);
+    return (int8_t)r;
+}
+
+int32_t cedar_hal_rom80_abs_temp(int32_t value)
+{
+    return value < 0 ? -value : value;
 }
 
 int16_t cedar_hal_rom77_txtone_linear_pwr(bool mean)

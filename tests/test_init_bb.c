@@ -668,8 +668,9 @@ static void test_register_init(void)
     CHECK_EQ(fake_reg(0x3ff5c044u), 0x01ff2100);
     CHECK_EQ(fake_reg(0x3ff5c124u), 0x8403);
     CHECK_EQ(fake_reg(0x3ff5c01cu), 0x000c00bf);
-    CHECK_EQ(fake_reg(0x3ff5c018u), 0x40000004);
-    CHECK_EQ(fake_reg(0x6001c018u), 0x10800000);
+    /* one register under two addresses: our bits and the ROM's */
+    CHECK_EQ(fake_reg(0x3ff5c018u), 0x40000004u | 0x10800000u);
+    CHECK_EQ(fake_reg(0x6001c018u), 0x40000004u | 0x10800000u);
     CHECK_EQ(fake_reg(0x3ff4e060u), 2);
     CHECK_EQ(fake_reg(0x3ff4e050u), 0xc0);
     CHECK_EQ(fake_reg(0x3ff460c0u), 0x80);

@@ -54,6 +54,9 @@ void fake_set_temp_sens(uint32_t value);
 /* Every register read then returns what fn makes of the address and
  * the stored value: a test's model of the detector, say. */
 void fake_set_read_hook(uint32_t (*fn)(uint32_t addr, uint32_t value));
+/* Every register write is shown to fn after it is stored.  Both hooks
+ * get the 0x3ff4xxxx form of a peripheral address. */
+void fake_set_write_hook(void (*fn)(uint32_t addr, uint32_t value));
 /* What the comparison hook returns. */
 void fake_set_compare_result(int n);
 

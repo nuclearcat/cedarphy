@@ -208,9 +208,18 @@
 #define CEDAR_TXRX_TX_CLK_EN      17, 16
 #define CEDAR_TXRX_BIT24          24, 24
 #define CEDAR_TXRX_PBUS_BUSY      31, 31
-/* Three single enables in the gain memory block, purpose unknown. */
+/* Three single enables in the gain memory block, purpose unknown.
+ * The second register also carries the TX I/Q correction that acts
+ * while bit 12 is clear: a signed gain and a signed phase correction.
+ * With bit 12 set the correction most likely comes from the gain
+ * memory entry in use; bit 11 is only ever set, perhaps the enable of
+ * the correction as such. */
 #define CEDAR_REG_FE2_D8        (CEDAR_BASE_FE2 + 0x0d8u)
 #define CEDAR_REG_FE2_DC        (CEDAR_BASE_FE2 + 0x0dcu)
+#define CEDAR_TXIQ_GAIN_CORR      4, 0
+#define CEDAR_TXIQ_PHASE_CORR     10, 5
+#define CEDAR_TXIQ_ENABLE         11, 11
+#define CEDAR_TXIQ_FROM_GAIN_MEM  12, 12
 #define CEDAR_REG_FE2_114       (CEDAR_BASE_FE2 + 0x114u)
 /* Forced RX gain table index and its enable. */
 #define CEDAR_RX_FORCE_GAIN_INDEX 31, 24

@@ -20,6 +20,7 @@
 #define CAL_TX_IQ           52   /* u16[2] */
 #define CAL_RX_IQ           56   /* u16[4] */
 #define CAL_TX_CAP          64   /* u8[12] */
+#define CAL_LOOPBACK_IQ     76   /* u16 */
 #define CAL_RX_NOISE        78   /* i16 */
 #define CAL_RC_RAW          80   /* u8 */
 #define CAL_CHANNEL         81   /* i8 */
