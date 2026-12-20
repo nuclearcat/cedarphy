@@ -74,6 +74,7 @@ enum {
     ROM_PBUS_XPD_RX_OFF       = 51,  /* rom_pbus_xpd_rx_off */
     ROM_PBUS_XPD_TX_OFF       = 53,  /* rom_pbus_xpd_tx_off */
     ROM_PBUS_SET_DCO          = 55,  /* rom_pbus_set_dco */
+    ROM_WRITE_RFPLL_SDM       = 58,  /* rom_write_rfpll_sdm */
     ROM_SET_CHANNEL_FREQ      = 61,  /* rom_set_channel_freq */
     ROM_PHY_FREQ_CORRECT      = 62,  /* rom_phy_freq_correct */
     ROM_SET_RF_FREQ_OFFSET    = 63,  /* rom_set_rf_freq_offset */
@@ -91,6 +92,7 @@ typedef void (*rom42_fn)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t,
 typedef void (*rom_void_fn)(void);            /* 30, 49, 51, 53 */
 typedef uint16_t (*rom47_fn)(uint8_t, uint8_t);
 typedef void (*rom55_fn)(uint16_t *);
+typedef void (*rom58_fn)(uint8_t *);
 typedef uint16_t (*rom61_fn)(int8_t, uint8_t, int16_t);
 typedef void (*rom62_fn)(bool, int16_t);
 typedef void (*rom63_fn)(uint8_t, uint16_t, int16_t);
@@ -225,10 +227,16 @@ void cedar_hal_rom55_pbus_set_dco(uint16_t *words)
     ROM_ENTRY(rom55_fn, ROM_PBUS_SET_DCO)(words);
 }
 
-/* 30 switches the hardware noise floor estimator on; 62 is the
+/* 58 writes the synthesiser's divider bytes; 30 switches the hardware
+ * noise floor estimator on; 62 is the
  * baseband side of a crystal frequency correction; 63 sets a
  * synthesiser frequency and calibrates the VCO for it, calling entries
  * 56, 60, 58, 57 and 59 through the table. */
+
+void cedar_hal_rom58_write_rfpll_sdm(uint8_t *divider)
+{
+    ROM_ENTRY(rom58_fn, ROM_WRITE_RFPLL_SDM)(divider);
+}
 
 void cedar_hal_rom30_noise_floor_auto_set(void)
 {

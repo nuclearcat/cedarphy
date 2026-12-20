@@ -114,6 +114,9 @@ void cedar_hal_rom55_pbus_set_dco(uint16_t *words);
  * floor estimator on and arm its first measurement.  Four register
  * updates, made with plain loads through the 0x6001xxxx view.
  *
+ * Entry 58 (rom_write_rfpll_sdm): write three divider bytes to the
+ * synthesiser's divider block, five I2C writes in all.
+ *
  * Entry 62 (rom_phy_freq_correct): baseband side of a crystal
  * frequency correction; offset in 1/1024 MHz.  Eight register updates
  * with plain loads.
@@ -123,6 +126,7 @@ void cedar_hal_rom55_pbus_set_dco(uint16_t *words);
  * entries 56, 60, 57 and 59, which are replaced (cedar_rom56_... and
  * so on), and entry 58, which writes the divider bytes over I2C.
  */
+void cedar_hal_rom58_write_rfpll_sdm(uint8_t *divider);
 void cedar_hal_rom30_noise_floor_auto_set(void);
 void cedar_hal_rom62_phy_freq_correct(bool en, int16_t offset);
 void cedar_hal_rom63_set_rf_freq_offset(uint8_t xtal_sel, uint16_t freq_mhz,

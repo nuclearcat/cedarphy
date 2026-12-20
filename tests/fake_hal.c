@@ -22,7 +22,7 @@
 #include "cedar_hooks.h"
 #include "fake_hal.h"
 
-#define MAX_CALLS 16384
+#define MAX_CALLS 65536
 #define MAX_REGS  1024
 
 #define REG_FSW 0x3ff4e0c4u
@@ -425,6 +425,16 @@ void cedar_hal_rom62_phy_freq_correct(bool en, int16_t offset)
     raw_field(0x6001cc98u, 9, 0, (uint32_t)k & 0x3ffu);
 }
 
+/* Not recorded as a call of its own: its five writes are. */
+void cedar_hal_rom58_write_rfpll_sdm(uint8_t *divider)
+{
+    cedar_hal_i2c_write(0x63, 0, 0, 7);
+    cedar_hal_i2c_write(0x63, 0, 3, divider[0]);
+    cedar_hal_i2c_write(0x63, 0, 4, divider[1]);
+    cedar_hal_i2c_write(0x63, 0, 5, divider[2]);
+    cedar_hal_i2c_write(0x63, 0, 0, 23);
+}
+
 void cedar_hal_rom63_set_rf_freq_offset(uint8_t xtal_sel, uint16_t freq_mhz,
                                         int16_t offset)
 {
@@ -433,12 +443,7 @@ void cedar_hal_rom63_set_rf_freq_offset(uint8_t xtal_sel, uint16_t freq_mhz,
     record(OP_ROM, 63, xtal_sel, freq_mhz, (uint32_t)offset, 0, 0);
     cedar_rom56_rfpll_reset();
     cedar_rom60_rfpll_set_freq(freq_mhz, xtal_sel, offset, d);
-    /* entry 58 */
-    cedar_hal_i2c_write(0x63, 0, 0, 7);
-    cedar_hal_i2c_write(0x63, 0, 3, d[0]);
-    cedar_hal_i2c_write(0x63, 0, 4, d[1]);
-    cedar_hal_i2c_write(0x63, 0, 5, d[2]);
-    cedar_hal_i2c_write(0x63, 0, 0, 23);
+    cedar_hal_rom58_write_rfpll_sdm(d);
     cedar_rom57_restart_cal();
     cedar_rom59_wait_rfpll_cal_end();
 }
