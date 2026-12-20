@@ -1,6 +1,6 @@
 # Brief for an analysis session
 
-This is the standing brief for whoever (person or agent session) turns
+This is the standing brief for whoever turns
 a part of the original library into a specification. Read README.md
 (clean-room rules) and analysis/README.md first, then spec/glossary.md,
 spec/interface.md, spec/state.md, spec/channel_change.md and
