@@ -98,6 +98,7 @@ void cedar_phy_reset(struct cedar_phy *phy)
     phy->cur_bb_gain = DEFAULT_BB_GAIN;
     phy->rx_bb_entries = DEFAULT_RX_BB_ENTRIES;
     phy->rx_top_rf_gain = DEFAULT_RX_TOP_RF_GAIN;
+    phy->synth_track_enabled = 1;
 }
 
 /* ------------------------------------------------------------------ */
