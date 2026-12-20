@@ -16,6 +16,13 @@ reasons are in spec/init_overview.md section 7). They are needed to run
 the initialisation entry points and change the traces of everything
 else, so comparisons that were made without them stay as they were.
 
+Registers nobody set (xtensa.py, "Register windows"): the functions
+hooked here run in Python, so what the real ones leave in the
+registers is declared per hook in HOOK_RESIDUE, with where each list
+comes from. STALE holds the mode and per-hook replacements that every
+Machine made afterwards uses (set_stale(); --stale and --residue of
+trace_orig.py and compare.py).
+
 Everything here executes or describes the original; output is analysis
 material.
 """
@@ -30,7 +37,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from cedar import env  # noqa: E402
-from emu.xtensa import Cpu, Memory, load_elf, M32  # noqa: E402
+from emu.xtensa import Cpu, Memory, Residue, STALE_MODES, load_elf, M32  # noqa: E402
 
 MMIO = ((0x3FF00000, 0x3FF80000), (0x60000000, 0x60040000))
 ROM_PHY = (0x40002F00, 0x40006800)   # PHY code in ROM
@@ -67,6 +74,77 @@ MODEL_OPTIONS = {
 # them gives the next value of a seed-derived sequence.
 VOLATILE_I2C = ((0x62, 1, 5), (0x62, 1, 6), (0x62, 1, 7), (0x6A, 2, 5))
 INIT_MODEL = "forced,fold,i2c"           # what the initialisation entry points need
+
+
+# What the functions behind the hooks leave in the registers of their
+# own window, besides return address, stack pointer and result
+# (xtensa.Residue). The values are not known to the model: a register
+# listed here reads as a marker afterwards. Lists marked "read" were
+# taken from the instructions of the function; the firmware ones are
+# those of ESP-IDF v6.1.1 as compiled for tests/idf_app with its
+# default configuration and can differ in another build, which is why
+# set_stale() can replace any of them.
+_FW = "read in the test firmware (ESP-IDF v6.1.1, default configuration)"
+_ROM = "read in the ROM"
+_LIBGCC = "assumed from the register use of the compiler's helper: a leaf that works in its low registers"
+_CRITICAL = (8, 9, 10, 16, 17, 18, 19, 20, 21, 24, 25, 26, 27, 28, 29, 32, 33, 34, 35, 36, 40, 41, 42, 48, 49)
+HOOK_RESIDUE = {
+    # a leaf: the value of register 0x3ff40078 goes to a8 and the saved
+    # interrupt level to a9. Without the DPORT workaround (single core,
+    # or chip revision 3 only) the function is one load and writes neither.
+    "esp_dport_access_reg_read": Residue(32, (8, 9), source=_FW),
+    # a2 becomes the tick count to wait, a3 the start count; it calls a
+    # leaf that returns the cycle counter (CALL8: its a0..a2 are a8..a10)
+    "ets_delay_us": Residue(32, (2, 3, 8, 9, 10), source=_ROM),
+    # both go on into the operating system's critical section code, three
+    # calls deep. The lists are every register that any instruction of the
+    # function and of what it calls can write (the assertion paths
+    # included), so some are marked that a normal run leaves alone.
+    # Registers 22 and 23 are in neither list.
+    "phy_enter_critical": Residue(32, _CRITICAL + (11, 12, 13, 14, 15), source=_FW + ", with its callees"),
+    "phy_exit_critical": Residue(32, _CRITICAL, source=_FW + ", with its callees"),
+    "phy_printf": Residue(80, deep=True, source=_FW + ": calls on into the C library"),
+    "rtc_get_xtal": Residue(32, (8, 9), source=_FW),
+    # a3..a5 and a8, a10 itself; esp_dport_access_reg_read and ets_delay_us
+    # below it (CALL8) write its a10, a11, a16..a18
+    "temprature_sens_read": Residue(32, (3, 4, 5, 8, 9, 10, 11, 16, 17, 18), source=_FW),
+    "memcpy": Residue(16, (3, 4, 5, 6, 7, 8, 9, 11), source=_ROM + " (a2 is kept: it is the result)"),
+    "__divdi3": Residue(32, (4, 5, 8, 9, 10, 11, 12, 13, 14, 15), source=_ROM),
+    "__divdf3": Residue(16, (4, 5, 6, 7, 8, 9, 10, 11), source=_ROM),
+    "__floatunsidf": Residue(16, (4, 5, 6, 7), source=_LIBGCC),
+    "__truncdfsf2": Residue(16, (3, 4, 5, 6, 7), source=_ROM),
+    "__divsf3": Residue(16, (3, 4, 5, 6, 7, 8, 9, 10), source=_LIBGCC),
+}
+# The four internal-I2C accessors of the ROM, when hooked: the real
+# ones go on through the ROM table into the library's low-level I2C
+# routines, several calls deep. Their residue is not modelled; the
+# model option "i2c" runs them as code instead, and is what to use
+# when a stale register downstream of an I2C access matters.
+I2C_RESIDUE = Residue(32, deep=True, source="not modelled: use the model option i2c to run the accessors as code")
+
+STALE = {"mode": "real", "residue": {}}   # what a new Machine uses; see set_stale()
+
+
+def set_stale(mode="real", residue=()):
+    """Choose how registers nobody set are modelled by every Machine made
+    from now on. mode: xtensa.STALE_MODES. residue: strings NAME=LIST
+    replacing the entry of HOOK_RESIDUE for an imported function, LIST
+    being register numbers of its window separated by commas, 'none'
+    (writes nothing but its result) or 'deep' (may write everything)."""
+    if mode not in STALE_MODES:
+        raise SystemExit(f"unknown --stale mode '{mode}'; known: {', '.join(STALE_MODES)}")
+    table = {}
+    for item in residue:
+        name, _, what = item.partition("=")
+        if name not in HOOK_RESIDUE:
+            raise SystemExit(f"--residue: no hooked function '{name}'; known: {', '.join(HOOK_RESIDUE)}")
+        old = HOOK_RESIDUE[name]
+        if what == "deep":
+            table[name] = Residue(old.frame, deep=True, source="command line")
+        else:
+            regs = () if what in ("", "none") else tuple(int(k.lstrip("a")) for k in what.split(","))
+            table[name] = Residue(old.frame, regs, source="command line")
+    STALE["mode"], STALE["residue"] = mode, table
 
 
 def model_options(text):
@@ -283,6 +361,8 @@ class Machine:
         for lo, hi in MMIO:
             self.mem.add_hook(lo, hi, self.per.read, self.per.write)
         self.cpu = Cpu(self.mem)
+        self.cpu.stale = STALE["mode"]
+        self.cpu.junk_seed = seed
 
         root = os.environ.get("IDF_TOOLS_PATH") or os.path.expanduser("~/.espressif")
         rom = sorted(glob.glob(os.path.join(root, "tools", "esp-rom-elfs", "*", f"{target}_rev{rom_rev}_rom.elf")))[-1]
@@ -317,6 +397,8 @@ class Machine:
 
         def ext(name, fn):
             c.func_hooks[self.addr[name]] = fn
+            c.residue[self.addr[name]] = STALE["residue"].get(name) or HOOK_RESIDUE[name]
+            c.names.setdefault(self.addr[name], name)
 
         ext("esp_dport_access_reg_read", lambda cpu, a: self.mem.read(a[0], 4))
         ext("ets_delay_us", lambda cpu, a: per.delay(a[0]))
@@ -377,6 +459,7 @@ class Machine:
         for name, fn in (("rom_i2c_readReg", rd), ("rom_i2c_writeReg", wr),
                          ("rom_i2c_readReg_Mask", rd_mask), ("rom_i2c_writeReg_Mask", wr_mask)):
             c.func_hooks[c.symbols[name]] = fn
+            c.residue[c.symbols[name]] = I2C_RESIDUE
 
     def _memcpy(self, cpu, a):
         for i in range(a[2]):
@@ -405,6 +488,28 @@ class Machine:
 
     def call(self, name, *args):
         return self.cpu.call(name, *args)
+
+    # -- registers nobody set ------------------------------------------
+
+    def track_stale(self):
+        """Start recording reads of registers that the reading function
+        neither wrote nor was handed (xtensa.py, Cpu.stale_log)."""
+        self.cpu.stale_log = {}
+
+    def stale_report(self, clear=True):
+        """The recorded reads as lines: where, which register, how often,
+        the last value seen, and who had written the register."""
+        def fn(pc):
+            r = self.function_range(pc)
+            return f"{pc:#x} in {r[0]:#x}..{r[1]:#x}" if r else f"{pc:#x}"
+
+        out = []
+        for (pc, k), (count, value, writer) in sorted(self.cpu.stale_log.items()):
+            who = "nobody since reset" if writer is None else fn(writer) if isinstance(writer, int) else writer
+            out.append(f"a{k} read at {fn(pc)}: {count} times, last value {value:#x}, left by {who}")
+        if clear:
+            self.cpu.stale_log.clear()
+        return out
 
     # -- where an access came from -------------------------------------
 
