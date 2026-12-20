@@ -704,7 +704,10 @@ static uint16_t pa_backoff(struct cedar_phy *phy, int lowest)
         { 9, 14, 8 }, { 19, 10, 18 }, { 25, 7, 24 }, { 33, 6, 32 },
         { 45, 5, 44 }, { 57, 2, 56 }, { 69, 1, 68 },
     };
-    int diff = lowest - phy->max_power;
+    /* The shortfall is kept in eight bits, so it wraps at 256.  With
+     * real targets (13 to 19.5 dBm) it cannot get that far; the wrap
+     * only shows with nonsensical ones. */
+    int diff = (uint8_t)(lowest - phy->max_power);
     unsigned pa_nibble = 0, reduction = 92;
 
     for (unsigned i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
@@ -746,8 +749,9 @@ static uint16_t pick_floor_level(struct cedar_phy *phy,
 
 /*
  * Set the TX power ceiling and recompute everything that depends on
- * it.  Most likely the routine behind the public phy_set_most_tpw; on
- * a channel change it is reached through the channel-14 filter.
+ * it.  This is the body of the public phy_set_most_tpw
+ * (cedar_phy_set_most_tpw); on a channel change it is reached through
+ * the channel-14 filter.
  *
  * power: ceiling in 0.25 dBm, signed.  The ceiling actually achieved
  * is kept in effective_max_power for reporting.

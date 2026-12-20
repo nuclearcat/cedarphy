@@ -493,7 +493,7 @@ void cedar_hw_freq_switch_on(struct cedar_phy *phy)
  * dropped (hardware that clears the request itself).  Two reads per
  * pass, exactly as the reference does; no timeout.
  */
-static void wait_sequence_done(void)
+void cedar_synth_wait_sequence_done(void)
 {
     for (;;) {
         if (cedar_reg_get_field(CEDAR_REG_SEQ_CTRL, CEDAR_SEQ_DONE) == 1)
@@ -520,7 +520,7 @@ static void lock_loop(uint8_t code)
 
         cedar_reg_set_field(CEDAR_REG_SEQ_CTRL, CEDAR_SEQ_START, 1);
         cedar_hal_delay_us(SEQ_SETTLE_US);
-        wait_sequence_done();
+        cedar_synth_wait_sequence_done();
         cedar_reg_set_field(CEDAR_REG_SEQ_CTRL, CEDAR_SEQ_START, 0);
         cedar_hal_delay_us(PLL_SETTLE_US);
         dir = cedar_synth_cap_correct(code, true, NULL);

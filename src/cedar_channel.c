@@ -178,24 +178,6 @@ void cedar_rom91_set_txcap_reg(uint8_t *values, uint8_t channel)
 /* ------------------------------------------------------------------ */
 
 /*
- * RX sensitivity: DELIBERATELY NOT IMPLEMENTED.
- *
- * The reference applies an "RX sensitivity" adjustment here when a CCA
- * threshold correction is non-zero.  Only the sensitivity procedure
- * itself ever sets that correction, and nothing in the target firmware
- * calls it, so the procedure is unreachable and has not been
- * specified (spec/rx_gain.md "RX sensitivity", spec/channel_change.md
- * 7.1 step 4).  The correction is 0 within spec/state.md "Value
- * ranges".  This stub marks where the call would be.
- */
-static void rx_sensitivity_unspecified(struct cedar_phy *phy,
-                                       int8_t correction)
-{
-    (void)phy;
-    (void)correction;
-}
-
-/*
  * Tell the receiver what noise floor to assume.
  *
  * noise: in 0.25 dBm.  The noise floor is the reference from which
@@ -221,8 +203,11 @@ void cedar_rom33_set_noise_floor(struct cedar_phy *phy, int16_t noise)
     /* A second, separate update, as in the reference. */
     cedar_reg_set_field(CEDAR_REG_NOISE_FLOOR, CEDAR_NOISE_FLOOR_USE_SW, 1);
 
+    /* The sensitivity thresholds are distances above the noise floor,
+     * so a requested sensitivity has to be applied again whenever the
+     * floor moves. */
     if (phy->cca_correction != 0)
-        rx_sensitivity_unspecified(phy, phy->cca_correction);
+        cedar_set_rx_sense(phy, phy->cca_correction);
 }
 
 /* ------------------------------------------------------------------ */
