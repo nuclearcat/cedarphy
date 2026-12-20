@@ -23,7 +23,7 @@
 #include "fake_hal.h"
 
 #define MAX_CALLS 16384
-#define MAX_REGS  256
+#define MAX_REGS  1024
 
 #define REG_FSW 0x3ff4e0c4u
 #define REG_MRD 0x3ff4e0c0u
@@ -42,6 +42,7 @@ static unsigned fsw_done_after;
 static unsigned fsw_reads_since_start;
 static uint32_t timer_now, timer_step;
 static char last_print[256];
+static int compare_result;
 
 static void record(enum fake_op op, uint32_t a0, uint32_t a1, uint32_t a2,
                    uint32_t a3, uint32_t a4, uint32_t a5)
@@ -73,6 +74,7 @@ void fake_reset(void)
     timer_now = 0;
     timer_step = 0;
     last_print[0] = 0;
+    compare_result = 0;
 }
 
 size_t fake_count(void)
@@ -373,12 +375,176 @@ void cedar_hal_rom55_pbus_set_dco(uint16_t *words)
 }
 
 /* ------------------------------------------------------------------ */
-/* Hooks for the unspecified calibrations: recorded, and each sets the */
-/* flag its comment in cedar_hooks.h says it sets.                     */
+/* ROM routines of the baseband init, modelled step by step as         */
+/* spec/init_baseband.md section 8 and spec/init_entry.md 4.3 give     */
+/* them.  They address registers through the 0x6001xxxx view with      */
+/* plain loads; the fake keeps that view as cells of its own.          */
 /* ------------------------------------------------------------------ */
+
+static void raw_field(uint32_t addr, unsigned msb, unsigned lsb, uint32_t v)
+{
+    uint32_t mask = (msb - lsb == 31 ? 0xffffffffu
+                                     : ((1u << (msb - lsb + 1)) - 1u)) << lsb;
+
+    cedar_hal_reg_write(addr, (cedar_hal_reg_read_raw(addr) & ~mask)
+                              | ((v << lsb) & mask));
+}
+
+void cedar_hal_rom30_noise_floor_auto_set(void)
+{
+    record(OP_ROM, 30, 0, 0, 0, 0, 0);
+    raw_field(0x6001c018u, 23, 23, 1);
+    raw_field(0x6001c018u, 28, 28, 1);
+    raw_field(0x6001d044u, 0, 0, 1);
+    raw_field(0x6001d050u, 0, 0, 1);
+}
+
+void cedar_hal_rom62_phy_freq_correct(bool en, int16_t offset)
+{
+    int k = (2 * offset) / 5;
+
+    record(OP_ROM, 62, en, (uint32_t)offset, 0, 0, 0);
+    if (!en) {
+        raw_field(0x6001d030u, 9, 0, 0);
+        raw_field(0x600050f0u, 8, 0, 0);
+        raw_field(0x600050d0u, 30, 30, 1);
+        raw_field(0x6001c850u, 14, 9, 31);
+        raw_field(0x6001c850u, 8, 0, 0);
+        raw_field(0x6001cc98u, 9, 0, 0);
+        return;
+    }
+    raw_field(0x6001d030u, 9, 0, 250);
+    raw_field(0x600050f0u, 8, 0, 250);
+    raw_field(0x600050d0u, 30, 30, 0);
+    raw_field(0x600050c4u, 19, 0, 1000000);
+    cedar_hal_reg_write(0x600050c8u,
+                        (cedar_hal_reg_read_raw(0x600050c8u) & 0xfff00000u)
+                        | (uint32_t)(1000000 + k));
+    raw_field(0x6001c850u, 14, 9, k > 100 ? 2 : k < -100 ? 61 : 31);
+    raw_field(0x6001c850u, 8, 0, (uint32_t)k & 0x1ffu);
+    raw_field(0x6001cc98u, 9, 0, (uint32_t)k & 0x3ffu);
+}
+
+void cedar_hal_rom63_set_rf_freq_offset(uint8_t xtal_sel, uint16_t freq_mhz,
+                                        int16_t offset)
+{
+    uint8_t d[3];
+
+    record(OP_ROM, 63, xtal_sel, freq_mhz, (uint32_t)offset, 0, 0);
+    cedar_rom56_rfpll_reset();
+    cedar_rom60_rfpll_set_freq(freq_mhz, xtal_sel, offset, d);
+    /* entry 58 */
+    cedar_hal_i2c_write(0x63, 0, 0, 7);
+    cedar_hal_i2c_write(0x63, 0, 3, d[0]);
+    cedar_hal_i2c_write(0x63, 0, 4, d[1]);
+    cedar_hal_i2c_write(0x63, 0, 5, d[2]);
+    cedar_hal_i2c_write(0x63, 0, 0, 23);
+    cedar_rom57_restart_cal();
+    cedar_rom59_wait_rfpll_cal_end();
+}
+
+void cedar_hal_rom_table_install(void)
+{
+    record(OP_ROM, FAKE_ROM_TABLE_INSTALL, 0, 0, 0, 0, 0);
+}
+
+/* ------------------------------------------------------------------ */
+/* Hooks for the unspecified calibrations.  Each is recorded with the  */
+/* number of the flag bit it stands for, and sets the flag its comment */
+/* in cedar_hooks.h says it sets.  The ones that are always called     */
+/* record in a[1] whether the flag was clear, i.e. whether a real one  */
+/* would have worked.                                                  */
+/* ------------------------------------------------------------------ */
+
+void fake_set_compare_result(int n)
+{
+    compare_result = n;
+}
+
+static void hook_self_gated(struct cedar_phy *phy, unsigned bit, uint32_t arg)
+{
+    bool ran = !(phy->cal.done_flags & (1u << bit));
+
+    record(OP_HOOK, bit, ran, arg, 0, 0, 0);
+    phy->cal.done_flags |= 1u << bit;
+}
 
 void cedar_hook_synth_calibrate_all(struct cedar_phy *phy)
 {
     record(OP_HOOK, 4, 0, 0, 0, 0, 0);
     phy->cal.done_flags |= 1u << 4;
+}
+
+void cedar_hook_rc_filter_measure(struct cedar_phy *phy)
+{
+    record(OP_HOOK, 23, 0, 0, 0, 0, 0);
+    phy->cal.done_flags |= 1u << 23;
+}
+
+void cedar_hook_tx_dc_cal(struct cedar_phy *phy)
+{
+    (void)phy;
+    record(OP_HOOK, 19, 0, 0, 0, 0, 0);
+}
+
+void cedar_hook_tx_cap_tune(struct cedar_phy *phy)
+{
+    hook_self_gated(phy, 18, 0);
+}
+
+void cedar_hook_supply_temp_ref(struct cedar_phy *phy, int arg)
+{
+    hook_self_gated(phy, 22, (uint32_t)arg);
+}
+
+void cedar_hook_tx_iq_cal(struct cedar_phy *phy)
+{
+    hook_self_gated(phy, 14, 0);
+}
+
+void cedar_hook_tx_power_cal(struct cedar_phy *phy, int arg)
+{
+    record(OP_HOOK, 20, 0, (uint32_t)arg, 0, 0, 0);
+    phy->cal.done_flags |= 1u << 20;
+}
+
+void cedar_hook_bt_tx_dc_cal(struct cedar_phy *phy)
+{
+    record(OP_HOOK, 12, 0, 0, 0, 0, 0);
+    phy->cal.done_flags |= 1u << 12;
+}
+
+void cedar_hook_bt_tx_iq_cal(struct cedar_phy *phy)
+{
+    record(OP_HOOK, 11, 0, 0, 0, 0, 0);
+    phy->cal.done_flags |= 1u << 11;
+}
+
+void cedar_hook_bt_tx_power_cal(struct cedar_phy *phy)
+{
+    hook_self_gated(phy, 15, 0);
+}
+
+void cedar_hook_rx_dc_cal(struct cedar_phy *phy, bool bt, const uint8_t *rf,
+                          uint8_t n_total, const uint16_t *codes,
+                          uint8_t n_rf)
+{
+    record(OP_HOOK, bt ? 8 : 17, rf[n_rf - 1], n_total, codes[n_total - 1],
+           n_rf, 0);
+    if (!bt)
+        phy->cal.done_flags |= 1u << 10;
+}
+
+int cedar_hook_cal_compare(struct cedar_phy *phy, const uint8_t *ref)
+{
+    (void)phy;
+    record(OP_HOOK, FAKE_HOOK_COMPARE, ref[0], 0, 0, 0, 0);
+    return compare_result;
+}
+
+void cedar_hook_cal_export(struct cedar_phy *phy, uint8_t *cal_data)
+{
+    (void)phy;
+    (void)cal_data;
+    record(OP_HOOK, FAKE_HOOK_EXPORT, 0, 0, 0, 0, 0);
 }

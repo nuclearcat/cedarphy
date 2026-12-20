@@ -7,7 +7,7 @@ O       ?= .out
 STRICT  := -std=c11 -Wall -Wextra -Werror -pedantic
 SAN     := -fsanitize=undefined,address -fno-sanitize-recover=all -g
 SRC     := $(wildcard ../src/*.c)
-TESTS   := test_channel test_runtime test_tracking test_init
+TESTS   := test_channel test_runtime test_tracking test_init test_init_bb
 
 TARGET  := $(wildcard ../target/esp32/*.c)
 

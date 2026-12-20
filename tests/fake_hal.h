@@ -42,4 +42,13 @@ void fake_set_timer(uint32_t start, uint32_t step);
 /* FSW shows "done" only from the n-th read after "start" was set. */
 void fake_set_fsw_done_after(unsigned n_reads);
 
+/* OP_HOOK calls carry the flag bit of the calibration in a[0]; the
+ * two that have none use these.  OP_ROM calls carry the ROM-table
+ * entry number, or this for the table install. */
+#define FAKE_HOOK_COMPARE      100
+#define FAKE_HOOK_EXPORT       101
+#define FAKE_ROM_TABLE_INSTALL 255
+/* What the comparison hook returns. */
+void fake_set_compare_result(int n);
+
 #endif /* FAKE_HAL_H */
