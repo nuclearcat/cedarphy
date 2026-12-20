@@ -483,18 +483,20 @@ static const int16_t pa_table_gain[PA_TABLE_LEN] = {
  * Table gain of the PA code currently in use, the reference against
  * which a change is measured.
  *
- * A code that is not in the table gives 0.  The reference library
- * leaves the value uninitialised in that case, so what it does is not
- * determined by its code; and the case is reachable: lowering the
- * power ceiling below the lowest level produces codes such as 0x5e
- * that the table does not list.  0 is what the specification fixes.
+ * For a code that is not in the table the reference library has no
+ * value of its own: its variable is never assigned and holds what the
+ * caller happened to leave in a register.  The case is reachable:
+ * lowering the power ceiling below the lowest level produces codes
+ * such as 0x5e that the table does not list.  What the register holds
+ * depends on the path the call came by, so each caller says what the
+ * reference is on its path (off_table).
  */
-static int pa_reference_gain(uint16_t pa_code)
+static int pa_reference_gain(uint16_t pa_code, int16_t off_table)
 {
     for (unsigned i = 0; i < PA_TABLE_LEN; i++)
         if (pa_table_code[i] == pa_code)
             return pa_table_gain[i];
-    return 0;
+    return off_table;
 }
 
 /*
@@ -508,13 +510,17 @@ static int pa_reference_gain(uint16_t pa_code)
  * left alone (the same PA serves both radios).  Returns the gain
  * actually obtained, same unit and reference as the request.
  *
+ * off_table: the reference gain to assume when the PA code passed in
+ * is not a table code (see pa_reference_gain).
+ *
  * The reference has a further branch for a baseband gain of 0x30 with
  * 2 dB extra; its condition can never be true, so it is left out.
  */
 int16_t cedar_tx_analog_gain_select(int16_t request, uint16_t *pa_code,
-                                    uint16_t *bb_gain, bool wifi_mode)
+                                    uint16_t *bb_gain, bool wifi_mode,
+                                    int16_t off_table)
 {
-    int ref = pa_reference_gain(*pa_code);
+    int ref = pa_reference_gain(*pa_code, off_table);
     unsigned j = PA_LAST_SELECTABLE;
 
     for (unsigned i = 0; i < PA_TABLE_LEN; i++) {
@@ -573,9 +579,12 @@ static uint32_t pack_gains(const int8_t dg[4])
  * the lowest level plus a margin; whatever it does not provide is
  * left to the digital gains, clamped to their range.
  *
+ * off_table: the reference gain for a current PA code that is not a
+ * table code; it differs by caller (cedar_tx_analog_gain_select).
+ *
  * spec/tx_power.md section 7.
  */
-void cedar_tx_apply_gain_table(struct cedar_phy *phy)
+void cedar_tx_apply_gain_table(struct cedar_phy *phy, int16_t off_table)
 {
     int base = phy->cal.track_power - phy->cal.track_atten;
     int16_t request = (int16_t)(base + phy->slot_gain[LOWEST_LEVEL]
@@ -586,7 +595,8 @@ void cedar_tx_apply_gain_table(struct cedar_phy *phy)
     uint16_t pa_code = phy->cur_pa_code;
     uint16_t bb_gain = phy->cur_bb_gain;
     int16_t adjusted = cedar_tx_analog_gain_select(request, &pa_code,
-                                                   &bb_gain, true);
+                                                   &bb_gain, true,
+                                                   off_table);
     /* The remainder and the sums are signed 16-bit in the reference. */
     int16_t delta = (int16_t)(uint16_t)(unsigned)(base - adjusted);
     int8_t dg[CEDAR_NUM_SLOTS];
@@ -674,7 +684,14 @@ int cedar_tx_digital_gain(struct cedar_phy *phy, int8_t channel)
         apply_limits(phy, channel, t, g);
 
     cedar_tx_slot_select_normal(phy);
-    cedar_tx_apply_gain_table(phy);
+    /* On this path the reference library's stand-in for the gain of a
+     * PA code outside the table is the floor level, left over from
+     * the level computation above.  Such a code only arises together
+     * with floor level 5, so the gains come out as if the code were
+     * 0x6f (table gain 5).  (The reference's value could be disturbed
+     * by an interrupt, or with "long range" set by the firmware's
+     * register read; neither is reproduced.) */
+    cedar_tx_apply_gain_table(phy, phy->floor_level);
     return 0;
 }
 

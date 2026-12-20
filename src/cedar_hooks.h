@@ -8,9 +8,11 @@
  * routine; a host test supplies stubs.  The portable code attaches no
  * behaviour to a hook beyond what its comment states.
  *
- * Four of them are implemented here as well: the synthesiser
- * calibration, the RC filter measurement, and the comparison and the
- * export of the results.  For those the hook remains as a build-time
+ * Some of them are implemented here as well: the synthesiser
+ * calibration, the RC filter measurement, the comparison and the
+ * export of the results, the TX capacitor tuning, the supply and
+ * temperature reference and the TX power calibration.  For those the
+ * hook remains as a build-time
  * alternative, one macro each, so that a hybrid build can hand any one
  * of them back to the original while the others stay:
  *
@@ -19,8 +21,12 @@
  *                           cedar_hook_rc_filter_measure
  *   CEDAR_USE_HOOK_CAL_COMPARE  the comparison through cedar_hook_cal_compare
  *   CEDAR_USE_HOOK_CAL_EXPORT   the export through cedar_hook_cal_export
+ *   CEDAR_USE_HOOK_TX_CAP       step B4 through cedar_hook_tx_cap_tune
+ *   CEDAR_USE_HOOK_SUPPLY_REF   step B5 through cedar_hook_supply_temp_ref
+ *   CEDAR_USE_HOOK_TX_POWER     step B6's calibration through
+ *                               cedar_hook_tx_power_cal
  *
- * With none defined all four run in this code.  The cedar_cal_run_...
+ * With none defined all of these run in this code.  The cedar_cal_run_...
  * macros at the end of this file are what the init sequence calls.
  *
  * Each hook's comment names the step of spec/init_overview.md section
@@ -114,6 +120,24 @@ void cedar_hook_cal_export(struct cedar_phy *phy, uint8_t *cal_data);
 #define cedar_cal_run_export(phy, k)     cedar_hook_cal_export(phy, k)
 #else
 #define cedar_cal_run_export(phy, k)     cedar_cal_data_export(phy, k)
+#endif
+
+#ifdef CEDAR_USE_HOOK_TX_CAP
+#define cedar_cal_run_tx_cap(phy)        cedar_hook_tx_cap_tune(phy)
+#else
+#define cedar_cal_run_tx_cap(phy)        cedar_tx_cap_tune(phy)
+#endif
+
+#ifdef CEDAR_USE_HOOK_SUPPLY_REF
+#define cedar_cal_run_supply_ref(phy)    cedar_hook_supply_temp_ref(phy, 0)
+#else
+#define cedar_cal_run_supply_ref(phy)    cedar_supply_temp_ref(phy)
+#endif
+
+#ifdef CEDAR_USE_HOOK_TX_POWER
+#define cedar_cal_run_tx_power(phy)      cedar_hook_tx_power_cal(phy, 1)
+#else
+#define cedar_cal_run_tx_power(phy)      cedar_tx_power_calibrate(phy, 1)
 #endif
 
 #endif /* CEDAR_HOOKS_H */

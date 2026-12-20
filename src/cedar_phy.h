@@ -185,6 +185,15 @@ struct cedar_cal {
                                                total of the same steps
                                                as track_power; who reads
                                                it is not known */
+    uint8_t  cal_temp_code;                 /* temperature sensor code
+                                               when the supply was
+                                               measured */
+    int8_t   supply_corr;                   /* how far the supply was
+                                               below nominal, 0.25 dB,
+                                               0 or negative.  Recorded
+                                               only: nothing applies it */
+    uint16_t supply_reading;                /* the supply as the mean
+                                               ADC code, 3379 nominal */
 };
 
 /* The frequency memory holds a calibrated record for every channel;
@@ -352,6 +361,12 @@ struct cedar_phy {
     uint8_t  tx_corner_40;                  /* 195 at 40 MHz.  Only a
                                                routine nothing is known
                                                to call changes them */
+    uint8_t  tone_atten_start;              /* test tone attenuation at
+                                               which the next search of
+                                               a TX calibration starts,
+                                               0.25 dB; each search
+                                               leaves it near where it
+                                               ended */
     uint8_t  bias_value;                    /* register 0 of the bias
                                                block: 38, or 42 after a
                                                failed synthesiser probe */
@@ -470,14 +485,15 @@ void cedar_tx_slot_select_fixed(void);
 void cedar_tx_gain_mem_write(struct cedar_phy *phy, uint16_t pa_code,
                              uint16_t bb_gain);
 int16_t cedar_tx_analog_gain_select(int16_t request, uint16_t *pa_code,
-                                    uint16_t *bb_gain, bool wifi_mode);
+                                    uint16_t *bb_gain, bool wifi_mode,
+                                    int16_t off_table);
 void cedar_rom13_write_gain_mem(uint32_t word_a, uint32_t word_b,
                                 uint8_t addr);
 uint8_t cedar_rom67_txbbgain_to_index(uint16_t bb_gain);
 
 /* Split the slot gains into analogue and digital gain and write both
  * (spec/tx_power.md section 7). */
-void cedar_tx_apply_gain_table(struct cedar_phy *phy);
+void cedar_tx_apply_gain_table(struct cedar_phy *phy, int16_t off_table);
 /* Park transmitter and receiver while gains change, and release them
  * (spec/tx_power.md section 7, "TX/RX force off"). */
 void cedar_txrx_park(void);
@@ -625,6 +641,28 @@ void cedar_synth_rx_cap_write(uint8_t level);
 uint8_t cedar_synth_bt_rx_cap_byte(uint8_t reg);
 void cedar_rc_filter_measure(struct cedar_phy *phy);
 void cedar_rc_filter_codes(struct cedar_phy *phy, uint8_t raw);
+
+/* TX calibrations with the test tone and the power detector
+ * (spec/cal_tx_power.md): the shared helpers, then the tuning of the
+ * output network, the supply and temperature reference, and the power
+ * calibration. */
+void cedar_txcal_mode_on(struct cedar_phy *phy, uint8_t pa_flag);
+void cedar_rom73_txcal_work_mode(void);
+int16_t cedar_rom76_get_fm_sar_dout(int16_t *sig, int16_t *ref);
+int16_t cedar_rom95_meas_tone_pwr_db(struct cedar_phy *phy, int8_t atten);
+void cedar_rom97_rfcal_pwrctrl(uint8_t tone, const uint8_t *target,
+                               uint8_t n, uint8_t base, int8_t *out,
+                               uint16_t offset, int8_t start, bool print);
+void cedar_rom92_rfcal_txcap(uint8_t tone, uint8_t atten, bool print,
+                             uint8_t *out);
+void cedar_tx_cap_tune(struct cedar_phy *phy);
+uint16_t cedar_rom102_phy_get_vdd33(void);
+void cedar_supply_temp_ref(struct cedar_phy *phy);
+void cedar_tx_power_calibrate(struct cedar_phy *phy, uint8_t opt);
+void cedar_tx_power_cal_channel(struct cedar_phy *phy, uint8_t channel,
+                                uint8_t opt);
+void cedar_tx_power_gain_choice(struct cedar_phy *phy);
+int16_t cedar_tx_power_backoff_search(struct cedar_phy *phy, bool *linear);
 
 /* Baseband half (spec/init_baseband.md): steps B1..B16, the RX gain
  * tables, the register init; ROM-table entries 71 and 105. */

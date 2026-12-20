@@ -77,6 +77,9 @@ void cedar_cal_block_load(struct cedar_cal *cal, const uint8_t *blk)
     cal->track_power2 = (int8_t)blk[CAL_TRACK_POWER2];
     cal->cal_pa_code = get16(blk + CAL_ANALOG_GAIN);
     cal->cal_bb_gain = get16(blk + CAL_ANALOG_GAIN + 2);
+    cal->cal_temp_code = blk[CAL_TEMP_CODE];
+    cal->supply_corr = (int8_t)blk[CAL_SUPPLY_CORR];
+    cal->supply_reading = get16(blk + CAL_SUPPLY_READING);
 }
 
 void cedar_cal_block_store(const struct cedar_cal *cal, uint8_t *blk)
@@ -127,4 +130,7 @@ void cedar_cal_block_store(const struct cedar_cal *cal, uint8_t *blk)
     blk[CAL_TRACK_POWER2] = (uint8_t)cal->track_power2;
     put16(blk + CAL_ANALOG_GAIN, cal->cal_pa_code);
     put16(blk + CAL_ANALOG_GAIN + 2, cal->cal_bb_gain);
+    blk[CAL_TEMP_CODE] = cal->cal_temp_code;
+    blk[CAL_SUPPLY_CORR] = (uint8_t)cal->supply_corr;
+    put16(blk + CAL_SUPPLY_READING, cal->supply_reading);
 }

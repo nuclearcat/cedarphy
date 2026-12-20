@@ -230,6 +230,8 @@
  * completed yet". */
 #define CEDAR_REG_PWDET_STATUS  (CEDAR_BASE_SEQ + 0x050u)
 #define CEDAR_PWDET_CONTINUOUS    0, 0
+#define CEDAR_PWDET_START         1, 1    /* 0 then 1 starts one
+                                            conversion */
 #define CEDAR_PWDET_STATE         26, 24
 #define CEDAR_PWDET_PENDING       31, 31
 /* Bit 0: a 0-to-1 edge appears to request one measurement during a

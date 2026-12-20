@@ -127,6 +127,29 @@ void cedar_hal_rom55_pbus_set_dco(uint16_t *words);
  * so on), and entry 58, which writes the divider bytes over I2C.
  */
 void cedar_hal_rom58_write_rfpll_sdm(uint8_t *divider);
+
+/*
+ * The baseband test tone and the detector readings built on it, as far
+ * as the ROM serves them.
+ *
+ * Entry 17 (rom_start_tx_tone_step): set up both tone generators; for
+ * each an enable, a frequency step and an attenuation in 0.25 dB.
+ * Entry 19 (rom_stop_tx_tone): switch one tone off; 1 is the first.
+ * Entry 52 (rom_pbus_xpd_rx_on): force the receive chain words on,
+ * with the given baseband setting, and clear the transmit words.
+ * Entry 77 (rom_txtone_linear_pwr): four detector conversions (each
+ * through entry 76 of the table), summed in 16 bits; the ratio of
+ * signal to reference times 1024, or the mean sample when asked.
+ * Entry 94 (rom_get_power_db): one conversion (entry 76); the offset
+ * plus the logarithmic ratio of signal to reference, 1/16 dB.
+ */
+void cedar_hal_rom17_start_tx_tone_step(bool en1, int16_t step1,
+                                        uint8_t att1, bool en2,
+                                        int16_t step2, uint8_t att2);
+void cedar_hal_rom19_stop_tx_tone(int which);
+void cedar_hal_rom52_pbus_xpd_rx_on(uint16_t bb);
+int16_t cedar_hal_rom77_txtone_linear_pwr(bool mean);
+int16_t cedar_hal_rom94_get_power_db(uint16_t offset);
 void cedar_hal_rom30_noise_floor_auto_set(void);
 void cedar_hal_rom62_phy_freq_correct(bool en, int16_t offset);
 void cedar_hal_rom63_set_rf_freq_offset(uint8_t xtal_sel, uint16_t freq_mhz,
@@ -165,5 +188,10 @@ void cedar_hal_printf(const char *fmt, ...);
  * firmware without such a function writes 3 (on) or 0 to
  * SENS_SAR_MEAS_WAIT2_REG [19:18] instead. */
 void cedar_hal_set_xpd_sar(bool on);
+
+/* The firmware's temperature sensor read (temprature_sens_read of the
+ * RTC support library).  The code is expected in 0..255; the whole
+ * result is handed on. */
+uint32_t cedar_hal_temp_sens_read(void);
 
 #endif /* CEDAR_HAL_H */

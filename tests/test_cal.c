@@ -510,7 +510,8 @@ static void test_export(void)
     phy.cal.filter_cap[2] = 19;
     phy.cal.tx_cap[11] = 7;
     phy.cal_image[137] = 0x74;          /* bytes without a field */
-    phy.cal_image[195] = 0x99;
+    phy.cal_image[187] = 0x99;
+    phy.cal.supply_reading = 0x0d33;
     for (unsigned i = 0; i < 34; i++)
         phy.rf_dc[i] = 0x11000000u + i;
     for (unsigned i = 0; i < 4; i++)
@@ -535,7 +536,9 @@ static void test_export(void)
     CHECK_EQ(k[1036 + 86], 19);
     CHECK_EQ(k[1036 + 75], 7);
     CHECK_EQ(k[1036 + 137], 0x74);
-    CHECK_EQ(k[1036 + 195], 0x99);
+    CHECK_EQ(k[1036 + 187], 0x99);
+    CHECK_EQ(k[1036 + 194], 0x33);
+    CHECK_EQ(k[1036 + 195], 0x0d);
     CHECK_EQ(get32(k + 1232), 0x11000000);
     CHECK_EQ(get32(k + 1232 + 4 * 33), 0x11000021);
     CHECK_EQ(get32(k + 1368), 0x22000000);

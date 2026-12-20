@@ -57,6 +57,8 @@
 /* Register 0 of the bias block, unless the synthesiser probe at init
  * selects the other setting. */
 #define DEFAULT_BIAS_VALUE        38
+/* 15 dB below the tone generator's full scale. */
+#define DEFAULT_TONE_ATTEN_START  60
 /* Transmit filter corners, 9.5 and 19.5 MHz. */
 #define DEFAULT_TX_CORNER_20      95
 #define DEFAULT_TX_CORNER_40      195
@@ -108,6 +110,7 @@ void cedar_phy_reset(struct cedar_phy *phy)
     phy->rx_top_rf_gain = DEFAULT_RX_TOP_RF_GAIN;
     phy->synth_track_enabled = 1;
     phy->bias_value = DEFAULT_BIAS_VALUE;
+    phy->tone_atten_start = DEFAULT_TONE_ATTEN_START;
     phy->tx_corner_20 = DEFAULT_TX_CORNER_20;
     phy->tx_corner_40 = DEFAULT_TX_CORNER_40;
     phy->bt_pa_code = DEFAULT_BT_PA_CODE;
