@@ -551,12 +551,11 @@ static void measure_and_correct(struct cedar_phy *phy, bool apply,
     phy->track_last_step = (int8_t)step;
     phy->cal.track_power2 =
         (int8_t)(uint8_t)(unsigned)(phy->cal.track_power2 + step);
-    /* SPEC-GAP: spec/cal_tx_power.md section 6, path C: for a PA code
-     * outside the table the reference library uses, from the tracking
-     * loop, whatever an unrelated earlier call left behind; the value
-     * is not determined.  0 is used.  The case does not arise in
-     * normal operation: the step that produces such a code also
-     * disables tracking. */
+    /* For a PA code outside the table the reference library uses,
+     * from the tracking loop, whatever an unrelated earlier call left
+     * behind; 0 is the rule here (spec/tx_power.md section 9.1, path
+     * C).  The case does not arise in normal operation: the step that
+     * produces such a code also disables tracking. */
     cedar_tx_apply_gain_table(phy, 0);
     if (print)
         cedar_hal_printf("pwctrl: corr %d, pa %x, bb %x, atten %d\n",

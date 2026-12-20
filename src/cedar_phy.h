@@ -194,6 +194,12 @@ struct cedar_cal {
                                                only: nothing applies it */
     uint16_t supply_reading;                /* the supply as the mean
                                                ADC code, 3379 nominal */
+    uint16_t loopback_iq;                   /* TX I/Q correction found
+                                               through the loopback
+                                               path, same format as
+                                               tx_iq.  Nothing here uses
+                                               it; it looks meant for
+                                               the RX I/Q calibration */
 };
 
 /* The frequency memory holds a calibrated record for every channel;
@@ -663,6 +669,21 @@ void cedar_tx_power_cal_channel(struct cedar_phy *phy, uint8_t channel,
                                 uint8_t opt);
 void cedar_tx_power_gain_choice(struct cedar_phy *phy);
 int16_t cedar_tx_power_backoff_search(struct cedar_phy *phy, bool *linear);
+
+/* TX DC and TX I/Q calibration, Wi-Fi and Bluetooth
+ * (spec/cal_tx_dc_iq.md). */
+uint16_t cedar_rom68_index_to_txbbgain(uint8_t index);
+void cedar_rom70_txdc_cal_v70(uint16_t *out);
+void cedar_tx_dc_calibrate(struct cedar_phy *phy);
+void cedar_bt_tx_dc_calibrate(struct cedar_phy *phy);
+void cedar_rom78_txiq_get_mis_pwr(uint8_t sel, uint8_t atten, int16_t step,
+                                  int16_t *p1, int16_t *p2, bool flag);
+void cedar_txiq_cover(uint8_t atten, int16_t step, int8_t *out, bool flag);
+void cedar_txiq_cal_one(struct cedar_phy *phy, uint16_t bb_gain,
+                        uint16_t *dc_row, uint16_t *out, uint8_t tone,
+                        uint8_t atten, uint8_t mode);
+void cedar_tx_iq_calibrate(struct cedar_phy *phy);
+void cedar_bt_tx_iq_calibrate(struct cedar_phy *phy);
 
 /* Baseband half (spec/init_baseband.md): steps B1..B16, the RX gain
  * tables, the register init; ROM-table entries 71 and 105. */

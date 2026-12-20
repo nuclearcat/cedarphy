@@ -7,6 +7,12 @@
  * through the map, and calibration routines that work on those
  * variables only.  Expected behaviour is that of spec/hybrid_link.md
  * "Entry points taken over in M3", parts (a), (b), (d) and (e).
+ *
+ * Built three ways: every calibration that has a hook routed to the
+ * stand-in; only the transmitter calibrations routed; and the default,
+ * in which the stand-in is left with the two calibrations this code
+ * does not have (RX DC, Bluetooth TX power) and ours run against a
+ * model of the radio.
  */
 #include <stdio.h>
 #include <string.h>
@@ -15,6 +21,16 @@
 #include "cedar_shim.h"
 #include "cedar_wrap_stats.h"
 #include "fake_hal.h"
+#include "radio_model.h"
+
+/* The transmitter calibrations run either all behind their hooks (the
+ * stand-in shim below plays them) or all in our code, against the
+ * radio model.  The Makefile builds both. */
+#ifdef CEDAR_USE_HOOK_TX_DC
+#define TX_HOOKED 1
+#else
+#define TX_HOOKED 0
+#endif
 
 int __wrap_register_chipv7_phy(const uint8_t *init_data, uint8_t *cal_data,
                                int cal_mode);
@@ -51,6 +67,7 @@ static struct {
     uint8_t ref_temp, temp2;
     uint8_t pwdet_offset[2];
     uint8_t last_noise[2];
+    uint8_t att0;               /* search start of the TX calibrations */
 } orig;
 
 static struct cedar_orig_map the_map;
@@ -70,6 +87,7 @@ const struct cedar_orig_map *cedar_shim_orig_map(void)
     the_map.temp_code_at_init = &orig.temp2;
     the_map.pwdet_offset = orig.pwdet_offset;
     the_map.last_noise_meas = orig.last_noise;
+    the_map.tone_atten_start = &orig.att0;
     return &the_map;
 }
 
@@ -97,6 +115,7 @@ static struct {
     int arg;                    /* the argument, where there is one */
     uint8_t initialised, keep_off, reentry;
     uint32_t flags;             /* the original's flags word on entry */
+    uint8_t tx_cap0, att0;      /* two of its variables on entry */
 } shim_log[MAX_SHIM];
 static int n_shim;
 static int compare_count;
@@ -116,6 +135,8 @@ static void shim_called(int id, int arg)
         shim_log[n_shim].keep_off = orig.keep_off;
         shim_log[n_shim].reentry = orig.reentry;
         shim_log[n_shim].flags = orig_flags();
+        shim_log[n_shim].tx_cap0 = orig.cal[64];
+        shim_log[n_shim].att0 = orig.att0;
     }
     n_shim++;
     if (id == nest_close_in) {
@@ -236,6 +257,12 @@ static void power_on(void)
     orig.cur_gain[0] = 0x5f;            /* link-time values */
     orig.cur_gain[2] = 0x20;
     orig.cur_gain[3] = 0x01;
+    orig.att0 = 60;
+    if (!TX_HOOKED) {
+        radio_model_install();
+        radio_model_typical(16 * 30);
+        fake_set_temp_sens(120);
+    }
     n_shim = 0;
     compare_count = 0;
     tx_cap_result = 0;
@@ -249,6 +276,12 @@ static void make_cal_data(uint32_t flags)
 {
     memset(init_data, 0, sizeof(init_data));
     init_data[0] = 3;
+    if (!TX_HOOKED) {
+        /* power targets for our calibration, 19.5 down to 13 dBm */
+        static const uint8_t targets[6] = { 78, 76, 72, 66, 60, 52 };
+
+        memcpy(init_data + 44, targets, 6);
+    }
     memset(cal_data, 0, sizeof(cal_data));
     cal_data[1036] = (uint8_t)flags;
     cal_data[1037] = (uint8_t)(flags >> 8);
@@ -302,9 +335,16 @@ static void test_stats_names(void)
 /* (a), (b), (d): init from stored data */
 static void test_init_none(void)
 {
+#if TX_HOOKED
     static const int want[4] = {
         S_TX_CAP, S_SUPPLY, S_TX_IQ, S_BT_POWER
     };
+    const int n_want = 4;
+#else
+    /* ours test their flags themselves; one is left to the original */
+    static const int want[1] = { S_BT_POWER };
+    const int n_want = 1;
+#endif
 
     power_on();
     make_cal_data(FLAGS_STORED);
@@ -318,20 +358,20 @@ static void test_init_none(void)
     CHECK_EQ(ADDED(nested_calls), 0);
     CHECK_EQ(cedar_wrap_stats()->last_init_mode, 1);
     CHECK_EQ(cedar_wrap_stats()->last_init_result, 0);
-    CHECK_EQ(hooks_added(), 4);
-    CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_TX_CAP_TUNE]), 1);
-    CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_SUPPLY_TEMP_REF]), 1);
-    CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_TX_IQ_CAL]), 1);
+    CHECK_EQ(hooks_added(), (unsigned)n_want);
+    CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_TX_CAP_TUNE]), TX_HOOKED);
+    CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_SUPPLY_TEMP_REF]), TX_HOOKED);
+    CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_TX_IQ_CAL]), TX_HOOKED);
     CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_BT_TX_POWER_CAL]), 1);
     CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_SYNTH_CALIBRATE_ALL]), 0);
 
     /* only the four routines that are always called.  (The table
      * install goes through the hardware layer, which here is the
      * fake's and does not forward to the shim.) */
-    CHECK_EQ(n_shim, 4);
+    CHECK_EQ(n_shim, n_want);
     CHECK_EQ(fake_at(1)->op, OP_ROM);
     CHECK_EQ(fake_at(1)->a[0], FAKE_ROM_TABLE_INSTALL);
-    for (int i = 0; i < 4 && i < n_shim; i++) {
+    for (int i = 0; i < n_want && i < n_shim; i++) {
         CHECK_EQ(shim_log[i].id, want[i]);
         /* (b): the two bytes are 1 whenever the original runs */
         CHECK_EQ(shim_log[i].initialised, 1);
@@ -341,8 +381,11 @@ static void test_init_none(void)
     /* (d) step 1: the original sees our flags word, here as it is
      * after step B1 (stored word, volatile bits cleared, bits 3, 13
      * and 16 set again) */
-    CHECK_EQ(shim_log[0].flags, 0x00dffd18);
-    CHECK_EQ(shim_log[1].arg, 0);
+    CHECK_EQ(shim_log[0].flags & 0x00dffd18u, 0x00dffd18u);
+    if (TX_HOOKED) {
+        CHECK_EQ(shim_log[0].flags, 0x00dffd18);
+        CHECK_EQ(shim_log[1].arg, 0);
+    }
     /* no critical section around init */
     CHECK_EQ(fake_at(0)->op, OP_READ_RAW);
 
@@ -481,6 +524,8 @@ static void test_wake_close(void)
 #endif
 #define N_HOOKED (SYNTH_HOOKED + RC_HOOKED + COMPARE_HOOKED + EXPORT_HOOKED)
 
+#if TX_HOOKED
+
 /* (d), (f): a calibrating init; every calibration that is not ours
  * runs in the original, on the original's variables, and finds there
  * what ours produced before it */
@@ -612,6 +657,96 @@ static void test_init_full(void)
     CHECK_EQ(orig_flags(), FLAGS_STORED | 0x00200000);
 }
 
+#else /* !TX_HOOKED */
+
+/* (d), (f) with every calibration we have running here: the two the
+ * original still does find our results in its variables, and what it
+ * produces ends up in the stored data beside ours */
+static void test_init_full(void)
+{
+    static uint8_t first[1904];
+
+    power_on();
+    make_cal_data(FLAGS_STORED);
+    stats_mark();
+    /* the stored block has no transmitter results: "store this" */
+    CHECK_EQ(__wrap_register_chipv7_phy(init_data, cal_data, 2), 1);
+
+    CHECK_EQ(ADDED(init_calls), 1);
+    CHECK_EQ(cedar_wrap_stats()->last_init_result, 1);
+    CHECK_EQ(hooks_added(), 3);
+    for (unsigned i = 0; i < CEDAR_HOOK_COUNT; i++)
+        CHECK_EQ(ADDED(hook_calls[i]),
+                 i == CEDAR_HOOK_RX_DC_CAL ? 2
+                 : i == CEDAR_HOOK_BT_TX_POWER_CAL ? 1 : 0);
+    CHECK_EQ(n_shim, 3);
+    CHECK_EQ(shim_log[0].id, S_BT_POWER);
+    CHECK_EQ(shim_log[1].id, S_RX_DC);
+    CHECK_EQ(shim_log[2].id, S_RX_DC);
+    for (int i = 0; i < 3 && i < n_shim; i++) {
+        CHECK_EQ(shim_log[i].initialised, 1);
+        CHECK_EQ(shim_log[i].keep_off, 1);
+        CHECK_EQ(shim_log[i].reentry, 0);
+    }
+    /* the first routine of the original that runs finds the flags of
+     * everything ours did before it (bits 4, 23, 19, 18, 22, 20, 14,
+     * 12, 11), the results, and the search start our power
+     * calibration left */
+    CHECK_EQ(shim_log[0].flags & 0x00dc5810u, 0x00dc5810u);
+    CHECK_EQ(shim_log[0].tx_cap0, 9);
+    CHECK_EQ(shim_log[0].att0, (uint8_t)(orig.cal[96 + 12 + 5] + 43));
+    CHECK_EQ(shim_log[1].arg, 0x10000 | 0x54 << 8 | 9);
+    CHECK_EQ(shim_log[2].arg, 0x50 << 8 | 9);
+
+    /* in the original's variables afterwards: ours and its own */
+    CHECK_EQ(orig_flags(), FLAGS_STORED);
+    CHECK_EQ(orig.cal[64], 9);
+    CHECK_EQ(orig.cal[65], 5);
+    CHECK_EQ(orig.cal[66], 2);
+    CHECK_EQ(orig.cal[84], 38);                 /* RC code 0 */
+    CHECK_EQ(orig.cal[90], 78);
+    CHECK_EQ(orig.cal[192], 120);               /* temperature code */
+    CHECK_EQ(orig.cal[194] | orig.cal[195] << 8, 3300);
+    CHECK_EQ(orig.cal[12] | orig.cal[13] << 8,
+             orig.cal[12] | (orig.cal[13] & 1) << 8);
+    CHECK_EQ((orig.cal[12] | orig.cal[13] << 8) > 0xe0, 1);
+    CHECK_EQ(orig.cur_gain[0], orig.cal[188]);
+    CHECK_EQ(orig.cur_gain[2], 0x20);
+    CHECK_EQ(orig.cur_gain[3], 0x01);
+    CHECK_EQ(orig.rf_dc[4 * 30], 0x77);
+    CHECK_EQ(orig.cal[81], 11);
+    CHECK_EQ(orig.initialised, 0);
+    CHECK_EQ(orig.keep_off, 0);
+    CHECK_EQ(orig.reentry, 1);
+    /* the stored data: stamped, with both sides' results */
+    CHECK_EQ(cedar_cal_data_check(true, cal_data, init_data), 0);
+    CHECK_EQ(cal_data[1036 + 2], 0xdf);
+    CHECK_EQ(cal_data[1036 + 64], 9);
+    CHECK_EQ(cal_data[1232 + 4 * 30], 0x77);
+    CHECK_EQ(memcmp(cal_data + 1036, orig.cal, 196), 0);
+    memcpy(first, cal_data, sizeof(first));
+
+    /* the next boot recalibrates on the same radio: nothing moved
+     * enough to store */
+    power_on();
+    memcpy(cal_data, first, sizeof(first));
+    stats_mark();
+    CHECK_EQ(__wrap_register_chipv7_phy(init_data, cal_data, 0), 0);
+    CHECK_EQ(cedar_wrap_stats()->last_init_result, 0);
+    CHECK_EQ(hooks_added(), 3);
+    CHECK_EQ(n_shim, 3);
+    CHECK_EQ(orig.cal[64], 9);
+    CHECK_EQ(orig_flags(), FLAGS_STORED | 0x00200000);
+
+    /* and on a radio whose PA has lost 3 dB: store */
+    power_on();
+    memcpy(cal_data, first, sizeof(first));
+    det.top16 -= 16 * 3;
+    CHECK_EQ(__wrap_register_chipv7_phy(init_data, cal_data, 0), 1);
+}
+
+#endif /* TX_HOOKED */
+
 /* (e) rule 3: one of the three entered from inside a hook runs on the
  * state as it is and touches nothing else; rules 1 and 2: an M1
  * wrapper entered there cannot disturb the init */
@@ -619,14 +754,14 @@ static void test_nesting(void)
 {
     power_on();
     make_cal_data(FLAGS_STORED);
-    nest_close_in = S_TX_CAP;
+    nest_close_in = TX_HOOKED ? S_TX_CAP : S_BT_POWER;
     stats_mark();
     CHECK_EQ(__wrap_register_chipv7_phy(init_data, cal_data, 1), 0);
     /* the nested close is counted as nested, not as a close */
     CHECK_EQ(ADDED(init_calls), 1);
     CHECK_EQ(ADDED(nested_calls), 1);
     CHECK_EQ(ADDED(close_calls), 0);
-    CHECK_EQ(hooks_added(), 4);
+    CHECK_EQ(hooks_added(), TX_HOOKED ? 4 : 1);
     CHECK_EQ(cedar_wrap_stats()->last_init_mode, 1);
     CHECK_EQ(cedar_wrap_stats()->last_init_result, 0);
     /* only the entry point's own critical section, no wrapper's */
@@ -634,7 +769,7 @@ static void test_nesting(void)
     /* nothing was written back by the nested wrapper */
     CHECK_EQ(nest_flags_after, 0x00dffd18 | 0x40000);
     /* and the init went on to its normal end */
-    CHECK_EQ(n_shim, 4);
+    CHECK_EQ(n_shim, TX_HOOKED ? 4 : 1);
     CHECK_EQ(orig_flags(), FLAGS_STORED);
     CHECK_EQ(orig.reentry, 1);
     CHECK_EQ(orig.initialised, 0);

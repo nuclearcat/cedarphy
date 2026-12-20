@@ -66,6 +66,7 @@ extern cedar_rom_entry *g_phyFuns;
 
 /* Entry numbers used here, with the ROM's public names. */
 enum {
+    ROM_LOOPBACK_MODE_EN      = 10,  /* rom_loopback_mode_en */
     ROM_GET_DATA_SAT          = 11,  /* rom_get_data_sat */
     ROM_START_TX_TONE_STEP    = 17,  /* rom_start_tx_tone_step */
     ROM_STOP_TX_TONE          = 19,  /* rom_stop_tx_tone */
@@ -85,7 +86,10 @@ enum {
     ROM_SET_CHANNEL_FREQ      = 61,  /* rom_set_channel_freq */
     ROM_PHY_FREQ_CORRECT      = 62,  /* rom_phy_freq_correct */
     ROM_SET_RF_FREQ_OFFSET    = 63,  /* rom_set_rf_freq_offset */
+    ROM_TXDC_CAL_INIT         = 69,  /* rom_txdc_cal_init */
+    ROM_TXIQ_SET_REG          = 74,  /* rom_txiq_set_reg */
     ROM_TXTONE_LINEAR_PWR     = 77,  /* rom_txtone_linear_pwr */
+    ROM_ABS_TEMP              = 80,  /* rom_abs_temp */
     ROM_GET_POWER_DB          = 94,  /* rom_get_power_db */
     ROM_TARGET_POWER_BACKOFF  = 99,  /* rom_target_power_add_backoff */
 };
@@ -104,7 +108,11 @@ typedef void (*rom17_fn)(bool, int16_t, uint8_t, bool, int16_t, uint8_t);
 typedef void (*rom19_fn)(int);
 typedef void (*rom52_fn)(uint16_t);
 typedef void (*rom55_fn)(uint16_t *);
+typedef void (*rom10_fn)(bool);
+typedef void (*rom69_fn)(uint16_t *, uint16_t, uint16_t, bool);
+typedef int8_t (*rom74_fn)(int8_t, bool);
 typedef int16_t (*rom77_fn)(bool);
+typedef int32_t (*rom80_fn)(int32_t);
 typedef int16_t (*rom94_fn)(uint16_t);
 typedef void (*rom58_fn)(uint8_t *);
 typedef uint16_t (*rom61_fn)(int8_t, uint8_t, int16_t);
@@ -254,6 +262,29 @@ void cedar_hal_rom17_start_tx_tone_step(bool en1, int16_t step1,
 void cedar_hal_rom19_stop_tx_tone(int which)
 {
     ROM_ENTRY(rom19_fn, ROM_STOP_TX_TONE)(which);
+}
+
+/* What the TX DC and TX IQ calibrations take from the ROM.  69 runs
+ * its searches through entry 70 of the table. */
+void cedar_hal_rom10_loopback_mode_en(bool en)
+{
+    ROM_ENTRY(rom10_fn, ROM_LOOPBACK_MODE_EN)(en);
+}
+
+void cedar_hal_rom69_txdc_cal_init(uint16_t *table, uint16_t pa,
+                                   uint16_t bb, bool flag)
+{
+    ROM_ENTRY(rom69_fn, ROM_TXDC_CAL_INIT)(table, pa, bb, flag);
+}
+
+int8_t cedar_hal_rom74_txiq_set_reg(int8_t value, bool gain)
+{
+    return ROM_ENTRY(rom74_fn, ROM_TXIQ_SET_REG)(value, gain);
+}
+
+int32_t cedar_hal_rom80_abs_temp(int32_t value)
+{
+    return ROM_ENTRY(rom80_fn, ROM_ABS_TEMP)(value);
 }
 
 int16_t cedar_hal_rom77_txtone_linear_pwr(bool mean)

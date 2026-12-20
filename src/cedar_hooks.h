@@ -11,7 +11,8 @@
  * Some of them are implemented here as well: the synthesiser
  * calibration, the RC filter measurement, the comparison and the
  * export of the results, the TX capacitor tuning, the supply and
- * temperature reference and the TX power calibration.  For those the
+ * temperature reference, the TX power calibration, and the TX DC and
+ * TX IQ calibrations of both radios.  For those the
  * hook remains as a build-time
  * alternative, one macro each, so that a hybrid build can hand any one
  * of them back to the original while the others stay:
@@ -25,6 +26,11 @@
  *   CEDAR_USE_HOOK_SUPPLY_REF   step B5 through cedar_hook_supply_temp_ref
  *   CEDAR_USE_HOOK_TX_POWER     step B6's calibration through
  *                               cedar_hook_tx_power_cal
+ *   CEDAR_USE_HOOK_TX_DC        step B3 through cedar_hook_tx_dc_cal
+ *   CEDAR_USE_HOOK_TX_IQ        step B7 through cedar_hook_tx_iq_cal
+ *   CEDAR_USE_HOOK_BT_TX_DC     the first calibration of step B10
+ *                               through cedar_hook_bt_tx_dc_cal
+ *   CEDAR_USE_HOOK_BT_TX_IQ     the second through cedar_hook_bt_tx_iq_cal
  *
  * With none defined all of these run in this code.  The cedar_cal_run_...
  * macros at the end of this file are what the init sequence calls.
@@ -138,6 +144,30 @@ void cedar_hook_cal_export(struct cedar_phy *phy, uint8_t *cal_data);
 #define cedar_cal_run_tx_power(phy)      cedar_hook_tx_power_cal(phy, 1)
 #else
 #define cedar_cal_run_tx_power(phy)      cedar_tx_power_calibrate(phy, 1)
+#endif
+
+#ifdef CEDAR_USE_HOOK_TX_DC
+#define cedar_cal_run_tx_dc(phy)         cedar_hook_tx_dc_cal(phy)
+#else
+#define cedar_cal_run_tx_dc(phy)         cedar_tx_dc_calibrate(phy)
+#endif
+
+#ifdef CEDAR_USE_HOOK_TX_IQ
+#define cedar_cal_run_tx_iq(phy)         cedar_hook_tx_iq_cal(phy)
+#else
+#define cedar_cal_run_tx_iq(phy)         cedar_tx_iq_calibrate(phy)
+#endif
+
+#ifdef CEDAR_USE_HOOK_BT_TX_DC
+#define cedar_cal_run_bt_tx_dc(phy)      cedar_hook_bt_tx_dc_cal(phy)
+#else
+#define cedar_cal_run_bt_tx_dc(phy)      cedar_bt_tx_dc_calibrate(phy)
+#endif
+
+#ifdef CEDAR_USE_HOOK_BT_TX_IQ
+#define cedar_cal_run_bt_tx_iq(phy)      cedar_hook_bt_tx_iq_cal(phy)
+#else
+#define cedar_cal_run_bt_tx_iq(phy)      cedar_bt_tx_iq_calibrate(phy)
 #endif
 
 #endif /* CEDAR_HOOKS_H */

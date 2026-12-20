@@ -261,9 +261,11 @@ void cedar_rx_gain_init(struct cedar_phy *phy, uint16_t freq_mhz,
                         phy->cal.rx_gain_max & 0x7fu);
     cedar_reg_set_field(CEDAR_REG_RX_GAIN_BT, CEDAR_RX_GAIN_MAX_BT,
                         phy->cal.rx_gain_max_bt & 0x7fu);
-    /* Four enables of unknown meaning in a front-end register. */
-    cedar_reg_set_field(CEDAR_REG_FE2_DC, 11, 11, 1);
-    cedar_reg_set_field(CEDAR_REG_FE2_DC, 12, 12, 1);
+    /* Four enables in a front-end register.  The first two belong to
+     * the TX I/Q correction (on, and taken from the gain memory entry
+     * in use); what the other two are is not known. */
+    cedar_reg_set_field(CEDAR_REG_FE2_DC, CEDAR_TXIQ_ENABLE, 1);
+    cedar_reg_set_field(CEDAR_REG_FE2_DC, CEDAR_TXIQ_FROM_GAIN_MEM, 1);
     cedar_reg_set_field(CEDAR_REG_FE2_DC, 27, 27, 1);
     cedar_reg_set_field(CEDAR_REG_FE2_DC, 28, 28, 1);
 }
