@@ -441,7 +441,8 @@ int cedar_register_chipv7_phy(struct cedar_phy *phy, const uint8_t *init_data,
 
     (void)cedar_hal_i2c_read(CEDAR_I2C_DIVIDER, CEDAR_I2C_DIVIDER_HOST, 0);
 
-    /* The temperature the power and frequency tracking refer to. */
+    /* The temperature the power and frequency tracking refer to, and
+     * the starting point of the Bluetooth side's own tracking. */
     phy->ref_temp_code = cedar_temp_read();
     phy->temp_code_at_init = phy->ref_temp_code;
 

@@ -356,9 +356,14 @@ struct cedar_phy {
                                                this code does not use,
                                                so that they survive a
                                                round trip */
-    uint8_t  temp_code_at_init;             /* a second copy of
-                                               ref_temp_code; its reader
-                                               is not known */
+    uint8_t  temp_code_at_init;             /* temperature code at which
+                                               the Bluetooth TX power
+                                               correction was last
+                                               recomputed; init starts it
+                                               at ref_temp_code.  Only
+                                               Bluetooth tracking, which
+                                               is not part of this code,
+                                               reads and moves it */
     uint16_t bt_pa_code;                    /* Bluetooth PA code the
                                                level ladder is built
                                                from; initially 0x7a */

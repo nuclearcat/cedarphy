@@ -296,14 +296,9 @@ void cedar_init_bb_half(struct cedar_phy *phy)
      * there for a path on which this half runs again later. */
     if (!phy->reentry || !phy->initialised) {
         cedar_tx_gain_mem_write(phy, phy->cur_pa_code, phy->cur_bb_gain);
-        /* SPEC-GAP: spec/init_baseband.md section 1, step B9, calls the
-         * procedure of spec/tx_power.md section 6 "with argument 0",
-         * but that section defines its two forms ("normal", "fixed")
-         * without an argument, so which form 0 selects is not stated.
-         * The fixed form is used here: the note in tx_power.md 6 says
-         * the 802.11b registers, which only the fixed form writes,
-         * keep their value "from init".  Both forms are eight plain
-         * writes, so the access count does not tell them apart. */
+        /* The fixed form: slot 7 for every 802.11b rate.  The first
+         * channel change replaces it with the rate-dependent form for
+         * the other rates; the 802.11b registers keep this value. */
         cedar_tx_slot_select_fixed();
         bt_tx_init(phy);
     }

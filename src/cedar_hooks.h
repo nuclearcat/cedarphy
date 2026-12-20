@@ -29,9 +29,9 @@ void cedar_hook_synth_calibrate_all(struct cedar_phy *phy);
 void cedar_hook_rc_filter_measure(struct cedar_phy *phy);
 
 /* Step B3, flag bit 19: TX DC calibration for the five baseband gain
- * settings into cal.tx_dc (ROM-table entry 69 with the table, the
- * current PA code and baseband gain).  Called only while the flag is
- * clear; the caller sets the flag. */
+ * settings into cal.tx_dc (ROM-table entry 69 with four arguments:
+ * the table, the current PA code, the current baseband gain, and 0).
+ * Called only while the flag is clear; the caller sets the flag. */
 void cedar_hook_tx_dc_cal(struct cedar_phy *phy);
 
 /* Steps B4, B5, B7; flag bits 18, 22, 14: TX capacitor tuning, supply
