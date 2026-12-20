@@ -50,6 +50,10 @@ int rtc_get_xtal(void);
  * component supplies it and counts references, because the
  * application's ADC driver shares the same power control. */
 void set_xpd_sar(bool en);
+/* The temperature sensor read of the RTC support library (the
+ * spelling is the library's).  The sensor code is 8 bits; the original
+ * uses the whole result register, hence the 32-bit result here. */
+uint32_t temprature_sens_read(void);
 
 /* The ROM function table: 106 function pointers, indexed by entry
  * number (spec/rom_table.md).  ROM code cannot be patched, so its PHY
@@ -63,6 +67,8 @@ extern cedar_rom_entry *g_phyFuns;
 /* Entry numbers used here, with the ROM's public names. */
 enum {
     ROM_GET_DATA_SAT          = 11,  /* rom_get_data_sat */
+    ROM_START_TX_TONE_STEP    = 17,  /* rom_start_tx_tone_step */
+    ROM_STOP_TX_TONE          = 19,  /* rom_stop_tx_tone */
     ROM_SPUR_WRITE_ONE_TONE   = 24,  /* rom_spur_reg_write_one_tone */
     ROM_NOISE_FLOOR_AUTO_SET  = 30,  /* rom_noise_floor_auto_set */
     ROM_I2C_READ              = 38,  /* rom_i2c_readReg */
@@ -72,12 +78,15 @@ enum {
     ROM_PBUS_RD               = 47,  /* rom_pbus_rd */
     ROM_PBUS_WORKMODE         = 49,  /* rom_pbus_workmode */
     ROM_PBUS_XPD_RX_OFF       = 51,  /* rom_pbus_xpd_rx_off */
+    ROM_PBUS_XPD_RX_ON        = 52,  /* rom_pbus_xpd_rx_on */
     ROM_PBUS_XPD_TX_OFF       = 53,  /* rom_pbus_xpd_tx_off */
     ROM_PBUS_SET_DCO          = 55,  /* rom_pbus_set_dco */
     ROM_WRITE_RFPLL_SDM       = 58,  /* rom_write_rfpll_sdm */
     ROM_SET_CHANNEL_FREQ      = 61,  /* rom_set_channel_freq */
     ROM_PHY_FREQ_CORRECT      = 62,  /* rom_phy_freq_correct */
     ROM_SET_RF_FREQ_OFFSET    = 63,  /* rom_set_rf_freq_offset */
+    ROM_TXTONE_LINEAR_PWR     = 77,  /* rom_txtone_linear_pwr */
+    ROM_GET_POWER_DB          = 94,  /* rom_get_power_db */
     ROM_TARGET_POWER_BACKOFF  = 99,  /* rom_target_power_add_backoff */
 };
 
@@ -91,7 +100,12 @@ typedef void (*rom42_fn)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t,
                          uint8_t);
 typedef void (*rom_void_fn)(void);            /* 30, 49, 51, 53 */
 typedef uint16_t (*rom47_fn)(uint8_t, uint8_t);
+typedef void (*rom17_fn)(bool, int16_t, uint8_t, bool, int16_t, uint8_t);
+typedef void (*rom19_fn)(int);
+typedef void (*rom52_fn)(uint16_t);
 typedef void (*rom55_fn)(uint16_t *);
+typedef int16_t (*rom77_fn)(bool);
+typedef int16_t (*rom94_fn)(uint16_t);
 typedef void (*rom58_fn)(uint8_t *);
 typedef uint16_t (*rom61_fn)(int8_t, uint8_t, int16_t);
 typedef void (*rom62_fn)(bool, int16_t);
@@ -222,6 +236,36 @@ void cedar_hal_rom53_pbus_xpd_tx_off(void)
     ROM_ENTRY(rom_void_fn, ROM_PBUS_XPD_TX_OFF)();
 }
 
+void cedar_hal_rom52_pbus_xpd_rx_on(uint16_t bb)
+{
+    ROM_ENTRY(rom52_fn, ROM_PBUS_XPD_RX_ON)(bb);
+}
+
+/* The test tone and the detector readings the ROM serves.  77 and 94
+ * make their conversions through entry 76 of the table. */
+void cedar_hal_rom17_start_tx_tone_step(bool en1, int16_t step1,
+                                        uint8_t att1, bool en2,
+                                        int16_t step2, uint8_t att2)
+{
+    ROM_ENTRY(rom17_fn, ROM_START_TX_TONE_STEP)(en1, step1, att1, en2,
+                                                step2, att2);
+}
+
+void cedar_hal_rom19_stop_tx_tone(int which)
+{
+    ROM_ENTRY(rom19_fn, ROM_STOP_TX_TONE)(which);
+}
+
+int16_t cedar_hal_rom77_txtone_linear_pwr(bool mean)
+{
+    return ROM_ENTRY(rom77_fn, ROM_TXTONE_LINEAR_PWR)(mean);
+}
+
+int16_t cedar_hal_rom94_get_power_db(uint16_t offset)
+{
+    return ROM_ENTRY(rom94_fn, ROM_GET_POWER_DB)(offset);
+}
+
 void cedar_hal_rom55_pbus_set_dco(uint16_t *words)
 {
     ROM_ENTRY(rom55_fn, ROM_PBUS_SET_DCO)(words);
@@ -312,4 +356,9 @@ void cedar_hal_printf(const char *fmt, ...)
 void cedar_hal_set_xpd_sar(bool on)
 {
     set_xpd_sar(on);
+}
+
+uint32_t cedar_hal_temp_sens_read(void)
+{
+    return temprature_sens_read();
 }
