@@ -151,9 +151,15 @@ Run from the repository root. Each step reads the previous step's output.
      (the run-time cases ask for nothing);
    - cases can pass buffers and compare them after the run, together
      with what the model holds (registers, frequency memory, gain
-     memory, I2C registers). The initialisation cases `init_full`,
-     `init_none`, `init_partial`, `wakeup` and `close_rf` are defined
-     this way but have no implementation to compare yet. `--self` runs
+     memory, I2C registers). The initialisation cases are defined
+     this way: `init_none` and its variants, `init_again`,
+     `init_badsum`, `wakeup`, `wakeup_closed`, `wakeup_foff` and
+     `close_rf` compare the implementation; `init_full` and
+     `init_partial` calibrate and have none yet. The calibrations the
+     implementation leaves out are hooks (`src/cedar_hooks.h`); the
+     harness defines them, records every call and fails a case in
+     which a hook runs that should not. `init_badsum` compares up to
+     the first calibration. `--self` runs
      the original on both sides, on two machines, which checks the
      harness; `--perturb ADDR:MASK:VALUE` forces register bits on the
      second machine only and must produce a difference:
@@ -162,8 +168,9 @@ Run from the repository root. Each step reads the previous step's output.
          analysis/emu/compare.py --self --seeds 1 \
              --perturb 0x3ff4e04c:0xc0000000:0xc0000000 init_full
 
-     How to attach an implementation to such a case is described at
-     the top of `compare.py`.
+     The cases, how our side of them is put together (which ROM-table
+     entries are ours, how hooks are handled) and the stop at the first
+     calibration are described at the top of `compare.py`.
 
 Interactive inspection uses the same ELF: `xtensa-esp32-elf-gdb
 build/ref/esp32/libphy.elf` with `info functions`, `ptype /o struct

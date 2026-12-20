@@ -21,44 +21,81 @@ what the case names; the run-time cases use none.
 
 Initialisation cases
 --------------------
-The cases init_full, init_none, init_partial, wakeup and close_rf
-describe the initialisation entry points. They start from the state
-after boot instead of a random one, pass buffers (the Buf argument
-type: ESP-IDF's default init data, a zeroed or a previously exported
-calibration structure), and besides traces, result and variables they
-compare the buffers marked as outputs and what the model holds after
-the run: registers, frequency memory, gain memory, I2C registers.
+The cases named init_*, wakeup* and close_rf describe the
+initialisation entry points (spec/init_overview.md, spec/init_entry.md).
+They start from the state after boot instead of a random one, pass
+buffers (the Buf argument type: ESP-IDF's default init data or a
+variant of it, a zeroed or a previously exported calibration
+structure), and besides traces, result and variables they compare the
+buffers marked as outputs and what the model holds after the run:
+registers, frequency memory, gain memory, I2C registers. The variables
+compared are the whole .data and .bss of the reference ELF, so a
+variable init writes that the hybrid map does not carry shows up.
 
-src/ has no initialisation yet, so these cases have no function of
-ours (None in the table) and can only be run with --self, which puts
-the original on both sides, on two independent machines:
+  init_none         valid stored structure (from a full calibration by
+                    the original, same seed), mode none
+  init_none_filled  the same with the unused bytes of the saved block's
+                    image set to seed-derived values and the checksum redone
+  init_none_foff    init data with a forced frequency offset
+  init_none_x26     init data that selects the 26 MHz crystal
+  init_none_opts    Wi-Fi-disabled option and "Wi-Fi channels only" set
+  init_again        a second call after a complete one (the wake path)
+  init_badsum       stored structure with a bad checksum, up to the
+                    first calibration (see "Hooks")
+  wakeup, wakeup_closed, wakeup_foff
+                    phy_wakeup_init after init / after phy_close_rf /
+                    with a forced frequency offset
+  close_rf          phy_close_rf after init
+  init_full, init_partial
+                    calibrate: no implementation, --self only
+
+--self puts the original on both sides, on two independent machines;
+--perturb forces register bits on the second machine only and shows
+that a difference is noticed:
 
   compare.py --self --seeds 3 init_full
   compare.py --self --perturb 0x3ff48844:0xff:0x40 init_full   (must differ)
 
---perturb forces register bits on the second machine only; it shows
-that a difference is noticed.
+How our side of an initialisation case is put together:
 
-To compare an initialisation of ours later:
+1. A Buf argument is passed as a pointer to a host copy of the same
+   bytes. State goes in through cedar_hybrid_import and comes back
+   through cedar_hybrid_export, the run-time and tracking exports and
+   cedar_hybrid_export_init.
+2. The HAL functions for kept ROM entries (11, 24, 30, 47, 49, 51, 53,
+   55, 61, 62, 63, 99) run that entry of the ROM in the interpreter of
+   the second machine, against the same register model. With the "i2c"
+   model option the I2C functions go through ROM entries 38, 40, 41, 42.
+3. The original's install routine is run on the second machine before
+   the call, because the kept ROM entries are reached through the
+   table. Then the slots of OURS_IN_TABLE (37, 39, 43, 46, 48, 56, 57,
+   59) and slot 60 are pointed at our functions, so that ROM code
+   calling a replaced entry reaches ours: ROM entry 63 calls our 56,
+   60, 57, 59 and the ROM's 58; the I2C accessors end in our 37 and 39;
+   the parallel bus helpers in our 43 and 46. If any code of the
+   original is still entered on our side the case fails and says which
+   entry it was. cedar_hal_rom_table_install() itself only records the
+   table pointer in the state.
+4. Run-time cases ("random" state) are left as they were: there the
+   replaced entries ROM code reaches are the original's.
 
-1. In the case's row put the name of our function in place of None
-   and set "takes state first" as for the other cases. A Buf argument
-   is passed to it as a pointer to a host copy of the same bytes.
-2. Add to HAL whatever the new code needs from the hardware layer.
-   With the "i2c" model option the I2C functions of the HAL already go
-   through ROM-table entries 38, 40, 41 and 42 of the machine, as on
-   the target (spec/hybrid_link.md), so the original's low-level I2C
-   routines run on both sides.
-3. Decide how our side gets and returns state. Ours.run() does
-   reset, import, call, export through the hybrid map, which fits an
-   entry point that starts from the original's variables. If init of
-   ours owns variables the map does not cover, extend the map (the
-   spec side does that) or list the address ranges that cannot match
-   in the case's "ignore" field, with the reason.
-4. The original installs its ROM-table replacements inside
-   register_chipv7_phy. For our side they are installed on the second
-   machine before the call ("boot" state), because the HAL reaches the
-   kept ROM entries through the table.
+Hooks
+-----
+src/cedar_hooks.h declares the calibrations the implementation does not
+have. The harness defines every hook: it records the call (name,
+number of accesses made so far) and returns. The hooks of
+HOOKS_RETURN_AT_ONCE are called by init whatever the flags are and
+must do nothing when their flag is set; any other hook called in a
+case fails it ("hooks called that should not run"), because with valid
+stored data in mode none nothing is calibrated. CEDAR_HOOK_LOG=1 prints
+the calls.
+
+A case with a "stop" (init_badsum) is compared up to the first
+calibration: the original is stopped when it calls the given address,
+ours is abandoned (longjmp out of the entry point) when it calls the
+given hook, and traces, variables, buffers and model state at that
+point must be equal. If ours never reaches the hook, or reaches
+another one first, the case fails.
 """
 
 import argparse
@@ -99,10 +136,46 @@ HAL = [  # name, result type, argument types
     ("rtc_get_xtal", ct.c_int, []),
     ("log", None, [ct.c_char_p]),
     ("set_xpd_sar", None, [ct.c_bool]),
+    # kept ROM entries the initialisation uses (spec/init_defaults.md 3, spec/init_baseband.md 8)
+    ("rom47_pbus_rd", ct.c_uint16, [ct.c_uint8, ct.c_uint8]),
+    ("rom49_pbus_workmode", None, []),
+    ("rom51_pbus_xpd_rx_off", None, []),
+    ("rom53_pbus_xpd_tx_off", None, []),
+    ("rom55_pbus_set_dco", None, [ct.POINTER(ct.c_uint16)]),
+    ("rom30_noise_floor_auto_set", None, []),
+    ("rom62_phy_freq_correct", None, [ct.c_bool, ct.c_int16]),
+    ("rom63_set_rf_freq_offset", None, [ct.c_uint8, ct.c_uint16, ct.c_int16]),
+    ("rom_table_install", None, []),
 ]
+# Replaced ROM-table entries that ROM code reaches when our side calls a
+# kept entry (38, 40, 41, 42 end in 37 and 39; 47, 49, 51, 53, 55 in 43
+# and 46; 63 in 56, 60, 57, 59). For the initialisation cases these
+# slots of the second machine's table lead to our functions, as they
+# will in a standalone build, so no code of the original runs on our
+# side. entry -> (our function, takes state first, argument types, result)
+OURS_IN_TABLE = {
+    37: ("cedar_rom37_chip_i2c_read_reg", True, [ct.c_uint8] * 3, ct.c_uint8),
+    39: ("cedar_rom39_chip_i2c_write_reg", True, [ct.c_uint8] * 4, None),
+    43: ("cedar_rom43_pbus_force_mode", False, [ct.c_bool], None),
+    46: ("cedar_rom46_pbus_force_test", False, [ct.c_uint8, ct.c_uint8, ct.c_uint16], None),
+    48: ("cedar_rom48_pbus_debugmode", False, [], None),
+    56: ("cedar_rom56_rfpll_reset", False, [], None),
+    57: ("cedar_rom57_restart_cal", False, [], None),
+    59: ("cedar_rom59_wait_rfpll_cal_end", False, [], None),
+    # 60 writes three bytes through its last argument: handled in Ours
+}
+HOOK_BASE = 0x0E000000    # fake code addresses for those table slots
+LIB_TEXT = (0x40080000, 0x400E0000)   # where the reference ELF has its code
+
+# Hooks of src/cedar_hooks.h that the initialisation calls whatever the
+# flags are; with their flag set they must return at once, which is all
+# they do here. Any other hook means our side wanted a calibration.
+HOOKS_RETURN_AT_ONCE = ("cedar_hook_tx_cap_tune", "cedar_hook_supply_temp_ref",
+                        "cedar_hook_tx_iq_cal", "cedar_hook_bt_tx_power_cal")
+
 CTYPE_NAMES = {ct.c_uint32: "uint32_t", ct.c_uint8: "uint8_t", ct.c_int32: "int32_t", ct.c_int: "int",
                ct.c_uint16: "uint16_t", ct.c_int8: "int8_t", ct.c_int16: "int16_t", ct.c_bool: "_Bool",
-               ct.POINTER(ct.c_uint8): "uint8_t *", ct.c_char_p: "const char *", None: "void"}
+               ct.POINTER(ct.c_uint8): "uint8_t *", ct.POINTER(ct.c_uint16): "uint16_t *", ct.c_char_p: "const char *", None: "void"}
 
 
 def build():
@@ -120,10 +193,40 @@ def build():
     path = os.path.join(OUT, "hal_glue.c")
     with open(path, "w") as f:
         f.write("\n".join(glue) + "\n")
+    extra = []
+    hooks = hook_protos()
+    if hooks:
+        # Each hook reports its number to the harness. A non-zero answer
+        # abandons the entry point: the calibration the hook stands for
+        # is not implemented, so the run cannot go on meaningfully.
+        g = ["#include <setjmp.h>", '#include "cedar_hooks.h"', "int (*glue_hook)(int);",
+             "static jmp_buf glue_jmp;", "static int glue_armed;"]
+        for i, (rt, name, params) in enumerate(hooks):
+            g.append(f"{rt} {name}({params}) {{ if (glue_hook({i}) && glue_armed) longjmp(glue_jmp, 1);"
+                     f"{' return 0;' if rt != 'void' else ''} }}")
+        g.append("int glue_guarded_register(struct cedar_phy *phy, const uint8_t *init_data, uint8_t *cal_data,"
+                 " int mode, int *aborted) {\n    volatile int r = -1;\n    *aborted = 0;\n    glue_armed = 1;\n"
+                 "    if (setjmp(glue_jmp) == 0) r = cedar_register_chipv7_phy(phy, init_data, cal_data, mode);\n"
+                 "    else *aborted = 1;\n    glue_armed = 0;\n    return r;\n}")
+        extra.append(os.path.join(OUT, "hooks_glue.c"))
+        with open(extra[0], "w") as f:
+            f.write("\n".join(g) + "\n")
     lib = os.path.join(OUT, "libcedar.so")
     subprocess.run(["gcc", "-std=c11", "-O0", "-g", "-fPIC", "-shared", "-I", SRC, "-o", lib,
-                    path, *sorted(glob.glob(os.path.join(SRC, "*.c")))], check=True)
+                    path, *extra, *sorted(glob.glob(os.path.join(SRC, "*.c")))], check=True)
     return lib
+
+
+def hook_protos():
+    """(result type, name, parameters) of each hook src/cedar_hooks.h
+    declares: work the implementation leaves to somebody else."""
+    path = os.path.join(SRC, "cedar_hooks.h")
+    if not os.path.exists(path):
+        return []
+    with open(path) as f:
+        text = re.sub(r"/\*.*?\*/", "", f.read(), flags=re.S)
+    return [(m.group(1), m.group(2), " ".join(m.group(3).split()))
+            for m in re.finditer(r"\b(void|int)\s+(cedar_hook_\w+)\s*\(([^)]*)\)\s*;", text)]
 
 
 def orig_map_fields():
@@ -138,11 +241,19 @@ def orig_map_fields():
 class Ours:
     """The reimplementation, driven against a Machine's peripheral model."""
 
-    def __init__(self, lib_path, machine):
+    def __init__(self, lib_path, machine, table_ours=False, stop_hook=None):
+        """table_ours: route the table slots of OURS_IN_TABLE (and 60) of
+        this machine to our functions. stop_hook: name of the hook at
+        which the entry point is abandoned."""
         self.lib = ct.CDLL(lib_path)
         self.m = machine
         per, cpu = machine.per, machine.cpu
         self.keep = []
+        self.hook_log = []        # (hook name, accesses made before it)
+        self.aborted = False
+        self.orig_code_run = set()   # table entries / addresses of the original entered on our side
+        self.state_ref = None     # (bytearray, base) while run() is active
+        self.phy = ct.create_string_buffer(1 << 16)  # larger than the state struct
 
         def i2c_rd_mask(b, h, r, msb, lsb):
             return (per.i2c_read(b, h, r) >> lsb) & ((1 << (msb - lsb + 1)) - 1)
@@ -165,6 +276,19 @@ class Ours:
         def rom_entry(n, *a):
             table = machine.mem.read(machine.addr["g_phyFuns"], 4)
             return cpu.call(machine.mem.read(table + 4 * n, 4), *a)
+
+        def rom55(words):
+            machine.mem.load(SCRATCH, b"".join(words[i].to_bytes(2, "little") for i in range(4)))
+            rom_entry(55, SCRATCH)
+
+        def table_install():
+            # The table of this machine was installed before the call
+            # (module docstring, 4). What the install leaves in the
+            # state is the table pointer.
+            if self.state_ref:
+                state, base = self.state_ref
+                at = machine.addr["g_phyFuns"] - base
+                state[at:at + 4] = machine.mem.raw(machine.addr["g_phyFuns"], 4)
 
         if per.i2c_master:
             # as on the target: ROM-table entries 38, 40, 41, 42, which
@@ -195,13 +319,67 @@ class Ours:
             "rtc_get_xtal": lambda: 40,
             "log": lambda msg: None,
             "set_xpd_sar": set_xpd_sar,
+            "rom47_pbus_rd": lambda bus, word: rom_entry(47, bus, word) & 0xFFFF,
+            "rom49_pbus_workmode": lambda: rom_entry(49) and None,
+            "rom51_pbus_xpd_rx_off": lambda: rom_entry(51) and None,
+            "rom53_pbus_xpd_tx_off": lambda: rom_entry(53) and None,
+            "rom55_pbus_set_dco": rom55,
+            "rom30_noise_floor_auto_set": lambda: rom_entry(30) and None,
+            "rom62_phy_freq_correct": lambda en, off: rom_entry(62, en, off) and None,
+            "rom63_set_rf_freq_offset": lambda xtal, mhz, off: rom_entry(63, xtal, mhz, off) and None,
+            "rom_table_install": table_install,
         }
         for name, res, args in HAL:
             cb = ct.CFUNCTYPE(res, *args)(impl[name])
             self.keep.append(cb)
             ct.c_void_p.in_dll(self.lib, f"glue_{name}").value = ct.cast(cb, ct.c_void_p).value
 
-        self.phy = ct.create_string_buffer(1 << 16)  # larger than the state struct
+        hooks = hook_protos()
+        if hooks:
+            def on_hook(i):
+                name = hooks[i][1]
+                self.hook_log.append((name, len(per.trace)))
+                return 1 if name == stop_hook else 0
+            cb = ct.CFUNCTYPE(ct.c_int, ct.c_int)(on_hook)
+            self.keep.append(cb)
+            ct.c_void_p.in_dll(self.lib, "glue_hook").value = ct.cast(cb, ct.c_void_p).value
+        if table_ours:
+            self.route_table()
+
+    def route_table(self):
+        """Point the replaced table slots that ROM code calls at our
+        functions, and notice any code of the original that still runs."""
+        m, cpu, L = self.m, self.m.cpu, self.lib
+        table = m.mem.read(m.addr["g_phyFuns"], 4)
+        entry_of = {m.mem.read(table + 4 * n, 4): n for n in range(106)}
+
+        def bind(n, fn):
+            cpu.func_hooks[HOOK_BASE + 4 * n] = fn
+            m.mem.write(table + 4 * n, 4, HOOK_BASE + 4 * n)
+
+        def plain(name, takes_phy, argtypes, restype):
+            f = getattr(L, name)
+            f.restype = restype
+            f.argtypes = ([ct.c_void_p] if takes_phy else []) + argtypes
+
+            def call(cpu_, a):
+                args = [t(v).value for t, v in zip(argtypes, a)]
+                return f(*(([ct.addressof(self.phy)] if takes_phy else []) + args))
+            return call
+
+        for n, row in OURS_IN_TABLE.items():
+            bind(n, plain(*row))
+
+        def rom60(cpu_, a):
+            out = (ct.c_uint8 * 3)()
+            L.cedar_rom60_rfpll_set_freq(ct.c_uint32(a[0]), ct.c_uint8(a[1]), ct.c_int16(a[2]), out)
+            m.mem.load(a[3], bytes(out))
+        bind(60, rom60)
+
+        def on_call(target, depth):
+            if LIB_TEXT[0] <= target < LIB_TEXT[1] and target not in cpu.func_hooks:
+                self.orig_code_run.add(f"entry {entry_of[target]}" if target in entry_of else f"{target:#x}")
+        cpu.on_call = on_call
 
     def run(self, case, args, state, base, bufs=()):
         """state: bytearray copy of the original's variables, starting at
@@ -223,14 +401,25 @@ class Ours:
         fn = getattr(L, name)
         fn.restype = restype
         call_args = [t(a) for t, a in zip(argtypes, args)]
+        self.state_ref = (state, base)
         L.cedar_phy_reset(self.phy)
         L.cedar_hybrid_import(self.phy, ptrs)
-        result = fn(self.phy, *call_args) if takes_phy else fn(*call_args)
+        if name == "cedar_register_chipv7_phy" and hasattr(L, "glue_guarded_register"):
+            aborted = ct.c_int(0)
+            L.glue_guarded_register.restype = restype
+            result = L.glue_guarded_register(self.phy, *call_args, ct.byref(aborted))
+            self.aborted = bool(aborted.value)
+        else:
+            result = fn(self.phy, *call_args) if takes_phy else fn(*call_args)
         L.cedar_hybrid_export(self.phy, ptrs)
-        for extra in ("cedar_hybrid_export_runtime", "cedar_hybrid_export_tracking"):
+        extras = ["cedar_hybrid_export_runtime", "cedar_hybrid_export_tracking"]
+        if CASES[case].init:
+            extras.append("cedar_hybrid_export_init")
+        for extra in extras:
             if hasattr(L, extra):
                 getattr(L, extra)(self.phy, ptrs)
-        return result, [bytes(h) for h in host]
+        self.state_ref = None
+        return (None if self.aborted else result), [bytes(h) for h in host]
 
 
 class Buf:
@@ -244,21 +433,68 @@ class Buf:
 
 _stored_cal = {}
 
+# Init data variants: byte offset -> value, on top of ESP-IDF's default
+# (spec/init_data.md). "foff": forced frequency offset of 5 steps;
+# "x26": crystal select 1 (26 MHz) instead of "detect".
+INIT_VARIANTS = {"": {}, "foff": {105: 1, 106: 5}, "x26": {1: 1}}
 
-def stored_cal(seed, model):
+
+def init_data(variant=""):
+    data = bytearray(buffers.default_init_data())
+    for offset, value in INIT_VARIANTS[variant].items():
+        data[offset] = value
+    return bytes(data)
+
+
+def stored_cal(seed, model, variant=""):
     """The calibration structure a full calibration by the original
-    leaves, for this seed and model (computed once per process)."""
-    if (seed, model) not in _stored_cal:
+    leaves, for this seed, model and init data (computed once per process)."""
+    if (seed, model, variant) not in _stored_cal:
         m = Machine(seed=seed, **model_options(model))
         m.cpu.max_steps = MAX_STEPS
-        m.call("register_chipv7_phy", *buffers.place(m), buffers.MODES["full"])
-        _stored_cal[seed, model] = buffers.read_cal(m)
-    return _stored_cal[seed, model]
+        m.call("register_chipv7_phy", *buffers.place(m, init=init_data(variant)), buffers.MODES["full"])
+        _stored_cal[seed, model, variant] = buffers.read_cal(m)
+    return _stored_cal[seed, model, variant]
 
 
-def after_init(m, seed, model):
+def after_init(m, seed, model, variant=""):
     """Setup: the original's initialisation from stored calibration."""
-    m.call("register_chipv7_phy", *buffers.place(m, cal=stored_cal(seed, model)), buffers.MODES["none"])
+    m.call("register_chipv7_phy", *buffers.place(m, init=init_data(variant), cal=stored_cal(seed, model, variant)),
+           buffers.MODES["none"])
+
+
+def options_set(m, seed, model):
+    """Setup: before the first initialisation, the Wi-Fi-disabled option
+    (spec/runtime.md 7.2) and "Wi-Fi channels only" (spec/state.md) set."""
+    m.mem.write(0x3FFB0039, 1, 1)
+    m.mem.write(0x3FFB02A7, 1, 1)
+
+
+def after_init_foff(m, seed, model):
+    after_init(m, seed, model, "foff")
+
+
+def stamp(cal, init):
+    """Checksum of a calibration structure over itself and the init data
+    (spec/cal_data.md section 2), written into a copy."""
+    cal = bytearray(cal)
+    cal[0:4] = bytes((0xFF, 0x12, 0, 0))
+    total = sum(int.from_bytes(cal[i:i + 4], "little") for i in range(0, 1384, 4))
+    total += sum(int.from_bytes(init[i:i + 4], "little") for i in range(0, 128, 4))
+    cal[1384:1388] = (~total & 0xFFFFFFFF).to_bytes(4, "little")
+    return bytes(cal)
+
+
+def filled_cal(seed, model):
+    """A valid stored structure in which the bytes of the saved block's
+    image that no specified procedure uses (spec/cal_data.md 1.1:
+    offsets 76..77, 128, 137, 139..143, 186..187, 192..195) hold
+    seed-derived values: the restore must carry them all."""
+    data = bytearray(stored_cal(seed, model))
+    fill = hashlib.sha256(f"{seed}:filled".encode()).digest()
+    for i, offset in enumerate((76, 77, 128, 137, 139, 140, 141, 142, 143, 186, 187, 192, 193, 194, 195)):
+        data[1036 + offset] = fill[i] | 1
+    return stamp(data, init_data())
 
 
 MAX_STEPS = 50_000_000   # interpreter limit per machine; a full calibration needs about a million
@@ -266,14 +502,51 @@ INIT = Buf("init data", buffers.INIT_ADDR, lambda seed, model: buffers.default_i
 CAL_ZERO = Buf("calibration structure", buffers.CAL_ADDR,
                lambda seed, model: bytes(buffers.CAL_DATA_SIZE), out=True)
 CAL_STORED = Buf("calibration structure", buffers.CAL_ADDR, stored_cal, out=True)
+CAL_FILLED = Buf("calibration structure", buffers.CAL_ADDR, filled_cal, out=True)
+INIT_FOFF = Buf("init data", buffers.INIT_ADDR, lambda seed, model: init_data("foff"))
+CAL_FOFF = Buf("calibration structure", buffers.CAL_ADDR, lambda seed, model: stored_cal(seed, model, "foff"), out=True)
+INIT_X26 = Buf("init data", buffers.INIT_ADDR, lambda seed, model: init_data("x26"))
+CAL_X26 = Buf("calibration structure", buffers.CAL_ADDR, lambda seed, model: stored_cal(seed, model, "x26"), out=True)
+
+
+def bad_cal(seed, model):
+    """A stored structure with one data byte changed: the checksum fails."""
+    data = bytearray(stored_cal(seed, model))
+    data[1036 + 64] ^= 0x10
+    return bytes(data)
+
+
+CAL_BAD = Buf("calibration structure", buffers.CAL_ADDR, bad_cal, out=True)
+
+
+def after_close(m, seed, model):
+    """Setup: initialisation from stored calibration, then phy_close_rf."""
+    after_init(m, seed, model)
+    m.call("phy_close_rf")
+
+
+# The original's synthesiser calibration at every frequency (step A6 of
+# spec/init_overview.md 3, called at 0x400da9d3 when flag bit 4 is
+# clear) and the hook that stands for it: the first calibration a run
+# without usable stored data reaches.
+FIRST_CAL = (0x400D9934, "cedar_hook_synth_calibrate_all")
+REG = "cedar_register_chipv7_phy"
+IGNORE_INIT = ()
 
 # One row of CASES. model: model options the case needs. state: "random"
 # (seed-derived variables inside the ranges of spec/state.md, ROM table
 # installed) or "boot" (variables as linked). setup(machine, seed, model)
 # runs on both machines before the compared call. ignore: (first address,
 # last address) ranges of the variables left out of the state comparison.
-Case = collections.namedtuple("Case", "orig ours takes_phy argtypes restype gen model state setup ignore",
-                              defaults=("", "random", None, ()))
+# init: an initialisation case. On our side the replaced table entries
+# that ROM code calls are ours (OURS_IN_TABLE), the state goes back
+# through cedar_hybrid_export_init as well, and a hook that is not in
+# HOOKS_RETURN_AT_ONCE fails the case. stop: (address in the reference
+# ELF, hook name): the original is stopped when it calls that address
+# and ours when it calls that hook, and what both did up to there is
+# compared (the calibration behind the hook has no implementation).
+Case = collections.namedtuple("Case", "orig ours takes_phy argtypes restype gen model state setup ignore init stop",
+                              defaults=("", "random", None, (), False, None))
 
 U8, I8, INT, BOOL = ct.c_uint8, ct.c_int8, ct.c_int, ct.c_bool
 BW = (0, 1, 2, 3, 5)
@@ -315,15 +588,38 @@ CASES = {
                              lambda r: [r.randint(0, 1), r.randint(0, 1)]),
     "set_rx_sense": ("set_rx_sense", "cedar_set_rx_sense", True, [INT], None,
                      lambda r: [r.randint(-128, 127)]),
-    # spec/init_overview.md. No function of ours yet: --self only (module docstring).
+    # spec/init_overview.md, spec/init_entry.md. init_full and init_partial
+    # calibrate, which src/ leaves to hooks: --self only (module docstring).
     "init_full": ("register_chipv7_phy", None, True, [INIT, CAL_ZERO, INT], INT,
                   lambda r: [buffers.MODES["full"]], INIT_MODEL, "boot"),
-    "init_none": ("register_chipv7_phy", None, True, [INIT, CAL_STORED, INT], INT,
-                  lambda r: [buffers.MODES["none"]], INIT_MODEL, "boot"),
+    "init_none": ("register_chipv7_phy", REG, True, [INIT, CAL_STORED, INT], INT,
+                  lambda r: [buffers.MODES["none"]], INIT_MODEL, "boot", None, IGNORE_INIT, True),
     "init_partial": ("register_chipv7_phy", None, True, [INIT, CAL_STORED, INT], INT,
                      lambda r: [buffers.MODES["partial"]], INIT_MODEL, "boot"),
-    "wakeup": ("phy_wakeup_init", None, True, [], None, None, INIT_MODEL, "boot", after_init),
-    "close_rf": ("phy_close_rf", None, True, [], None, None, INIT_MODEL, "boot", after_init),
+    # variants: unused bytes of the stored block filled; forced frequency
+    # offset in the init data; 26 MHz crystal selected in the init data
+    "init_none_filled": ("register_chipv7_phy", REG, True, [INIT, CAL_FILLED, INT], INT,
+                         lambda r: [buffers.MODES["none"]], INIT_MODEL, "boot", None, IGNORE_INIT, True),
+    "init_none_foff": ("register_chipv7_phy", REG, True, [INIT_FOFF, CAL_FOFF, INT], INT,
+                       lambda r: [buffers.MODES["none"]], INIT_MODEL, "boot", None, IGNORE_INIT, True),
+    "init_none_x26": ("register_chipv7_phy", REG, True, [INIT_X26, CAL_X26, INT], INT,
+                      lambda r: [buffers.MODES["none"]], INIT_MODEL, "boot", None, IGNORE_INIT, True),
+    "init_none_opts": ("register_chipv7_phy", REG, True, [INIT, CAL_STORED, INT], INT,
+                       lambda r: [buffers.MODES["none"]], INIT_MODEL, "boot", options_set, IGNORE_INIT, True),
+    "wakeup_foff": ("phy_wakeup_init", "cedar_phy_wakeup_init", True, [], None, None, INIT_MODEL, "boot",
+                    after_init_foff, IGNORE_INIT, True),
+    # a second call: the wake path, whatever the arguments
+    "init_again": ("register_chipv7_phy", REG, True, [INIT, CAL_STORED, INT], INT,
+                   lambda r: [buffers.MODES["none"]], INIT_MODEL, "boot", after_init, IGNORE_INIT, True),
+    # stored data that fails the check: everything up to the first calibration
+    "init_badsum": ("register_chipv7_phy", REG, True, [INIT, CAL_BAD, INT], INT,
+                    lambda r: [buffers.MODES["none"]], INIT_MODEL, "boot", None, IGNORE_INIT, True, FIRST_CAL),
+    "wakeup": ("phy_wakeup_init", "cedar_phy_wakeup_init", True, [], None, None, INIT_MODEL, "boot",
+               after_init, IGNORE_INIT, True),
+    "wakeup_closed": ("phy_wakeup_init", "cedar_phy_wakeup_init", True, [], None, None, INIT_MODEL, "boot",
+                      after_close, IGNORE_INIT, True),
+    "close_rf": ("phy_close_rf", "cedar_phy_close_rf", True, [], None, None, INIT_MODEL, "boot",
+                 after_init, IGNORE_INIT, True),
 }
 CASES = {name: Case(*row) for name, row in CASES.items()}
 
@@ -373,13 +669,14 @@ def constrain(m, seed):
 
 
 Run = collections.namedtuple("Run", "result trace state bufs model")
+EXTRA_IGNORE = []    # --ignore: (first, last) address ranges left out of the state comparison
 
 
 def differences(seed, case, args, a, b, base, names, verbose):
     """Print how run b differs from run a. Returns True if it does not."""
     ok = True
     c = CASES[case]
-    if c.restype is not None:
+    if c.restype is not None and a.result is not None and b.result is not None:
         mask = (1 << (8 * ct.sizeof(c.restype))) - 1
         if (a.result & mask) != (int(b.result) & mask):
             ok = False
@@ -410,10 +707,13 @@ def differences(seed, case, args, a, b, base, names, verbose):
                 runs.append([d, d])
         return len(diffs), ", ".join(f"{p:#x}" if p == q else f"{p:#x}..{q:#x}" for p, q in runs[:12])
 
-    n, where = byte_runs(a.state, b.state, base, c.ignore)
+    n, where = byte_runs(a.state, b.state, base, tuple(c.ignore) + tuple(EXTRA_IGNORE))
     if n:
         ok = False
         print(f"seed {seed}: final state differs in {n} bytes: {where}")
+        if verbose:
+            for i in [i for i in range(len(a.state)) if a.state[i] != b.state[i]][:64]:
+                print(f"     {base + i:#x}: {a.state[i]:02x} ({names[0]}), {b.state[i]:02x} ({names[1]})")
     bufs = [t for t in c.argtypes if isinstance(t, Buf)]
     for t, x, y in zip(bufs, a.bufs, b.bufs):
         n, where = byte_runs(x, y, 0) if t.out else (0, "")
@@ -455,8 +755,10 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
             m.mem.write(flags_addr, 4, (flags & ~0x10) if seed % 4 == 0 else (flags | 0x10))
         if c.setup:
             c.setup(m, seed, model)
-        elif ours and c.state == "boot":
-            m.install_rom_table()     # the HAL needs the table (module docstring, 4)
+        if ours and c.state == "boot" and not m.mem.read(m.addr["g_phyFuns"], 4):
+            # the HAL needs the table (module docstring, 4); the install
+            # leaves the library's variables as they are apart from the pointer
+            m.install_rom_table()
         for t, data in zip(bufs, content):
             m.poke(t.addr, data)
         m.per.clear_trace()
@@ -466,10 +768,21 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
         addrs = iter(t.addr for t in bufs)
         vals = iter(args)
         full = [next(addrs) if isinstance(t, Buf) else next(vals) for t in c.argtypes]
-        result = m.call(c.orig, *full)
+        if c.stop:
+            def on_call(target, depth):
+                if target == c.stop[0]:
+                    raise Stopped()
+            m.cpu.on_call = on_call
+        try:
+            result = m.call(c.orig, *full)
+            if c.stop:
+                raise RuntimeError(f"the original never called {c.stop[0]:#x}")
+        except Stopped:
+            result = None
         return Run(result, list(m.per.trace), m.mem.raw(base, end - base),
                    [m.mem.raw(t.addr, len(d)) for t, d in zip(bufs, content)], m.per.model_state())
 
+    hooks_ok = True
     a = prepare()
     base = a.sections[".data"][0]
     end = a.sections[".bss"][0] + a.sections[".bss"][1]
@@ -485,10 +798,38 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
         b = prepare(ours=True)
         vals = iter(args)
         full = [None if isinstance(t, Buf) else next(vals) for t in c.argtypes]
-        result, out = Ours(lib, b).run(case, full, state, base, content)
+        ours = Ours(lib, b, table_ours=c.init, stop_hook=c.stop and c.stop[1])
+        result, out = ours.run(case, full, state, base, content)
         run_b = Run(result, list(b.per.trace), state, out, b.per.model_state())
         names = ("original", "ours")
-    return differences(seed, case, args, run_a, run_b, base, names, verbose), len(run_a.trace)
+        if c.init:
+            hooks_ok = check_hooks(seed, c, ours)
+    return differences(seed, case, args, run_a, run_b, base, names, verbose) and hooks_ok, len(run_a.trace)
+
+
+class Stopped(Exception):
+    """The original reached the address a case stops at."""
+
+
+def check_hooks(seed, c, ours):
+    """What the hooks of our side saw. Returns True if that is what the
+    case allows."""
+    ok = True
+    stop = c.stop and c.stop[1]
+    bad = [f"{name} (after {n} accesses)" for name, n in ours.hook_log
+           if name not in HOOKS_RETURN_AT_ONCE and name != stop]
+    if bad:
+        ok = False
+        print(f"seed {seed}: hooks called that should not run: " + ", ".join(bad))
+    if stop and not ours.aborted:
+        ok = False
+        print(f"seed {seed}: ours never called {stop}")
+    if ours.orig_code_run:
+        ok = False
+        print(f"seed {seed}: code of the original ran on our side: " + ", ".join(sorted(ours.orig_code_run)))
+    if os.environ.get("CEDAR_HOOK_LOG"):
+        print(f"seed {seed}: hooks: " + ", ".join(f"{name}@{n}" for name, n in ours.hook_log))
+    return ok
 
 
 def main():
@@ -505,7 +846,13 @@ def main():
                     help="run the original on both sides (two machines); needs no implementation")
     ap.add_argument("--perturb", action="append", default=[], metavar="ADDR:MASK:VALUE",
                     help="with --self: force these register bits on the second machine (repeatable)")
+    ap.add_argument("--ignore", action="append", default=[], metavar="ADDR[-ADDR]",
+                    help="leave these variables out of the state comparison (repeatable); for looking "
+                    "past a difference that is already known, not for making a case pass")
     args = ap.parse_args()
+    for item in args.ignore:
+        lo, _, hi = item.partition("-")
+        EXTRA_IGNORE.append((int(lo, 0), int(hi or lo, 0)))
     if args.perturb and not args.self_check:
         ap.error("--perturb needs --self")
     perturb = [tuple(int(x, 0) for x in p.split(":")) for p in args.perturb]
