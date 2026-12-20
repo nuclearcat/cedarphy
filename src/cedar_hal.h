@@ -102,4 +102,15 @@ int cedar_hal_rtc_get_xtal(void);
 /* The one error message of the channel-change path (phy_printf). */
 void cedar_hal_log(const char *msg);
 
+/* Formatted diagnostic output (the firmware's phy_printf).  Only the
+ * conversions %d, %x and %s are used. */
+void cedar_hal_printf(const char *fmt, ...);
+
+/* Power the SAR ADC up for the TX power detector, or release it (the
+ * firmware's set_xpd_sar).  The ADC's power control is shared with
+ * the application's ADC driver, so the firmware arbitrates; a
+ * firmware without such a function writes 3 (on) or 0 to
+ * SENS_SAR_MEAS_WAIT2_REG [19:18] instead. */
+void cedar_hal_set_xpd_sar(bool on);
+
 #endif /* CEDAR_HAL_H */

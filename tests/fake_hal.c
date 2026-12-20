@@ -13,6 +13,7 @@
  * for the tests only; the real function is a black box), entry 61
  * returns a marker value.
  */
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,6 +39,7 @@ static unsigned crit_depth;
 static unsigned fsw_done_after;
 static unsigned fsw_reads_since_start;
 static uint32_t timer_now, timer_step;
+static char last_print[256];
 
 static void record(enum fake_op op, uint32_t a0, uint32_t a1, uint32_t a2,
                    uint32_t a3, uint32_t a4, uint32_t a5)
@@ -68,6 +70,7 @@ void fake_reset(void)
     fsw_reads_since_start = 0;
     timer_now = 0;
     timer_step = 0;
+    last_print[0] = 0;
 }
 
 size_t fake_count(void)
@@ -291,4 +294,26 @@ void cedar_hal_log(const char *msg)
 {
     (void)msg;
     record(OP_LOG, 0, 0, 0, 0, 0, 0);
+}
+
+void cedar_hal_printf(const char *fmt, ...)
+{
+    va_list args;
+
+    record(OP_PRINTF, 0, 0, 0, 0, 0, 0);
+    va_start(args, fmt);
+    (void)vsnprintf(last_print, sizeof(last_print), fmt, args);
+    va_end(args);
+}
+
+const char *fake_last_print(void)
+{
+    return last_print;
+}
+
+/* Recorded only: the register write of a firmware without its own
+ * set_xpd_sar is not modelled. */
+void cedar_hal_set_xpd_sar(bool on)
+{
+    record(OP_XPD_SAR, on, 0, 0, 0, 0, 0);
 }
