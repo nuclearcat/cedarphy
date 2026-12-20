@@ -9,14 +9,60 @@ of peripheral accesses and the two final states must be equal.
 
   analysis/emu/compare.py [--seeds N] [--first-seed K] CASE [ARG...]
 
-CASE is one of the entry points in the CASES table below, or "all".
-Without ARGs, a case that takes arguments gets seed-derived ones.
+CASE is one of the entry points in the CASES table below, or "all"
+(every case that has an implementation). Without ARGs, a case that
+takes arguments gets seed-derived ones.
 
 Needs gcc. Output is analysis material (it quotes register traffic of
 the original).
+
+Options for the register model (--model, see machine.py) default to
+what the case names; the run-time cases use none.
+
+Initialisation cases
+--------------------
+The cases init_full, init_none, init_partial, wakeup and close_rf
+describe the initialisation entry points. They start from the state
+after boot instead of a random one, pass buffers (the Buf argument
+type: ESP-IDF's default init data, a zeroed or a previously exported
+calibration structure), and besides traces, result and variables they
+compare the buffers marked as outputs and what the model holds after
+the run: registers, frequency memory, gain memory, I2C registers.
+
+src/ has no initialisation yet, so these cases have no function of
+ours (None in the table) and can only be run with --self, which puts
+the original on both sides, on two independent machines:
+
+  compare.py --self --seeds 3 init_full
+  compare.py --self --perturb 0x3ff48844:0xff:0x40 init_full   (must differ)
+
+--perturb forces register bits on the second machine only; it shows
+that a difference is noticed.
+
+To compare an initialisation of ours later:
+
+1. In the case's row put the name of our function in place of None
+   and set "takes state first" as for the other cases. A Buf argument
+   is passed to it as a pointer to a host copy of the same bytes.
+2. Add to HAL whatever the new code needs from the hardware layer.
+   With the "i2c" model option the I2C functions of the HAL already go
+   through ROM-table entries 38, 40, 41 and 42 of the machine, as on
+   the target (spec/hybrid_link.md), so the original's low-level I2C
+   routines run on both sides.
+3. Decide how our side gets and returns state. Ours.run() does
+   reset, import, call, export through the hybrid map, which fits an
+   entry point that starts from the original's variables. If init of
+   ours owns variables the map does not cover, extend the map (the
+   spec side does that) or list the address ranges that cannot match
+   in the case's "ignore" field, with the reason.
+4. The original installs its ROM-table replacements inside
+   register_chipv7_phy. For our side they are installed on the second
+   machine before the call ("boot" state), because the HAL reaches the
+   kept ROM entries through the table.
 """
 
 import argparse
+import collections
 import ctypes as ct
 import glob
 import hashlib
@@ -28,7 +74,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from cedar import env  # noqa: E402
-from emu.machine import Machine, format_trace  # noqa: E402
+from emu import buffers  # noqa: E402
+from emu.machine import INIT_MODEL, MODEL_OPTIONS, Machine, format_trace, model_options  # noqa: E402
 
 SRC = os.environ.get("CEDAR_SRC") or os.path.join(env.REPO, "src")
 OUT = os.path.join(env.REPO, "build", "host")
@@ -119,13 +166,24 @@ class Ours:
             table = machine.mem.read(machine.addr["g_phyFuns"], 4)
             return cpu.call(machine.mem.read(table + 4 * n, 4), *a)
 
+        if per.i2c_master:
+            # as on the target: ROM-table entries 38, 40, 41, 42, which
+            # end in the original's low-level routines (spec/hybrid_link.md)
+            i2c_rd = lambda b, h, r: rom_entry(38, b, h, r) & 0xFF
+            i2c_wr = lambda b, h, r, d: rom_entry(40, b, h, r, d) and None
+            i2c_rd_mask = lambda b, h, r, msb, lsb: rom_entry(41, b, h, r, msb, lsb) & 0xFF
+            i2c_wr_mask = lambda b, h, r, msb, lsb, d: rom_entry(42, b, h, r, msb, lsb, d) and None
+        else:
+            i2c_rd = lambda b, h, r: per.i2c_read(b, h, r)
+            i2c_wr = lambda b, h, r, d: per.i2c_write(b, h, r, d)
+
         impl = {
             "reg_read": lambda a: per.read(a),
             "reg_read_raw": lambda a: per.read(a),
             "reg_write": lambda a, v: per.write(a, 4, v),
-            "delay_us": lambda us: (per.trace.append(("D", None, us)), setattr(per, "usec", (per.usec + us) & 0xFFFFFFFF)) and None,
-            "i2c_read": lambda b, h, r: per.i2c_read(b, h, r),
-            "i2c_write": lambda b, h, r, d: per.i2c_write(b, h, r, d),
+            "delay_us": lambda us: per.delay(us),
+            "i2c_read": i2c_rd,
+            "i2c_write": i2c_wr,
             "i2c_read_mask": i2c_rd_mask,
             "i2c_write_mask": i2c_wr_mask,
             "rom11_get_data_sat": lambda v, hi, lo: ct.c_int32(cpu.call("rom_get_data_sat", v, hi, lo)).value,
@@ -145,11 +203,17 @@ class Ours:
 
         self.phy = ct.create_string_buffer(1 << 16)  # larger than the state struct
 
-    def run(self, case, args, state, base):
+    def run(self, case, args, state, base, bufs=()):
         """state: bytearray copy of the original's variables, starting at
-        address 'base'. Modified in place by the export. Returns what the
-        entry point returned, or None."""
-        _, name, takes_phy, argtypes, restype, _ = CASES[case]
+        address 'base'. Modified in place by the export. bufs: content of
+        each Buf argument, in order. Returns what the entry point
+        returned (or None) and the buffers as they are afterwards."""
+        name, takes_phy, restype = CASES[case].ours, CASES[case].takes_phy, CASES[case].restype
+        host = [(ct.c_uint8 * len(b)).from_buffer_copy(b) for b in bufs]
+        ptrs_in = iter(host)
+        pairs = [(ct.c_void_p, ct.addressof(next(ptrs_in))) if isinstance(t, Buf) else (t, a)
+                 for t, a in zip(CASES[case].argtypes, args)]
+        argtypes, args = [p[0] for p in pairs], [p[1] for p in pairs]
         fields = orig_map_fields()
         buf = (ct.c_uint8 * len(state)).from_buffer(state)
         ptrs = (ct.c_void_p * len(fields))()
@@ -166,8 +230,50 @@ class Ours:
         for extra in ("cedar_hybrid_export_runtime", "cedar_hybrid_export_tracking"):
             if hasattr(L, extra):
                 getattr(L, extra)(self.phy, ptrs)
-        return result
+        return result, [bytes(h) for h in host]
 
+
+class Buf:
+    """Argument type: pointer to a buffer. fill(seed, model) gives the
+    content, 'addr' is where the original's copy lives in the machine,
+    'out' says that the content after the run is compared."""
+
+    def __init__(self, label, addr, fill, out=False):
+        self.label, self.addr, self.fill, self.out = label, addr, fill, out
+
+
+_stored_cal = {}
+
+
+def stored_cal(seed, model):
+    """The calibration structure a full calibration by the original
+    leaves, for this seed and model (computed once per process)."""
+    if (seed, model) not in _stored_cal:
+        m = Machine(seed=seed, **model_options(model))
+        m.cpu.max_steps = MAX_STEPS
+        m.call("register_chipv7_phy", *buffers.place(m), buffers.MODES["full"])
+        _stored_cal[seed, model] = buffers.read_cal(m)
+    return _stored_cal[seed, model]
+
+
+def after_init(m, seed, model):
+    """Setup: the original's initialisation from stored calibration."""
+    m.call("register_chipv7_phy", *buffers.place(m, cal=stored_cal(seed, model)), buffers.MODES["none"])
+
+
+MAX_STEPS = 50_000_000   # interpreter limit per machine; a full calibration needs about a million
+INIT = Buf("init data", buffers.INIT_ADDR, lambda seed, model: buffers.default_init_data())
+CAL_ZERO = Buf("calibration structure", buffers.CAL_ADDR,
+               lambda seed, model: bytes(buffers.CAL_DATA_SIZE), out=True)
+CAL_STORED = Buf("calibration structure", buffers.CAL_ADDR, stored_cal, out=True)
+
+# One row of CASES. model: model options the case needs. state: "random"
+# (seed-derived variables inside the ranges of spec/state.md, ROM table
+# installed) or "boot" (variables as linked). setup(machine, seed, model)
+# runs on both machines before the compared call. ignore: (first address,
+# last address) ranges of the variables left out of the state comparison.
+Case = collections.namedtuple("Case", "orig ours takes_phy argtypes restype gen model state setup ignore",
+                              defaults=("", "random", None, ()))
 
 U8, I8, INT, BOOL = ct.c_uint8, ct.c_int8, ct.c_int, ct.c_bool
 BW = (0, 1, 2, 3, 5)
@@ -209,7 +315,17 @@ CASES = {
                              lambda r: [r.randint(0, 1), r.randint(0, 1)]),
     "set_rx_sense": ("set_rx_sense", "cedar_set_rx_sense", True, [INT], None,
                      lambda r: [r.randint(-128, 127)]),
+    # spec/init_overview.md. No function of ours yet: --self only (module docstring).
+    "init_full": ("register_chipv7_phy", None, True, [INIT, CAL_ZERO, INT], INT,
+                  lambda r: [buffers.MODES["full"]], INIT_MODEL, "boot"),
+    "init_none": ("register_chipv7_phy", None, True, [INIT, CAL_STORED, INT], INT,
+                  lambda r: [buffers.MODES["none"]], INIT_MODEL, "boot"),
+    "init_partial": ("register_chipv7_phy", None, True, [INIT, CAL_STORED, INT], INT,
+                     lambda r: [buffers.MODES["partial"]], INIT_MODEL, "boot"),
+    "wakeup": ("phy_wakeup_init", None, True, [], None, None, INIT_MODEL, "boot", after_init),
+    "close_rf": ("phy_close_rf", None, True, [], None, None, INIT_MODEL, "boot", after_init),
 }
+CASES = {name: Case(*row) for name, row in CASES.items()}
 
 
 CAL, BOARD = 0x3FFB0058, 0x3FFB01A8  # blocks of spec/state.md
@@ -256,68 +372,123 @@ def constrain(m, seed):
     mem.write(0x3FFB0012, 1, mem.read(0x3FFB0012, 1) % 29)
 
 
-def one_seed(lib, case, args, seed, verbose):
-    flags_addr = 0x3FFB0058  # calibration-done flags (spec/state.md)
+Run = collections.namedtuple("Run", "result trace state bufs model")
 
-    def prepare():
-        m = Machine(seed=seed)
-        m.randomise_state(seed)
-        constrain(m, seed)
-        m.install_rom_table()
-        # "Synthesiser data prepared": set on three seeds of four, so that
-        # the ROM retune path used before that point is exercised too.
-        flags = m.mem.read(flags_addr, 4)
-        m.mem.write(flags_addr, 4, (flags & ~0x10) if seed % 4 == 0 else (flags | 0x10))
-        m.per.trace.clear()
-        return m
 
-    a = prepare()
-    base = a.sections[".data"][0]
-    end = a.sections[".bss"][0] + a.sections[".bss"][1]
-    state = bytearray(a.mem.raw(base, end - base))
-
-    if not args and CASES[case][5]:
-        args = CASES[case][5](random.Random(seed))
-    r_orig = a.call(CASES[case][0], *args)
-    t_orig = list(a.per.trace)
-    s_orig = a.mem.raw(base, end - base)
-
-    b = prepare()
-    r_ours = Ours(lib, b).run(case, args, state, base)
-    t_ours = list(b.per.trace)
-
+def differences(seed, case, args, a, b, base, names, verbose):
+    """Print how run b differs from run a. Returns True if it does not."""
     ok = True
-    restype = CASES[case][4]
-    if restype is not None:
-        mask = (1 << (8 * ct.sizeof(restype))) - 1
-        if (r_orig & mask) != (int(r_ours) & mask):
+    c = CASES[case]
+    if c.restype is not None:
+        mask = (1 << (8 * ct.sizeof(c.restype))) - 1
+        if (a.result & mask) != (int(b.result) & mask):
             ok = False
-            print(f"seed {seed}: args {args}: result {r_orig & mask:#x} (original), {int(r_ours) & mask:#x} (ours)")
+            print(f"seed {seed}: args {args}: result {a.result & mask:#x} ({names[0]}), "
+                  f"{int(b.result) & mask:#x} ({names[1]})")
     if os.environ.get("CEDAR_TRACE_LEN"):
-        print(f"seed {seed}: args {args}: {len(t_orig)} accesses")
-    if t_orig != t_ours:
+        print(f"seed {seed}: args {args}: {len(a.trace)} accesses")
+    if a.trace != b.trace:
         ok = False
-        n = next((i for i, (x, y) in enumerate(zip(t_orig, t_ours)) if x != y), min(len(t_orig), len(t_ours)))
-        print(f"seed {seed}: traces differ at access {n} (original {len(t_orig)}, ours {len(t_ours)})")
+        n = next((i for i, (x, y) in enumerate(zip(a.trace, b.trace)) if x != y), min(len(a.trace), len(b.trace)))
+        print(f"seed {seed}: traces differ at access {n} ({names[0]} {len(a.trace)}, {names[1]} {len(b.trace)})")
         if verbose:
             lo_i = max(0, n - 4)
-            fo = format_trace(t_orig[lo_i:n + 4]).splitlines()
-            fu = format_trace(t_ours[lo_i:n + 4]).splitlines()
+            fo = format_trace(a.trace[lo_i:n + 4]).splitlines()
+            fu = format_trace(b.trace[lo_i:n + 4]).splitlines()
             for i in range(max(len(fo), len(fu))):
                 mark = ">>" if lo_i + i == n else "  "
                 print(f"  {mark} {fo[i] if i < len(fo) else '':<28} | {fu[i] if i < len(fu) else ''}")
-    diffs = [base + i for i in range(len(state)) if state[i] != s_orig[i]]
-    if diffs:
-        ok = False
+
+    def byte_runs(x, y, origin, skip=()):
+        diffs = [origin + i for i in range(len(x)) if x[i] != y[i]
+                 and not any(lo <= origin + i <= hi for lo, hi in skip)]
         runs = []
         for d in diffs:
             if runs and d == runs[-1][1] + 1:
                 runs[-1][1] = d
             else:
                 runs.append([d, d])
-        print(f"seed {seed}: final state differs in {len(diffs)} bytes: "
-              + ", ".join(f"{x:#x}" if x == y else f"{x:#x}..{y:#x}" for x, y in runs[:12]))
-    return ok, len(t_orig)
+        return len(diffs), ", ".join(f"{p:#x}" if p == q else f"{p:#x}..{q:#x}" for p, q in runs[:12])
+
+    n, where = byte_runs(a.state, b.state, base, c.ignore)
+    if n:
+        ok = False
+        print(f"seed {seed}: final state differs in {n} bytes: {where}")
+    bufs = [t for t in c.argtypes if isinstance(t, Buf)]
+    for t, x, y in zip(bufs, a.bufs, b.bufs):
+        n, where = byte_runs(x, y, 0) if t.out else (0, "")
+        if n:
+            ok = False
+            print(f"seed {seed}: {t.label} differs in {n} bytes, at offsets {where}")
+    for part in a.model:
+        x, y = a.model[part], b.model[part]
+        keys = sorted((k for k in x.keys() | y.keys() if x.get(k) != y.get(k)), key=repr)
+        if keys:
+            ok = False
+
+            def show(k):
+                return f"{k:#x}" if isinstance(k, int) else "%02x.%d.%02x" % k
+            print(f"seed {seed}: model state differs: {part} in {len(keys)} places: "
+                  + ", ".join(show(k) for k in keys[:12]))
+    return ok
+
+
+def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, perturb=()):
+    flags_addr = 0x3FFB0058  # calibration-done flags (spec/state.md)
+    c = CASES[case]
+    model = c.model if model is None else model
+    bufs = [t for t in c.argtypes if isinstance(t, Buf)]
+    content = [t.fill(seed, model) for t in bufs]
+
+    def prepare(ours=False, perturb=()):
+        m = Machine(seed=seed, **model_options(model))
+        m.cpu.max_steps = MAX_STEPS
+        for addr, mask, value in perturb:
+            m.per.force(addr, mask, value)
+        if c.state == "random":
+            m.randomise_state(seed)
+            constrain(m, seed)
+            m.install_rom_table()
+            # "Synthesiser data prepared": set on three seeds of four, so that
+            # the ROM retune path used before that point is exercised too.
+            flags = m.mem.read(flags_addr, 4)
+            m.mem.write(flags_addr, 4, (flags & ~0x10) if seed % 4 == 0 else (flags | 0x10))
+        if c.setup:
+            c.setup(m, seed, model)
+        elif ours and c.state == "boot":
+            m.install_rom_table()     # the HAL needs the table (module docstring, 4)
+        for t, data in zip(bufs, content):
+            m.poke(t.addr, data)
+        m.per.clear_trace()
+        return m
+
+    def original(m):
+        addrs = iter(t.addr for t in bufs)
+        vals = iter(args)
+        full = [next(addrs) if isinstance(t, Buf) else next(vals) for t in c.argtypes]
+        result = m.call(c.orig, *full)
+        return Run(result, list(m.per.trace), m.mem.raw(base, end - base),
+                   [m.mem.raw(t.addr, len(d)) for t, d in zip(bufs, content)], m.per.model_state())
+
+    a = prepare()
+    base = a.sections[".data"][0]
+    end = a.sections[".bss"][0] + a.sections[".bss"][1]
+    state = bytearray(a.mem.raw(base, end - base))
+
+    if not args and c.gen:
+        args = c.gen(random.Random(seed))
+    run_a = original(a)
+    if self_check:
+        run_b = original(prepare(perturb=perturb))
+        names = ("original", "second run")
+    else:
+        b = prepare(ours=True)
+        vals = iter(args)
+        full = [None if isinstance(t, Buf) else next(vals) for t in c.argtypes]
+        result, out = Ours(lib, b).run(case, full, state, base, content)
+        run_b = Run(result, list(b.per.trace), state, out, b.per.model_state())
+        names = ("original", "ours")
+    return differences(seed, case, args, run_a, run_b, base, names, verbose), len(run_a.trace)
 
 
 def main():
@@ -327,15 +498,31 @@ def main():
     ap.add_argument("--seeds", type=int, default=20)
     ap.add_argument("--first-seed", type=int, default=1)
     ap.add_argument("-v", "--verbose", action="store_true", help="show the accesses around the first difference")
+    ap.add_argument("--model", metavar="LIST",
+                    help="model features instead of the case's own: comma-separated from "
+                    + ", ".join(MODEL_OPTIONS) + "; '' for none")
+    ap.add_argument("--self", dest="self_check", action="store_true",
+                    help="run the original on both sides (two machines); needs no implementation")
+    ap.add_argument("--perturb", action="append", default=[], metavar="ADDR:MASK:VALUE",
+                    help="with --self: force these register bits on the second machine (repeatable)")
     args = ap.parse_args()
+    if args.perturb and not args.self_check:
+        ap.error("--perturb needs --self")
+    perturb = [tuple(int(x, 0) for x in p.split(":")) for p in args.perturb]
 
-    lib = build()
+    if args.case == "all":
+        cases = [c for c in sorted(CASES) if args.self_check or CASES[c].ours]
+    else:
+        cases = [args.case]
+        if not args.self_check and not CASES[args.case].ours:
+            sys.exit(f"{args.case}: no implementation to compare yet; --self runs the original against itself")
+    lib = None if args.self_check else build()
     failed = 0
-    for case in (sorted(CASES) if args.case == "all" else [args.case]):
+    for case in cases:
         passed = 0
         for seed in range(args.first_seed, args.first_seed + args.seeds):
             try:
-                ok, n = one_seed(lib, case, args.args, seed, args.verbose)
+                ok, n = one_seed(lib, case, args.args, seed, args.verbose, args.model, args.self_check, perturb)
             except Exception as e:  # interpreter limits, unsupported paths
                 print(f"seed {seed}: not run: {type(e).__name__}: {e}")
                 continue

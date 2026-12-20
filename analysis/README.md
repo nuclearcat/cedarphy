@@ -103,7 +103,38 @@ Run from the repository root. Each step reads the previous step's output.
    - `--random-state` fills the library's variables with seed-derived
      bytes; `--poke` and `--or32` set specific values;
    - the trace is the reference a reimplementation is compared against,
-     driven by the same model with the same seed and state.
+     driven by the same model with the same seed and state;
+   - `--model LIST` turns on model features that are off by default
+     (why each is needed: `spec/init_overview.md` section 7):
+     `forced` (six busy/done bits read the way unbounded waits need
+     them), `fold` (an address 0x6000xxxx is stored and traced as
+     0x3ff4xxxx, so both bus views are one register; the microsecond
+     counter stays at 0x60033c00), `i2c` (the internal I2C master
+     command words are modelled and the four ROM accessors are not
+     hooked, so the library's own low-level I2C routines run and I2C
+     traffic appears as R/W of 0x3ff4e000 + 4 * host), `burst` (the
+     accessors stay hooked, but write commands stored straight into a
+     command word reach the modelled I2C registers), `zero`
+     (never-written registers read 0 instead of seed values);
+   - the initialisation entry points take buffers: `@init` is ESP-IDF's
+     default init data, read from `components/esp_phy/esp32/phy_init_data.c`
+     of the checkout at run time; `@cal` is a calibration structure,
+     zeroed or loaded with `--cal-in`; `--cal-out` saves it after the
+     run (relative names are under `build/emu/`); `partial`, `none`,
+     `full` stand for the mode numbers; `--then 'FUNCTION ARG...'`
+     makes further calls on the same machine:
+
+         analysis/emu/trace_orig.py --model forced,fold,i2c --no-trace \
+             --cal-out full.bin register_chipv7_phy @init @cal full
+         analysis/emu/trace_orig.py --model forced,fold,i2c --no-trace \
+             --cal-in full.bin --then phy_wakeup_init --then phy_close_rf \
+             --then 'register_chipv7_phy @init @cal none' \
+             register_chipv7_phy @init @cal none
+
+   - `--origin` appends to every access the address range of the
+     function it was made from (for an access made through a hooked
+     import, the function that called it); `--origin-summary` counts
+     accesses per range; `--no-trace` prints only the summary lines.
 
 8. `analysis/emu/compare.py [--seeds N] CASE [ARG...]`
    - builds `src/` for the host as a shared library whose hardware
@@ -115,7 +146,24 @@ Run from the repository root. Each step reads the previous step's output.
      two access traces and the two final states to be identical;
    - `-v` shows the accesses around the first difference. A difference
      is resolved by the analyst correcting the spec, never by editing
-     `src/` from what the trace shows.
+     `src/` from what the trace shows;
+   - `--model LIST` as in step 7, replacing what the case asks for
+     (the run-time cases ask for nothing);
+   - cases can pass buffers and compare them after the run, together
+     with what the model holds (registers, frequency memory, gain
+     memory, I2C registers). The initialisation cases `init_full`,
+     `init_none`, `init_partial`, `wakeup` and `close_rf` are defined
+     this way but have no implementation to compare yet. `--self` runs
+     the original on both sides, on two machines, which checks the
+     harness; `--perturb ADDR:MASK:VALUE` forces register bits on the
+     second machine only and must produce a difference:
+
+         analysis/emu/compare.py --self --seeds 3 init_full
+         analysis/emu/compare.py --self --seeds 1 \
+             --perturb 0x3ff4e04c:0xc0000000:0xc0000000 init_full
+
+     How to attach an implementation to such a case is described at
+     the top of `compare.py`.
 
 Interactive inspection uses the same ELF: `xtensa-esp32-elf-gdb
 build/ref/esp32/libphy.elf` with `info functions`, `ptype /o struct

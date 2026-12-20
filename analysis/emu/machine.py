@@ -11,10 +11,16 @@ written. A few registers have just enough behaviour for the code to make
 progress (see Peripherals). The same model is meant to be driven by the
 reimplementation, so that the two traces can be compared.
 
+Optional model features, all off by default (MODEL_OPTIONS below; the
+reasons are in spec/init_overview.md section 7). They are needed to run
+the initialisation entry points and change the traces of everything
+else, so comparisons that were made without them stay as they were.
+
 Everything here executes or describes the original; output is analysis
 material.
 """
 
+import bisect
 import glob
 import hashlib
 import json
@@ -30,26 +36,145 @@ MMIO = ((0x3FF00000, 0x3FF80000), (0x60000000, 0x60040000))
 ROM_PHY = (0x40002F00, 0x40006800)   # PHY code in ROM
 FSW, MRD, MWR, FST = 0x3FF4E0C4, 0x3FF4E0C0, 0x3FF4E148, 0x3FF4E168
 USEC = 0x60033C00                    # free-running microsecond counter (MAC block)
+MC, MD = 0x3FF45034, 0x3FF45038      # gain memory control and data (spec/glossary.md)
+I2C_MASTERS = range(0x3FF4E000, 0x3FF4E014, 4)   # command word of internal I2C master 'host'
+ALIAS = (0x60000000, 0x60040000, 0x3FF40000)     # second bus view of the peripherals
+
+# Bits that waits without a time-out poll (spec/init_overview.md 7,
+# "Register behaviour needed to run to completion"): address, mask, value.
+FORCED_BITS = (
+    [(0x3FF460A0, 1 << 31, 0)]                         # parallel bus force: not busy
+    + [(a, 1 << 25, 0) for a in I2C_MASTERS]           # I2C master: not busy
+    + [(0x3FF4E050, 7 << 24, 0),                       # detector / supply conversion done
+       (0x3FF4E04C, 1 << 24, 1 << 24),                 # TX DC comparator ready
+       (0x3FF4607C, 1 << 31, 1 << 31),                 # estimator done
+       (0x60033CB8, 3 << 13, 0)]                       # MAC protection idle
+)
+
+# name on a command line -> Peripherals keyword
+MODEL_OPTIONS = {
+    "forced": ("forced_bits", True),     # the six busy/done bits above
+    "fold": ("fold_aliases", True),      # 0x6000xxxx stored and traced as 0x3ff4xxxx
+    "i2c": ("i2c_master", True),         # I2C through the master command words
+    "burst": ("i2c_burst", True),        # hooked accessors, but direct command-word writes land
+    "zero": ("defaults", "zero"),        # never-written registers read 0, not seed values
+}
+INIT_MODEL = "forced,fold,i2c"           # what the initialisation entry points need
+
+
+def model_options(text):
+    """'forced,fold' -> keyword arguments for Machine / Peripherals."""
+    out = {}
+    for name in filter(None, (text or "").split(",")):
+        if name not in MODEL_OPTIONS:
+            raise SystemExit(f"unknown model option '{name}'; known: {', '.join(MODEL_OPTIONS)}")
+        key, value = MODEL_OPTIONS[name]
+        out[key] = value
+    return out
+
+
+def alias_of(addr):
+    """The other bus view of a peripheral address, or None."""
+    lo, hi, base = ALIAS
+    if lo <= addr < hi:
+        return addr - lo + base
+    if base <= addr < base + (hi - lo):
+        return addr - base + lo
+    return None
 
 
 class Peripherals:
-    """Register store with a trace. See module docstring."""
+    """Register store with a trace. See module docstring.
 
-    def __init__(self, seed):
+    forced_bits: the busy/done bits of FORCED_BITS read as the waits
+        need them.
+    fold_aliases: an address in 0x60000000..0x6003ffff is turned into
+        its 0x3ff4xxxx form before it is stored and traced, so both views
+        are one cell. The microsecond counter exists at 0x60033c00 only
+        and keeps that address.
+    i2c_master: a store to an I2C master command word performs the
+        access on the modelled I2C registers (bit 24 set: write; clear:
+        the register's value appears in bits [23:16]); bit 25 (busy)
+        reads 0. Machine then leaves the ROM accessors unhooked, so the
+        library's own low-level routines run and I2C traffic appears in
+        the trace as R/W of the command words, not as IR/IW.
+    i2c_burst: for use without i2c_master. The four accessors stay
+        hooked (IR/IW in the trace), but a write command that the code
+        stores straight into a command word also reaches the modelled
+        I2C register, so a later IR sees it.
+    defaults: "seed" or "zero", what a register, frequency memory word
+        or I2C register that was never written reads as.
+
+    The gain memory is recorded (never read back by the code under
+    test): gain_mem[address] is the 64-bit entry, updated per byte lane
+    on a store to MC with the strobe (bit 16) set.
+    """
+
+    def __init__(self, seed, forced_bits=False, fold_aliases=False, i2c_master=False, i2c_burst=False,
+                 defaults="seed"):
+        if defaults not in ("seed", "zero"):
+            raise ValueError("defaults must be 'seed' or 'zero'")
         self.seed = seed
+        self.fold_aliases = fold_aliases
+        self.i2c_master = i2c_master
+        self.i2c_burst = i2c_burst
+        self.defaults = defaults
         self.regs = {}
         self.freq_mem = {}
+        self.gain_mem = {}
         self.i2c = {}
         self.trace = []
+        self.origins = None   # when a list: one entry per trace entry, from self.where()
+        self.where = None
         self.fixed = {}       # addr -> (mask, value) forced on reads
+        if forced_bits:
+            for addr, mask, value in FORCED_BITS:
+                self.force(addr, mask, value)
         self.usec = self._default("reg", USEC)   # advances on reads and delays
 
     def _default(self, kind, key):
+        if self.defaults == "zero":
+            return 0
         h = hashlib.sha256(f"{self.seed}:{kind}:{key}".encode()).digest()
         return struct.unpack("<I", h[:4])[0]
 
+    def force(self, addr, mask, value):
+        """Make the masked bits of a register read as 'value', through
+        either bus view of it."""
+        for a in (addr, alias_of(addr)):
+            if a is not None:
+                m0, v0 = self.fixed.get(a, (0, 0))
+                self.fixed[a] = (m0 | mask, (v0 & ~mask) | (value & mask))
+
+    def record(self, kind, a, v):
+        self.trace.append((kind, a, v))
+        if self.origins is not None:
+            self.origins.append(self.where() if self.where else None)
+
+    def clear_trace(self):
+        self.trace.clear()
+        if self.origins is not None:
+            self.origins.clear()
+
+    def model_state(self):
+        """What the model holds besides the trace, for comparing two runs."""
+        return {"registers": dict(self.regs), "frequency memory": dict(self.freq_mem),
+                "gain memory": dict(self.gain_mem), "I2C registers": dict(self.i2c)}
+
+    def _canon(self, addr):
+        if self.fold_aliases and ALIAS[0] <= addr < ALIAS[1] and addr != USEC:
+            return addr - ALIAS[0] + ALIAS[2]
+        return addr
+
+    def _i2c_value(self, key):
+        v = self.i2c.get(key)
+        if v is None:
+            v = self._default("i2c", key) & 0xFF
+        return v
+
     # memory-mapped registers
     def read(self, addr, size=4):
+        addr = self._canon(addr)
         if addr == USEC:
             self.usec = (self.usec + 9) & M32      # time passes between reads
             v = self.usec
@@ -67,34 +192,52 @@ class Peripherals:
             elif addr == FSW:
                 # a started retune completes at once
                 v = (v | 0x80000000) if v & 0x100 else (v & 0x7FFFFFFF)
+            elif self.i2c_master and addr in I2C_MASTERS:
+                v &= ~(1 << 25)            # a command completes at once
         if addr in self.fixed:
             m, val = self.fixed[addr]
             v = (v & ~m) | (val & m)
-        self.trace.append(("R", addr, v))
+        self.record("R", addr, v)
         return v
 
     def write(self, addr, size, v):
+        addr = self._canon(addr)
         if size != 4:
-            self.trace.append(("W%d" % size, addr, v))
+            self.record("W%d" % size, addr, v)
         else:
-            self.trace.append(("W", addr, v))
+            self.record("W", addr, v)
         if addr == FSW:
             old = self.regs.get(FSW, 0)
             if (v & 0x200) and not (old & 0x200):
                 self.freq_mem[v & 0xFF] = self.regs.get(MWR, 0)
+        elif addr == MC and v & 0x10000:
+            entry, data = self.gain_mem.get((v >> 8) & 0xFF, 0), self.regs.get(MD, 0)
+            for lane in range(8):
+                if v >> lane & 1:
+                    shift = 8 * lane
+                    entry = (entry & ~(0xFF << shift)) | ((data >> (shift & 31) & 0xFF) << shift)
+            self.gain_mem[(v >> 8) & 0xFF] = entry
+        elif (self.i2c_master or self.i2c_burst) and addr in I2C_MASTERS and size == 4:
+            key = (v & 0xFF, (addr - I2C_MASTERS[0]) // 4, (v >> 8) & 0xFF)
+            if v & (1 << 24):
+                self.i2c[key] = (v >> 16) & 0xFF
+            elif self.i2c_master:
+                v = (v & 0xFF00FFFF) | (self._i2c_value(key) << 16)
         self.regs[addr] = v
+
+    def delay(self, us):
+        self.record("D", None, us)
+        self.usec = (self.usec + us) & M32
 
     # internal I2C
     def i2c_read(self, block, host, reg):
         key = (block, host, reg)
-        v = self.i2c.get(key)
-        if v is None:
-            v = self._default("i2c", key) & 0xFF
-        self.trace.append(("IR", key, v))
+        v = self._i2c_value(key)
+        self.record("IR", key, v)
         return v
 
     def i2c_write(self, block, host, reg, data):
-        self.trace.append(("IW", (block, host, reg), data & 0xFF))
+        self.record("IW", (block, host, reg), data & 0xFF)
         self.i2c[(block, host, reg)] = data & 0xFF
 
 
@@ -113,10 +256,12 @@ def format_trace(trace):
 
 
 class Machine:
-    def __init__(self, target="esp32", seed=0, rom_rev="0"):
+    def __init__(self, target="esp32", seed=0, rom_rev="0", **model):
+        """model: the optional features of Peripherals (forced_bits,
+        fold_aliases, i2c_master, i2c_burst, defaults), e.g. from model_options()."""
         self.target = target
         ref = env.ref_dir(target)
-        self.per = Peripherals(seed)
+        self.per = Peripherals(seed, **model)
         self.mem = Memory()
         for lo, hi in MMIO:
             self.mem.add_hook(lo, hi, self.per.read, self.per.write)
@@ -151,17 +296,13 @@ class Machine:
     # -- hooks ---------------------------------------------------------
 
     def _hooks(self):
-        c, per, t = self.cpu, self.per, self.per.trace
+        c, per = self.cpu, self.per
 
         def ext(name, fn):
             c.func_hooks[self.addr[name]] = fn
 
         ext("esp_dport_access_reg_read", lambda cpu, a: self.mem.read(a[0], 4))
-        def delay(cpu, a):
-            t.append(("D", None, a[0]))
-            per.usec = (per.usec + a[0]) & M32
-
-        ext("ets_delay_us", delay)
+        ext("ets_delay_us", lambda cpu, a: per.delay(a[0]))
         ext("phy_enter_critical", lambda cpu, a: 0)
         ext("phy_exit_critical", lambda cpu, a: 0)
         ext("phy_printf", lambda cpu, a: 0)
@@ -214,6 +355,8 @@ class Machine:
             old = per.i2c_read(a[0] & 0xFF, a[1] & 0xFF, a[2] & 0xFF)
             per.i2c_write(a[0] & 0xFF, a[1] & 0xFF, a[2] & 0xFF, (old & ~mask) | ((a[5] << lsb) & mask))
 
+        if per.i2c_master:
+            return      # the ROM accessors and what they call run as code
         for name, fn in (("rom_i2c_readReg", rd), ("rom_i2c_writeReg", wr),
                          ("rom_i2c_readReg_Mask", rd_mask), ("rom_i2c_writeReg_Mask", wr_mask)):
             c.func_hooks[c.symbols[name]] = fn
@@ -245,3 +388,28 @@ class Machine:
 
     def call(self, name, *args):
         return self.cpu.call(name, *args)
+
+    # -- where an access came from -------------------------------------
+
+    def track_origins(self):
+        """Record, with every trace entry, the address of the instruction
+        that was executing (for a hooked import: the call to it). The
+        list is per.origins, parallel to per.trace."""
+        self.per.origins = [None] * len(self.per.trace)
+        self.per.where = lambda: self.cpu.pc
+
+    def function_range(self, pc):
+        """(first, last) address of the function that contains pc, taken
+        from the symbols of the disassembly; None outside the code."""
+        if pc is None:
+            return None
+        if getattr(self, "_starts", None) is None:
+            self._starts = sorted(self.cpu.names)
+        i = bisect.bisect_right(self._starts, pc) - 1
+        if i < 0:
+            return None
+        lo = self._starts[i]
+        hi = self._starts[i + 1] if i + 1 < len(self._starts) else lo + 1
+        while hi - 1 not in self.cpu.code and hi > lo + 1:
+            hi -= 1     # drop literal pools and padding before the next symbol
+        return lo, hi - 1

@@ -6,20 +6,61 @@ and print the trace of peripheral accesses.
 
 R/W: register read/write (address, value). IR/IW: internal I2C
 (block.host.register, value). D: delay in microseconds.
+
+An ARG is a number or, for the initialisation entry points, a buffer:
+  @init   pointer to ESP-IDF's default init data (read from the ESP-IDF
+          checkout; --max-tx-power sets CONFIG_ESP_PHY_MAX_TX_POWER)
+  @cal    pointer to a calibration structure: zeroed, or the content of
+          --cal-in FILE
+  partial, none, full   the calibration modes 0, 1, 2
+
+Initialisation needs model features that are off by default:
+
+  trace_orig.py --model forced,fold,i2c --cal-out full.bin \\
+      register_chipv7_phy @init @cal full
+  trace_orig.py --model forced,fold,i2c --cal-in full.bin \\
+      --then phy_close_rf --then phy_wakeup_init \\
+      register_chipv7_phy @init @cal none
+
+--then runs further calls on the same machine, one after another (the
+buffers stay where they are, so "@init @cal" may be given again).
+--cal-out saves the calibration structure after the last call; a
+relative name goes to build/emu/, which is also where --cal-in looks.
+The ROM table is installed before the first call unless that call is
+register_chipv7_phy, which installs it itself.
 """
 
 import argparse
+import collections
 import os
+import shlex
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from emu.machine import Machine, format_trace  # noqa: E402
+from emu import buffers  # noqa: E402
+from emu.machine import Machine, MODEL_OPTIONS, format_trace, model_options  # noqa: E402
+from emu.xtensa import EmuError  # noqa: E402
+
+FLAGS = 0x3FFB0058   # calibration-done flags (spec/state.md)
+
+
+def parse_arg(text):
+    if text == "@init":
+        return buffers.INIT_ADDR
+    if text == "@cal":
+        return buffers.CAL_ADDR
+    if text in buffers.MODES:
+        return buffers.MODES[text]
+    try:
+        return int(text, 0)
+    except ValueError:
+        raise SystemExit(f"argument '{text}': not a number, @init, @cal or a calibration mode")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("function")
-    ap.add_argument("args", nargs="*", type=lambda s: int(s, 0))
+    ap.add_argument("args", nargs="*")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--random-state", action="store_true",
                     help="fill the library's variables with seed-derived bytes first")
@@ -27,22 +68,80 @@ def main():
                     help="write bytes into memory before the call (repeatable)")
     ap.add_argument("--or32", action="append", default=[], metavar="ADDR:VALUE",
                     help="OR a 32-bit value into memory before the call (repeatable)")
+    ap.add_argument("--model", default="", metavar="LIST",
+                    help="comma-separated model features: " + ", ".join(MODEL_OPTIONS)
+                    + " (see machine.py; initialisation needs forced,fold,i2c or forced,fold)")
+    ap.add_argument("--then", action="append", default=[], metavar="'FUNCTION ARG...'",
+                    help="a further call on the same machine (repeatable)")
+    ap.add_argument("--cal-in", metavar="FILE", help="calibration structure to start from (default: zeroed)")
+    ap.add_argument("--cal-out", metavar="FILE", help="save the calibration structure after the last call")
+    ap.add_argument("--max-tx-power", type=int, default=20, help="for @init (default 20)")
+    ap.add_argument("--origin", action="store_true",
+                    help="append to each access the address range of the function it came from")
+    ap.add_argument("--origin-summary", action="store_true",
+                    help="after the trace, count the accesses per function address range")
+    ap.add_argument("--no-trace", action="store_true", help="print only the summaries")
+    ap.add_argument("--max-steps", type=int, default=50_000_000, help="instruction limit over all calls")
     args = ap.parse_args()
 
-    m = Machine(seed=args.seed)
+    calls = [(args.function, args.args)]
+    for t in args.then:
+        words = shlex.split(t)
+        if not words:
+            raise SystemExit("--then needs a function name")
+        calls.append((words[0], words[1:]))
+    calls = [(fn, [parse_arg(a) for a in a_list]) for fn, a_list in calls]
+
+    m = Machine(seed=args.seed, **model_options(args.model))
+    m.cpu.max_steps = args.max_steps
     if args.random_state:
         m.randomise_state(args.seed)
-    m.install_rom_table()
+    if calls[0][0] != "register_chipv7_phy":
+        m.install_rom_table()
     for p in args.poke:
         a, h = p.split(":")
         m.poke(int(a, 0), bytes.fromhex(h))
     for p in args.or32:
         a, v = (int(x, 0) for x in p.split(":"))
         m.mem.write(a, 4, m.mem.read(a, 4) | v)
-    m.per.trace.clear()
-    result = m.call(args.function, *args.args)
-    print(format_trace(m.per.trace))
-    print(f"# result {result:#x}, {m.cpu.steps} instructions", file=sys.stderr)
+    buffers.place(m, buffers.default_init_data(args.max_tx_power),
+                  buffers.load_cal(args.cal_in) if args.cal_in else None)
+    m.per.clear_trace()
+    if args.origin or args.origin_summary:
+        m.track_origins()
+
+    failed = False
+    for fn, fn_args in calls:
+        if fn not in m.cpu.symbols:
+            raise SystemExit(f"no function '{fn}' in the reference ELF or the ROM")
+        start, steps = len(m.per.trace), m.cpu.steps
+        if len(calls) > 1 and not args.no_trace:
+            print(f"# {fn}")
+        try:
+            result = m.call(fn, *fn_args)
+            note = f"result {result:#x}"
+        except EmuError as e:
+            failed = True
+            note = f"stopped: {e}"
+        lines = format_trace(m.per.trace[start:]).splitlines()
+        if args.origin:
+            for i, line in enumerate(lines):
+                r = m.function_range(m.per.origins[start + i])
+                lines[i] = f"{line:<24} ; {r[0]:#x}..{r[1]:#x}" if r else line
+        if lines and not args.no_trace:
+            print("\n".join(lines))
+        print(f"# {fn}: {note}, {len(m.per.trace) - start} accesses, {m.cpu.steps - steps} instructions, "
+              f"calibration-done flags {m.mem.read(FLAGS, 4):#010x}", file=sys.stderr)
+        if failed:
+            break
+    if args.origin_summary:
+        count = collections.Counter(m.function_range(pc) for pc in m.per.origins)
+        print("# accesses per function address range")
+        for r, n in sorted(count.items(), key=lambda kv: (kv[0] is None, kv[0])):
+            print(f"# {r[0]:#x}..{r[1]:#x} {n}" if r else f"# (outside the code) {n}")
+    if args.cal_out:
+        print(f"# calibration structure saved to {buffers.save_cal(m, args.cal_out)}", file=sys.stderr)
+    sys.exit(1 if failed else 0)
 
 
 if __name__ == "__main__":
