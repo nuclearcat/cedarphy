@@ -182,6 +182,26 @@ static void test_divider_bytes(void)
     CHECK_EQ(d[0], 47);
     CHECK_EQ(d[1], 255);
     CHECK_EQ(d[2], 254);
+    /* further values of the reference, spec/init_entry.md 2.3 */
+    {
+        static const struct { uint16_t f; uint8_t x; int16_t o; uint8_t b[3]; }
+        ref[] = {
+            { 2400, 0, -2, { 47, 255, 251 } },
+            { 2412, 0, -1, { 48, 102, 100 } },
+            { 2437, 0, -3, { 49, 59, 181 } },
+            { 2484, 0, -1, { 50, 204, 203 } },
+            { 2400, 1, -1, { 91, 19, 174 } },
+            { 2400, 2, -1, { 101, 85, 82 } },
+            { 2400, 0, -1024, { 47, 247, 119 } },
+        };
+
+        for (size_t i = 0; i < sizeof(ref) / sizeof(ref[0]); i++) {
+            cedar_rom60_rfpll_set_freq(ref[i].f, ref[i].x, ref[i].o, d);
+            CHECK_EQ(d[0], ref[i].b[0]);
+            CHECK_EQ(d[1], ref[i].b[1]);
+            CHECK_EQ(d[2], ref[i].b[2]);
+        }
+    }
     /* 24 and 32 MHz: 2400 MHz gives ratios 133.33 and 100 */
     cedar_rom60_rfpll_set_freq(2400, 2, 0, d);
     CHECK_EQ(d[0], 101);
@@ -744,7 +764,7 @@ static void test_bb_half(void)
             break;
         }
     CHECK_EQ(reg_accesses(first_hook + 3, park), 74);
-    /* SPEC-GAP in the code: the form of B9 is not stated; fixed here */
+    /* B9 with argument 0 is the fixed form (spec/tx_power.md 6) */
     CHECK_EQ(fake_reg(0x3ff4503cu), 0x77777777);
     CHECK_EQ(fake_reg(0x3ff4506cu), 0xfedcba98);
 
@@ -1246,19 +1266,30 @@ static void test_hybrid_export_init(void)
     CHECK_EQ(v8[4], 0x38);
     CHECK_EQ(v8[5], 0x01);
     CHECK_EQ(v8[6], 0xee);
-    /* every field the state has came back; the bytes it has no field
-     * for stay as the destination had them */
-    CHECK_EQ(memcmp(cal2, cal, 76), 0);
-    CHECK_EQ(cal2[76], 0);
-    CHECK_EQ(memcmp(cal2 + 78, cal + 78, 50), 0);
-    CHECK_EQ(cal2[128], 0);
-    CHECK_EQ(memcmp(cal2 + 129, cal + 129, 8), 0);
-    CHECK_EQ(cal2[137], 0);
-    CHECK_EQ(cal2[138], cal[138]);
-    CHECK_EQ(cal2[139], 0);
-    CHECK_EQ(memcmp(cal2 + 144, cal + 144, 42), 0);
-    CHECK_EQ(memcmp(cal2 + 188, cal + 188, 4), 0);
-    CHECK_EQ(cal2[192], 0);
+    /* spec/hybrid_link.md, M3: all 196 bytes go back, the ones
+     * without a field (76..77, 128, 137, 139..143, 186..187, 192..195)
+     * as they were loaded */
+    CHECK_EQ(memcmp(cal2, cal, sizeof(cal)), 0);
+    CHECK_EQ(cal2[76], cal[76]);
+    CHECK_EQ(cal2[128], cal[128]);
+    CHECK_EQ(cal2[137], cal[137]);
+    CHECK_EQ(cal2[143], cal[143]);
+    CHECK_EQ(cal2[187], cal[187]);
+    CHECK_EQ(cal2[195], cal[195]);
+    /* a field changed since the load wins over the image */
+    phy.cal.channel = 11;
+    phy.cal.bt_pa_level[7] = 0x5f;
+    cedar_hybrid_export_init(&phy, &out);
+    CHECK_EQ(cal2[81], 11);
+    CHECK_EQ(cal2[127], 0x5f);
+    CHECK_EQ(cal2[128], cal[128]);
+    CHECK_EQ(cal2[80], cal[80]);
+    /* board block offsets 0 and 5..10 (spec/state.md) */
+    CHECK_EQ(board2[0], board[0]);
+    CHECK_EQ(memcmp(board2 + 5, board + 5, 6), 0);
+    CHECK_EQ(phy.board.version, board[0]);
+    CHECK_EQ(phy.board.rx_comp_second[1], (int8_t)board[6]);
+    CHECK_EQ(phy.board.rx_comp_third[2], (int8_t)board[10]);
     /* a second import of the exported blocks gives the same state */
     cedar_phy_reset(&other);
     cedar_hybrid_import(&other, &out);
@@ -1274,6 +1305,87 @@ static void test_hybrid_export_init(void)
                     sizeof(phy.board.limit_20_second)), 0);
     CHECK_EQ(memcmp(other.board.target_power, phy.board.target_power,
                     sizeof(phy.board.target_power)), 0);
+}
+
+/* What init itself leaves for the export: the parsed board block with
+ * offsets 0 and 5..10 (spec/state.md, spec/init_data.md), the saved
+ * block of the calibration data byte for byte apart from what init
+ * recomputes, and the channel data source map
+ * (spec/init_defaults.md 7.2 step 3). */
+static void test_init_export(void)
+{
+    struct cedar_orig_map out;
+    uint8_t cal2[196], board2[94], map2[11];
+
+    fresh();
+    make_cal_data(FLAGS_STORED);
+    /* ESP-IDF's default values of the bytes concerned */
+    init_data[0] = 3;
+    init_data[32] = (uint8_t)-4;
+    init_data[33] = (uint8_t)-4;
+    init_data[34] = (uint8_t)-2;
+    init_data[35] = (uint8_t)-16;
+    init_data[36] = (uint8_t)-16;
+    init_data[37] = (uint8_t)-16;
+    /* bytes of the saved block no procedure uses */
+    cal_data[1036 + 76] = 0x71;
+    cal_data[1036 + 77] = 0x72;
+    cal_data[1036 + 128] = 0x73;
+    cal_data[1036 + 137] = 0x74;
+    cal_data[1036 + 139] = 0x75;
+    cal_data[1036 + 143] = 0x76;
+    cal_data[1036 + 186] = 0x77;
+    cal_data[1036 + 187] = 0x78;
+    cal_data[1036 + 192] = 0x79;
+    cal_data[1036 + 195] = 0x7a;
+    (void)cedar_cal_data_check(false, cal_data, init_data);
+    CHECK_EQ(cedar_register_chipv7_phy(&phy, init_data, cal_data, 1), 0);
+
+    memset(cal2, 0, sizeof(cal2));
+    memset(board2, 0xee, sizeof(board2));
+    memset(map2, 0xee, sizeof(map2));
+    memset(&out, 0, sizeof(out));
+    out.cal_block = cal2;
+    out.board_block = board2;
+    out.chan_src_map = map2;
+    cedar_hybrid_export_init(&phy, &out);
+
+    CHECK_EQ(board2[0], 3);
+    CHECK_EQ((int8_t)board2[5], -20);
+    CHECK_EQ((int8_t)board2[6], -20);
+    CHECK_EQ((int8_t)board2[7], -18);
+    CHECK_EQ((int8_t)board2[8], -30);
+    CHECK_EQ((int8_t)board2[9], -30);
+    CHECK_EQ((int8_t)board2[10], -30);
+    CHECK_EQ((int8_t)board2[2], -4);
+
+    CHECK_EQ(cal2[76], 0x71);
+    CHECK_EQ(cal2[77], 0x72);
+    CHECK_EQ(cal2[128], 0x73);
+    CHECK_EQ(cal2[137], 0x74);
+    CHECK_EQ(cal2[139], 0x75);
+    CHECK_EQ(cal2[143], 0x76);
+    CHECK_EQ(cal2[186], 0x77);
+    CHECK_EQ(cal2[187], 0x78);
+    CHECK_EQ(cal2[192], 0x79);
+    CHECK_EQ(cal2[195], 0x7a);
+    CHECK_EQ(cal2[0], 0x38);
+    CHECK_EQ(cal2[1], 0xff);
+    CHECK_EQ(cal2[2], 0xdf);
+    CHECK_EQ(cal2[81], 11);             /* init ends on channel 11 */
+    CHECK_EQ(cal2[84], 55);
+    CHECK_EQ(cal2[176], 72);
+    CHECK_EQ(cal2[177], 78);
+
+    /* the map is what the sequencer programming stored, and that is
+     * not the reset state */
+    CHECK_EQ(memcmp(map2, phy.chan_src_map, sizeof(map2)), 0);
+    {
+        static struct cedar_phy blank;
+
+        cedar_phy_reset(&blank);
+        CHECK_EQ(memcmp(map2, blank.chan_src_map, sizeof(map2)) != 0, 1);
+    }
 }
 
 int main(void)
@@ -1292,6 +1404,7 @@ int main(void)
     test_entry_point();
     test_wake_and_close();
     test_hybrid_export_init();
+    test_init_export();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
