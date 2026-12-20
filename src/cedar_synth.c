@@ -67,16 +67,22 @@
 /* ------------------------------------------------------------------ */
 
 /* Three 32-bit words per channel code, so 255 words and an 8-bit
- * address.  What initialisation appears to store in a record:
+ * address.  What the synthesiser calibration stores in a record
+ * (cedar_cal_synth.c):
  *   word 0 [7:0]    VCO tuning-capacitor code calibrated for this
  *                   frequency
- *   word 0 [15:8]   a second VCO setting
+ *   word 0 [15:8]   a second VCO setting: bit 7 set, three bits and a
+ *                   nibble read back after the search
  *   word 0 [31:24]  0 after calibration; the tracking below adds its
  *                   steps here too, so it ends up counting the net
  *                   drift since calibration
  *   word 1 [23:0]   fractional-N divider word (see FREQ_CORR below)
- *   word 2 [15:0]   receive-tank capacitor codes as Bluetooth wants
- *                   them
+ *   word 2 [7:0]    the two receive-tank register bytes as Bluetooth
+ *   word 2 [15:8]   wants them: bit 6 and the Wi-Fi code less 5, not
+ *                   below 1
+ *   word 2 [23:16]  a copy of a baseband PLL register and
+ *   word 2 [31:24]  of a register of the block at 0x68; no sequencer
+ *                   step uses them
  * Only the parts this file modifies are relied upon. */
 #define WORDS_PER_CODE       3u
 #define WORD_VCO             0u     /* capacitor code and drift count */
