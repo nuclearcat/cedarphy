@@ -33,6 +33,7 @@
 #define CAL_BT_PA_LEVEL     120  /* u8[8] */
 #define CAL_BT_ATTEN_LEVEL  129  /* u8[8] */
 #define CAL_BT_TX_ATTEN     138  /* u8 */
+#define CAL_BT_ATTEN_DIFF   139  /* i8[5] */
 #define CAL_BT_BB_GAIN      144  /* u16 */
 #define CAL_BT_TX_IQ        146  /* u16[3] */
 #define CAL_BT_TX_DC        152  /* u16[3][4] */

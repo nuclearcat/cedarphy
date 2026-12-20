@@ -62,6 +62,8 @@ void cedar_cal_block_load(struct cedar_cal *cal, const uint8_t *blk)
     memcpy(cal->bt_pa_level, blk + CAL_BT_PA_LEVEL, 8);
     memcpy(cal->bt_atten_level, blk + CAL_BT_ATTEN_LEVEL, 8);
     cal->bt_tx_atten = blk[CAL_BT_TX_ATTEN];
+    for (unsigned i = 0; i < 5; i++)
+        cal->bt_atten_diff[i] = (int8_t)blk[CAL_BT_ATTEN_DIFF + i];
     cal->bt_bb_gain = get16(blk + CAL_BT_BB_GAIN);
     for (unsigned i = 0; i < 3; i++)
         cal->bt_tx_iq[i] = get16(blk + CAL_BT_TX_IQ + 2 * i);
@@ -116,6 +118,8 @@ void cedar_cal_block_store(const struct cedar_cal *cal, uint8_t *blk)
     memcpy(blk + CAL_BT_PA_LEVEL, cal->bt_pa_level, 8);
     memcpy(blk + CAL_BT_ATTEN_LEVEL, cal->bt_atten_level, 8);
     blk[CAL_BT_TX_ATTEN] = cal->bt_tx_atten;
+    for (unsigned i = 0; i < 5; i++)
+        blk[CAL_BT_ATTEN_DIFF + i] = (uint8_t)cal->bt_atten_diff[i];
     put16(blk + CAL_BT_BB_GAIN, cal->bt_bb_gain);
     for (unsigned i = 0; i < 3; i++)
         put16(blk + CAL_BT_TX_IQ + 2 * i, cal->bt_tx_iq[i]);
