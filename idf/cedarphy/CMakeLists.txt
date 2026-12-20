@@ -45,6 +45,13 @@ file(STRINGS "${cedar_root}/target/esp32/cedar_wrap_list.h" cedar_wrap_lines REG
 if(NOT cedar_wrap_lines)
     message(FATAL_ERROR "cedarphy: no entries found in cedar_wrap_list.h")
 endif()
+# CEDARPHY_PASSTHROUGH=ON links everything but redirects nothing: the
+# original runs alone, with the shim available to test code that wants
+# to look at its state. For A/B measurements.
+option(CEDARPHY_PASSTHROUGH "Link cedarphy without taking over any entry point" OFF)
+if(CEDARPHY_PASSTHROUGH)
+    set(cedar_wrap_lines "")
+endif()
 foreach(line ${cedar_wrap_lines})
     string(REGEX REPLACE "^CEDAR_WRAP\\(([A-Za-z0-9_]+)\\).*" "\\1" name "${line}")
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${name}")

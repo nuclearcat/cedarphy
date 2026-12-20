@@ -215,12 +215,36 @@ compared with the original in emulation, all identical:
 - background TX power tracking, with the four ROM routines it needs
   reimplemented: 400 seeds, steered through the measurement gate.
 
-The hybrid build wraps 23 entry points and links for esp32 (test
-firmware and CedarMAC). **Not yet run on hardware.** To do with the
-boards: `tests/idf_app`, the radio test, and a check that the noise
-floor and the tracking correction settle to the same values as with
-the original. The emulation proves the same register traffic for the
-same inputs, not that the analogue readings are sensible.
+The hybrid build wraps 23 entry points (`spec/hybrid_link.md`).
+
+Hardware results with the M2 build, 2026-12-20, same two boards:
+
+- `tests/idf_app`: 42 cases, no difference from the original. Full
+  calibration at boot now runs through the replacements as well.
+- `tests/idf_radio`, beacons per pass: CedarMAC with cedarphy 157,
+  159, 158 (original 158, 159); stock Wi-Fi with cedarphy 153, 151 and
+  later 151, 151 (original 150, 152, 152, 152).
+- Noise floor in force, read every 5 s: -389 with CedarMAC and -384
+  with stock Wi-Fi, the same with the original and with cedarphy.
+- TX power tracking, read from the original's state every 5 s in a
+  build with cedarphy tracking and in a build where cedarphy is linked
+  but takes over nothing (`CEDARPHY_PASSTHROUGH`): detector readings
+  278..304 in both, correction stepping 0, 1, 2 over the first 20
+  passes in both. The two runs are not sample-for-sample comparable
+  (different frames are measured), so this shows the same behaviour,
+  not identity.
+
+A scare worth recording: one cedarphy run showed many more beacons
+leaking onto the neighbouring test channel than the preceding original
+run. Leaked beacons arrive about 40 dB down, at the receiver's limit,
+so their count swings with a few dB of path loss; the original shows
+the same counts when run directly afterwards. Comparisons of this kind
+need the two builds run back to back, and a cabled setup to say
+anything about output power.
+
+Not yet measured: the PA code that is not in the table
+(`spec/tx_power.md` 9), RX sensitivity on air, antenna switching (the
+boards have one antenna), long range.
 
 Next without hardware: M3, initialisation from stored calibration
 (`spec/cal_data.md`, the init path), and the search for a baseband

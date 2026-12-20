@@ -17,6 +17,32 @@
 
 #include "radio_test.h"
 
+int read_hw_noisefloor(void);   /* PHY library: noise floor in force, 0.25 dBm */
+
+#ifdef WITH_CEDARPHY
+#include "cedar_hybrid.h"
+#include "cedar_shim.h"
+
+/* The original's TX power tracking state (spec/state.md, spec/tx_tracking.md),
+ * read where the original keeps it, so that the same line can be printed
+ * whether the original or cedarphy is doing the tracking. */
+static void print_tracking(void)
+{
+    const struct cedar_orig_map *m = cedar_shim_orig_map();
+    const uint8_t *cal = m->cal_block;
+    printf("tx: track acc %d corr %d corr2 %d passes %u meas %d err %d armed %u | "
+           "pa %02x%02x bb %02x%02x cal-pa %02x%02x cal-bb %02x%02x maxp %d eff %d dis %u\n",
+           (int16_t)(cal[180] | cal[181] << 8), (int8_t)cal[184], (int8_t)cal[185],
+           *m->track_passes, (int16_t)(m->track_meas_power[0] | m->track_meas_power[1] << 8),
+           (int16_t)(m->track_err[0] | m->track_err[1] << 8), *m->pwdet_armed,
+           m->cur_gain[1], m->cur_gain[0], m->cur_gain[3], m->cur_gain[2],
+           cal[189], cal[188], cal[191], cal[190],
+           (int8_t)*m->max_power, (int8_t)*m->effective_max_power, *m->tracking_disabled);
+}
+#else
+static void print_tracking(void) {}
+#endif
+
 void app_main(void)
 {
     esp_err_t err = nvs_flash_init();
@@ -45,7 +71,9 @@ void app_main(void)
 
     uint8_t mac[6];
     esp_wifi_get_mac(WIFI_IF_AP, mac);
-#ifdef WITH_CEDARPHY
+#if defined(CEDARPHY_PASSTHROUGH)
+    printf("tx: PHY original (cedarphy linked, nothing taken over), ");
+#elif defined(WITH_CEDARPHY)
     printf("tx: PHY cedarphy hybrid, ");
 #else
     printf("tx: PHY original, ");
@@ -67,5 +95,7 @@ void app_main(void)
         esp_wifi_get_channel(&now, &second);
         printf("tx: channel %u requested, %u reported, err %d\n", rt_channels[i], now, err);
         vTaskDelay(pdMS_TO_TICKS(RT_TX_DWELL_MS));
+        printf("tx: channel %u noise floor %d\n", now, read_hw_noisefloor());
+        print_tracking();
     }
 }

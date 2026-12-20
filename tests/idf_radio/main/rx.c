@@ -16,7 +16,8 @@
 #include "radio_test.h"
 
 static volatile unsigned on_count, off_count;
-static volatile int on_rssi_sum;
+static volatile int on_rssi_sum, off_rssi_sum;
+static volatile unsigned off_by_channel[15];   /* by the channel the beacon declares */
 static volatile unsigned char listen_channel;
 static unsigned char bssid[6];
 static volatile int have_bssid;
@@ -48,6 +49,9 @@ static void sniff(void *buf, wifi_promiscuous_pkt_type_t type)
         on_rssi_sum += p->rx_ctrl.rssi;
     } else {
         off_count++;
+        off_rssi_sum += p->rx_ctrl.rssi;
+        if (declared >= 0 && declared < 15)
+            off_by_channel[declared]++;
     }
 }
 
@@ -77,11 +81,19 @@ void app_main(void)
             listen_channel = rt_channels[i];
             ESP_ERROR_CHECK(esp_wifi_set_channel(listen_channel, WIFI_SECOND_CHAN_NONE));
             on_count = off_count = 0;
-            on_rssi_sum = 0;
+            on_rssi_sum = off_rssi_sum = 0;
+            memset((void *)off_by_channel, 0, sizeof off_by_channel);
             vTaskDelay(pdMS_TO_TICKS(RT_RX_DWELL_MS));
             unsigned n = on_count;
             printf("rx: pass %u channel %2u: %3u beacons, mean rssi %d, other-channel %u\n", pass,
                    listen_channel, n, n ? on_rssi_sum / (int)n : 0, off_count);
+            if (off_count) {
+                printf("rx:   other-channel mean rssi %d, declared", off_rssi_sum / (int)off_count);
+                for (unsigned c = 0; c < 15; c++)
+                    if (off_by_channel[c])
+                        printf(" ch%u x%u", c, off_by_channel[c]);
+                printf("\n");
+            }
             total += n;
         }
         printf("rx: pass %u done, %u beacons", pass, total);
