@@ -24,29 +24,7 @@
  */
 #include <string.h>
 #include "cedar_hybrid.h"
-
-/* Offsets in the saved calibration block (196 bytes).  The meaning of
- * each field is with the matching member of struct cedar_cal. */
-#define CAL_DONE_FLAGS      0    /* u32 */
-#define CAL_BACKOFF_ANCHOR  4    /* i16[4] */
-#define CAL_TX_DC           12   /* u16[5][4] */
-#define CAL_TX_IQ           52   /* u16[2] */
-#define CAL_RX_IQ           56   /* u16[4] */
-#define CAL_TX_CAP          64   /* u8[12] */
-#define CAL_RX_NOISE        78   /* i16 */
-#define CAL_CHANNEL         81   /* i8 */
-#define CAL_HT40            82   /* u8 */
-#define CAL_BW_CFG          83   /* i8 */
-#define CAL_FILTER_CAP      84   /* u8[4] */
-#define CAL_LEVEL_TARGET    90   /* u8[6] */
-#define CAL_TX_ATTEN        96   /* i8[4][6] */
-#define CAL_RX_GAIN_MAX     176  /* u8 */
-#define CAL_NOISE_EST       178  /* i16 */
-#define CAL_TRACK_ACC       180  /* i16 */
-#define CAL_TRACK_ATTEN     182  /* i16 */
-#define CAL_TRACK_POWER     184  /* i8 */
-#define CAL_TRACK_POWER2    185  /* i8 */
-#define CAL_ANALOG_GAIN     188  /* u16[2]: PA code, baseband gain */
+#include "cedar_cal_block.h"
 
 /* Offsets in the board parameter block (94 bytes): the original's
  * parsed copy of the init data.  Meanings are with struct cedar_board. */
@@ -97,41 +75,6 @@ static int8_t s8(uint8_t v)
 static int16_t s16(const uint8_t *p)
 {
     return (int16_t)get16(p);
-}
-
-/* The saved calibration block: results of the init-time calibrations
- * and the radio's current channel and width. */
-static void import_cal(struct cedar_cal *cal, const uint8_t *blk)
-{
-    cal->done_flags = get32(blk + CAL_DONE_FLAGS);
-    for (unsigned i = 0; i < 4; i++)
-        cal->backoff_anchor[i] = s16(blk + CAL_BACKOFF_ANCHOR + 2 * i);
-    for (unsigned g = 0; g < 5; g++)
-        for (unsigned i = 0; i < 4; i++)
-            cal->tx_dc[g][i] = get16(blk + CAL_TX_DC + 2 * (4 * g + i));
-    for (unsigned i = 0; i < 2; i++)
-        cal->tx_iq[i] = get16(blk + CAL_TX_IQ + 2 * i);
-    for (unsigned i = 0; i < 4; i++)
-        cal->rx_iq[i] = get16(blk + CAL_RX_IQ + 2 * i);
-    memcpy(cal->tx_cap, blk + CAL_TX_CAP, 12);
-    cal->rx_noise = s16(blk + CAL_RX_NOISE);
-    cal->channel = s8(blk[CAL_CHANNEL]);
-    cal->ht40 = blk[CAL_HT40];
-    cal->bw_cfg = s8(blk[CAL_BW_CFG]);
-    memcpy(cal->filter_cap, blk + CAL_FILTER_CAP, 4);
-    memcpy(cal->level_target, blk + CAL_LEVEL_TARGET, CEDAR_NUM_LEVELS);
-    for (unsigned j = 0; j < 4; j++)
-        for (unsigned k = 0; k < CEDAR_NUM_LEVELS; k++)
-            cal->tx_atten[j][k] =
-                s8(blk[CAL_TX_ATTEN + CEDAR_NUM_LEVELS * j + k]);
-    cal->rx_gain_max = blk[CAL_RX_GAIN_MAX];
-    cal->noise_est = s16(blk + CAL_NOISE_EST);
-    cal->track_atten = s16(blk + CAL_TRACK_ATTEN);
-    cal->track_power = s8(blk[CAL_TRACK_POWER]);
-    cal->track_acc = s16(blk + CAL_TRACK_ACC);
-    cal->track_power2 = s8(blk[CAL_TRACK_POWER2]);
-    cal->cal_pa_code = get16(blk + CAL_ANALOG_GAIN);
-    cal->cal_bb_gain = get16(blk + CAL_ANALOG_GAIN + 2);
 }
 
 /* Board parameter block: the TX power parameters and the forced
@@ -311,8 +254,12 @@ static void import_tracking_vars(struct cedar_phy *phy,
 void cedar_hybrid_import(struct cedar_phy *phy,
                          const struct cedar_orig_map *map)
 {
-    if (map->cal_block)
-        import_cal(&phy->cal, map->cal_block);
+    if (map->cal_block) {
+        /* The image is kept too: fields this code has no use for go
+         * back unchanged when the whole block is written. */
+        memcpy(phy->cal_image, map->cal_block, CEDAR_SAVED_BLOCK_LEN);
+        cedar_cal_block_load(&phy->cal, map->cal_block);
+    }
     if (map->board_block)
         import_board(&phy->board, map->board_block);
     import_rx_dc(phy, map);

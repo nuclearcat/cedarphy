@@ -41,6 +41,10 @@
 #define CEDAR_CHAN_DATA_LEN   20   /* sequencer steps supported */
 #define CEDAR_SRC_MAP_LEN     11   /* sequencer steps used */
 #define CEDAR_VERSION_STR_LEN 40   /* version string buffer, bytes */
+#define CEDAR_SAVED_BLOCK_LEN 196  /* saved calibration block as it is
+                                      stored, bytes */
+#define CEDAR_RX_CODES_MAX    127  /* entries of a generated RX gain
+                                      table */
 
 /*
  * One interfering clock on the board whose harmonics may need a notch
@@ -155,6 +159,25 @@ struct cedar_cal {
                                                check, 0.25 dBm */
     uint8_t  bt_filter_cap[2];              /* Bluetooth channel filter
                                                capacitor codes */
+    uint8_t  rc_raw;                        /* raw result of the RC
+                                               time-constant measurement
+                                               the filter codes are
+                                               computed from */
+    /* Bluetooth transmitter: results of its calibrations, and the
+     * ladder of eight power levels recomputed from them at every
+     * boot. */
+    uint8_t  bt_pa_level[8];                /* PA code per level */
+    uint8_t  bt_atten_level[8];             /* digital attenuation per
+                                               level, 0..64, 0.25 dB */
+    uint8_t  bt_tx_atten;                   /* from the power
+                                               calibration */
+    uint16_t bt_bb_gain;                    /* baseband gain code */
+    uint16_t bt_tx_iq[3];                   /* I/Q corrections, one per
+                                               calibrated setting */
+    uint16_t bt_tx_dc[3][4];                /* carrier-leak corrections */
+    uint8_t  rx_gain_max_bt;                /* index of the last entry of
+                                               the Bluetooth RX gain
+                                               table */
     int16_t  track_acc;                     /* power tracking: the loop
                                                filter's accumulator,
                                                1/16 dB */
@@ -304,6 +327,30 @@ struct cedar_phy {
     uint8_t  bias_value;                    /* register 0 of the bias
                                                block: 38, or 42 after a
                                                failed synthesiser probe */
+    uint8_t  cal_image[CEDAR_SAVED_BLOCK_LEN]; /* the saved calibration
+                                               block as last loaded, in
+                                               its stored layout.  The
+                                               working copy is "cal";
+                                               this keeps the fields
+                                               this code does not use,
+                                               so that they survive a
+                                               round trip */
+    uint8_t  temp_code_at_init;             /* a second copy of
+                                               ref_temp_code; its reader
+                                               is not known */
+    uint16_t bt_pa_code;                    /* Bluetooth PA code the
+                                               level ladder is built
+                                               from; initially 0x7a */
+    int8_t   bt_atten_offset;               /* added to bt_tx_atten */
+    uint8_t  bt_gain_forced;                /* freezes the Bluetooth
+                                               gain settings; most
+                                               likely a test facility */
+    /* The RX gain tables generated at init, kept for the gain memory
+     * write that follows in the same call.  (The reference holds them
+     * on its stack; every reachable path generates before it uses
+     * them, so keeping them here behaves the same.) */
+    uint16_t rx_codes_bt[CEDAR_RX_CODES_MAX];
+    uint16_t rx_codes_wifi[CEDAR_RX_CODES_MAX];
 };
 
 /*
