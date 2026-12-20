@@ -562,10 +562,13 @@ practice).
   0x400d6ad0..0x400d6b9f (208, replaced entry 78, one measurement
   pair); 0x400d6958..0x400d69b2 (91, TX calibration mode on);
   0x400d69b8..0x400d69e5 (46, replaced entry 73, mode off).
-- ROM-table entries: ROM 10, 17, 19, 47, 49, 52, 55, 69, 74, 77, 80;
+- ROM-table entries: ROM 10, 17, 19, 42 (with 38 and 40, inside
+  entry 10), 47, 49, 52, 55, 69, 74, 77, 80;
   replaced 15, 16, 43, 46, 48, 54, 67, 68, 70, 71, 73, 75, 76, 78.
-  Entry 69 (ROM, `rom_txdc_cal_init`) is the DC driver: it must be
-  read in the ROM and specified here. Entry 79 exists in ROM, but the
+  Entry 47 is used only with a PA code that has bit 8 set and by the
+  Bluetooth forms.
+  Entry 69 (ROM, `rom_txdc_cal_init`) is the DC driver
+  (`spec/cal_tx_dc_iq.md` 3). Entry 79 exists in ROM, but the
   library calls its own search directly.
 - I2C: 0x67/1 register 0 (loopback switch, inside ROM entry 10).
 - Registers: 0x3ff4e04c (DC comparator: start, done bit 24, results
@@ -577,11 +580,14 @@ practice).
   successive-approximation searches of 12 steps (step size 124
   halving to 1, the last four values averaged) on the forced DC
   words, driven by the comparator bits. IQ: a tone, the detector, and
-  a search over gain and phase correction that minimises the image
-  power.
+  a direct estimate of the gain and phase error from four test
+  signals: three estimate-and-correct rounds and an averaged fourth,
+  not a minimisation of image power (`spec/cal_tx_dc_iq.md` 6).
 - State produced: TX DC table (saved block offset 12, 20 words; the
-  IQ step is handed rows 1 and 4 and may rewrite them), TX IQ words (offset 52), two bytes
-  at offset 76 from the loopback setting; flags bits 19 and 14.
+  IQ step only reads rows 1 and 4: the one DC search it runs, in the
+  loopback calibration, writes a stack buffer), TX IQ words (offset
+  52), the IQ word of the loopback calibration (offset 76); flags
+  bits 19 and 14.
 - Depends on: unit 2 (parallel bus), unit 9 for the attenuation
   starting point (the IQ step reads TX attenuation byte 20, saved
   block offset 116), `spec/tx_tracking.md` 4 and 9.
@@ -679,15 +685,19 @@ supply voltage (**Likely**).
   registers).
 - ROM-table entries: ROM 11, 17, 19, 44, 45, 47, 49, 52, 55, 74, 77,
   80, 93, 94; replaced 13, 15, 43, 46, 48, 54, 67, 70, 71, 73, 75,
-  76, 78, 91, 97.
+  76, 78, 91, 97. Of these the power step uses, itself or through
+  its helpers, 15, 17, 19, 43, 46, 47, 48, 49, 52, 54, 55, 67, 71,
+  73, 75, 76, 91, 93 and 94; the routine of entry 97 is called
+  directly, not through the table (`spec/cal_bt_tx.md` 2).
 - I2C: 0x6b/2 registers 1, 2 (through entry 91).
 - Registers: 0x3ff46000, 0x3ff4600c, 0x3ff46010, gain memory port,
   detector set, parallel bus set, 0x3ff4e04c, retune.
 - The power step retunes to channels 7, 1, 3, 11 in that order.
 - State produced: saved block offsets 138 (Bluetooth TX attenuation),
-  139.. (per-channel differences), 142, 143, 144 (baseband gain), 146
-  (three TX IQ words), 152 (TX DC table, 12 words); flags bits 12, 11,
-  15.
+  140..142 (differences for channels 1, 3, 11), 143 (copy of 142;
+  139 is the reference entry, never written), 144 (baseband gain), 146
+  (three TX IQ words), 152 (TX DC table, 12 words); the Bluetooth PA
+  code (0x3ffb0004); flags bits 12, 11, 15.
 - Depends on: units 7 and 9 (it reuses their procedures with
   Bluetooth settings); `spec/tx_power.md` 7 (force sequence), 8, 9.
 - M4 for the three calibrations (7686 accesses); the gain table apply
@@ -743,21 +753,28 @@ calibrations that follow; it also runs when they are skipped
   0x400d0c34..0x400d0ce5 (178, ordering of per-channel results);
   0x400d7498..0x400d78d7 (1088, one calibration step);
   0x400d7418..0x400d747b (100); 0x400d7120..0x400d7412 (755, replaced
-  entry 84); 0x400d7078..0x400d70ed (118, replaced entry 83);
+  entry 84, used by unit 13 only); 0x400d7078..0x400d70ed (118,
+  replaced entry 83);
   0x400d6f80..0x400d7016 (151, replaced entry 81);
   0x400d7028..0x400d705b (52, replaced entry 82);
   0x400db1d8..0x400db1fa (35, retune only).
-- ROM-table entries: ROM 11, 40, 41, 42, 44, 45, 47, 49, 50, 52, 80,
-  93; replaced 15, 16, 43, 46, 48, 81, 82, 83, 84.
+- ROM-table entries: ROM 11, 38 (the I2C read of the Bluetooth
+  capacitor byte), 40, 41, 42, 44, 45, 47, 49, 50, 52, 80,
+  93; replaced 15, 16, 43, 46, 48, 81, 82, 83. Entry 84 is not
+  called by the RX DC sweep, which has a step routine of its own
+  (`spec/cal_rx.md` 3.2); its only caller on the init path is the
+  RX IQ calibration of unit 13.
 - I2C: 0x64/0 registers 4, 7; 0x67/1 register 15.
 - Registers: 0x3ff46060, 0x3ff4607c (estimator: length, start, done
   bit 31), 0x3ff460dc, 0x3ff460e0, 0x3ff460e4 (results), 0x3ff450dc,
   0x3ff460a0, parallel bus set and read-back (0x3ff460a8, 0x3ff460ac),
   a retune per channel.
-- Retunes seen in the Wi-Fi pass: channel 14 three times, then
+- Retunes: channel 14 three times (at the start and at the end of
+  the Bluetooth sweep, at the start of the Wi-Fi sweep), then
   channels 1..14 in order (the per-channel entries).
 - State produced: RF DC table (0x3ffb0120, 34 words), baseband DC
-  table (0x3ffb0218, 4 words); flags bits 8 and 17.
+  table (0x3ffb0218, 4 words); current channel (saved block offset
+  81, left at 14); flags bits 8 and 17.
 - Depends on: units 2, 11 (gain tables); `spec/channel_change.md` 4.
 - M4. 4982 accesses (both modes).
 
@@ -770,13 +787,17 @@ gain (**Likely**, `spec/state.md` "RX DC tables").
 
 - Functions: 0x400d08ec..0x400d0c2e (835).
 - ROM-table entries: ROM 8, 10, 17, 19, 44, 45, 47, 74, 80, 85, 86,
-  87, 88, 89, 93 (85..88 are reached inside 89); replaced 15, 16, 46,
-  81, 82, 83, 84. ROM code here uses `__divdi3`.
+  87, 88, 89, 93 (85..88 are reached inside 89; 93 is not called by
+  the procedure itself but through entry 83 inside entry 84);
+  replaced 15, 16, 46, 81, 82, 83, 84. ROM code here uses `__divdi3`.
 - I2C: 0x64/0 register 4; 0x67/1 register 0.
-- Registers: estimator set, 0x3ff450dc, 0x3ff46080..0x3ff4608c (as
+- Registers: estimator set, 0x3ff450dc (bits 12, 27, 28 and the RX
+  correction fields; through entry 74 also the TX IQ fields),
+  0x3ff46080..0x3ff4608c (as
   0x60006080.. from ROM), 0x3ff460b8, 0x3ff460bc, parallel bus.
-- State produced: RX IQ words (saved block offset 56, 4 words); flags
-  bit 10.
+- State read: the IQ word of the loopback TX IQ calibration (saved
+  block offset 76). State produced: RX IQ words (saved block offset
+  56, 4 words); flags bit 10.
 - Depends on: units 2, 7 (the TX path and TX IQ register as signal
   source), 12 (estimator, entry 84).
 - M4. 2998 accesses. Most of the algorithm is ROM code (entries
@@ -1114,7 +1135,8 @@ global in the original except where marked.
 Saved block fields first named in this file (to be confirmed by the
 unit that owns them): offset 76 (2 bytes, loopback TX IQ result), 80
 (raw RC code), 88, 89 (Bluetooth filter codes), 138 (Bluetooth TX
-attenuation), 139..141 (per-channel differences), 142, 143, 144
+attenuation), 139 (reference entry, never written), 140..142
+(differences for channels 1, 3, 11), 143 (copy of 142), 144
 (uint16_t, Bluetooth baseband gain), 146 (uint16_t[3], Bluetooth TX
 IQ), 152 (uint16_t[3][4], Bluetooth TX DC), 177 (Bluetooth RX gain
 maximum), 192 (uint32_t: supply reading in the high half,
@@ -1179,8 +1201,12 @@ by name): 0x40083148, 0x400d9934, 0x40080818, 0x400d0584, 0x400d0650.
 - Replaced entry 71 was only partly specified before
   (`spec/init_baseband.md` 7.7).
 - Two exported functions outside the init path call into these
-  procedures and are in no spec yet: 0x400d2820..0x400d283d (clears
+  procedures: 0x400d2820..0x400d283d (clears
   flags bits 5, 9, 17 and reruns the RX gain driver at 2437 MHz) and
   0x400da438..0x400da44b (stores a byte at 0x3ffb02a4 and reruns the
-  temperature sensor set-up). Neither is imported by CedarMAC as far
-  as is known; to be checked against `spec/interface.md`.
+  temperature sensor set-up). Both are specified in
+  `spec/cal_bt_tx.md` 3. Neither is imported by CedarMAC
+  (confirmed): the first has no importer at all and is reached
+  through `rx_gain_level` (`librftest.a`); the second,
+  `phy_bt_power_track`, is imported by `libbtdm_app.a`,
+  `libbttestmode.a` and `librftest.a`.

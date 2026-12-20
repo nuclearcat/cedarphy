@@ -110,6 +110,22 @@ Declared in CedarMAC's `main/esp32_radio.c`.
 | `bb_wdt_int_enable` | `void (uint8_t enable)` | radio setup and teardown |
 | `bb_wdt_timeout_clear` | `void (void)` | baseband watchdog interrupt |
 
+Five more are called by CedarMAC sources and are not among the 25 of
+the image examined (found by searching the sources,
+`spec/cal_bt_tx.md` 3.4). The first three are declared in CedarMAC's
+`main/radio_phy.c` and specified in `spec/runtime.md` 9 and 10; the
+last two are declared in `components/cedarmac/csi.c`, which is built
+in the CSI role only, and have **no specification yet**
+(`spec/cal_bt_tx.md` 4, group D).
+
+| Symbol | Signature | When called |
+|--------|-----------|-------------|
+| `phy_set_most_tpw` | `void (int8_t power)` | TX power ceiling set |
+| `phy_get_most_tpw` | `int8_t (void)` | TX power ceiling query |
+| `set_rx_sense` | `void (int dbm)` | receiver sensitivity set |
+| `phy_chan_dump_cfg` | `void (int manual, int shift, int legacy, int ht, int stbc)` | CSI capture set-up; unspecified |
+| `phy_chan_filt_set` | `void (int filter, int merge)` | CSI capture set-up; unspecified |
+
 **Meaning (not normative).**
 
 - `chip_v7_set_chan_nomac(center, side)`: `center` is the channel to
@@ -172,6 +188,24 @@ then the symbols must exist for the link to succeed.
   release it. (**Likely**)
 - `phy_get_fetx_delay`: the front-end TX delay (0 or 40) that
   Bluetooth timing must allow for (`spec/bandwidth.md` 4). (**Likely**)
+
+### 2.4 Imported only by the Bluetooth controller or the test libraries
+
+Not needed by a Wi-Fi-only image; listed for an image with the
+Bluetooth controller or the RF test library (`spec/cal_bt_tx.md` 3
+has the specifications and 3.4 the search for importers). Signatures
+are from the original's debug information; no open header declares
+these functions for the ESP32.
+
+| Symbol | Signature | Imported by |
+|--------|-----------|-------------|
+| `phy_bt_power_track` | `void (bool enable)` | `libbtdm_app.a`, `libbttestmode.a`, `librftest.a` |
+| `rx_gain_level` | `void (bool level)` | `librftest.a` |
+| `set_tx_gain_table_bt` | `void (void)` | `libbttestmode.a`, `librftest.a` |
+
+`librftest.a` also imports 29 variables of the library as data
+symbols and `libbttestmode.a` two, so for those libraries the layout
+of `spec/state.md` is an interface too.
 
 ## 3. What the library imports
 

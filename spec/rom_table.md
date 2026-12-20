@@ -251,28 +251,28 @@ name for this radio; `qdb` quarter dB.
 | 65 | `rom_chip_v7_tx_init` | Default analogue settings of the transmit chain. | **Likely** |
 | 66 | `rom_chip_v7_bt_init` | Default analogue settings for Bluetooth. | **Likely** |
 | 67 | `rom_txbbgain_to_index` | TX baseband gain code to index 0..4 (`spec/tx_power.md` 8). | **Known** (spec) |
-| 68 | `rom_index_to_txbbgain` | The inverse: 1..4 -> 0x20, 0xa0, 0x120, 0x30, otherwise 0x100. | **Likely** |
-| 69 | `rom_txdc_cal_init` | Prepare the TX carrier-leak (DC offset) calibration. | **Likely** |
-| 70 | `rom_txdc_cal_v70` | Run it. | **Likely** |
+| 68 | `rom_index_to_txbbgain` | The inverse: 1..4 -> 0x20, 0xa0, 0x120, 0x30, otherwise 0x100 (`spec/cal_tx_dc_iq.md` 1.1). | **Known** (spec) |
+| 69 | `rom_txdc_cal_init` | The whole Wi-Fi TX carrier-leak (DC offset) calibration, not a preparation: chain on, the search of entry 70 at each of the five baseband gains, chain back (`spec/cal_tx_dc_iq.md` 3). | **Known** (ROM) |
+| 70 | `rom_txdc_cal_v70` | One search of the four DC correction words at the baseband gain already forced (`spec/cal_tx_dc_iq.md` 2). | **Known** (spec) |
 | 71 | `rom_en_pwdet` | Switch on the TX power detector and its ADC path. | **Likely** |
 | 72 | (none) | Empty slot. | **Known** |
 | 73 | `rom_txcal_work_mode` | Leave TX calibration: tone off, TX clock off, receive chain on, bus back to memory-driven. | **Likely** |
-| 74 | `rom_txiq_set_reg` | Load a TX I/Q correction into its register. | **Likely** |
+| 74 | `rom_txiq_set_reg` | Clamp a TX I/Q correction to its field (gain 15, phase 31), write that field of 0x3ff450dc and return the clamped value (`spec/cal_tx_dc_iq.md` 1.3). | **Known** (ROM) |
 | 75 | `rom_read_sar_dout` | Read the eight 12-bit results of the detector ADC (0x3ff4e080 onward, stored inverted). | **Likely** |
 | 76 | `rom_get_fm_sar_dout` | Trigger a conversion and return signal and reference levels with the offset removed; the result is the mean of four of the eight samples (`spec/cal_tx_power.md` 1.5). | **Known** |
 | 77 | `rom_txtone_linear_pwr` | Detector reading of a test tone as a linear ratio, summed over four conversions; the sums are 16-bit and can wrap (`spec/cal_tx_power.md` 1.7). | **Known** |
-| 78 | `rom_txiq_get_mis_pwr` | Measure the image power for two trial settings; the raw data of TX I/Q calibration. | **Likely** |
-| 79 | `rom_txiq_cover` | Search loop of TX I/Q calibration ("converge"). | **Guess** |
+| 78 | `rom_txiq_get_mis_pwr` | Measure the tone power in two configurations of the tone generator (not for two trial corrections); the raw data of TX I/Q calibration (`spec/cal_tx_dc_iq.md` 5). | **Known** (spec) |
+| 79 | `rom_txiq_cover` | Search loop of TX I/Q calibration ("converge"). Called by nothing in the library, which has a routine of the same interface that it calls directly (`spec/cal_tx_dc_iq.md` 6). | **Guess** for the ROM's version |
 | 80 | `rom_abs_temp` | Absolute value. | **Known** (ROM) |
 | 81 | `rom_iq_est_enable` | Start the baseband DC/IQ estimator over a given number of samples and wait for it. | **Likely** |
 | 82 | `rom_iq_est_disable` | Stop it. | **Likely** |
 | 83 | `rom_dc_iq_est` | Run the estimator once: mean I, mean Q, and the remaining signal power in dB. | **Likely** |
 | 84 | `rom_pbus_rx_dco_cal` | RX DC-offset calibration for one gain setting, using forced bus words. | **Likely** |
-| 85 | `rom_rxiq_get_mis` | Measure RX I/Q mismatch. | **Guess** |
-| 86 | `rom_rxiq_set_reg` | Load an RX I/Q correction. | **Guess** |
-| 87 | `rom_rxiq_cover_mg_mp` | Search loop of RX I/Q calibration, magnitude and phase. | **Guess** |
-| 88 | `rom_rfcal_rxiq` | RX I/Q calibration, top level. | **Guess** |
-| 89 | `rom_get_rfcal_rxiq_data` | One RX I/Q calibration measurement packed as a correction word. | **Guess** |
+| 85 | `rom_rxiq_get_mis` | Compute the RX gain and phase mismatch from the four correlation registers of the estimator (`spec/cal_rx.md` 4.3). | **Known** (ROM) |
+| 86 | `rom_rxiq_set_reg` | Load one RX correction field of 0x3ff450dc, limited to 15 (gain) or 31 (phase) (`spec/cal_rx.md` 4.2). | **Known** (ROM) |
+| 87 | `rom_rxiq_cover_mg_mp` | Two measure-and-correct rounds of RX I/Q calibration, magnitude and phase (`spec/cal_rx.md` 4.4). | **Known** (ROM) |
+| 88 | `rom_rfcal_rxiq` | Entry 87 between tone on and tone off (`spec/cal_rx.md` 4.5). | **Known** (ROM) |
+| 89 | `rom_get_rfcal_rxiq_data` | Repeat entry 88 until two consecutive results agree, at most four times, and pack the 11-bit correction word (`spec/cal_rx.md` 4.6). | **Known** (ROM) |
 | 90 | `rom_set_chan_cal_interp` | Interpolate a calibration value across channels (`spec/channel_change.md` 7.4). | **Known** (spec) |
 | 91 | `rom_set_txcap_reg` | Write the TX tuning capacitors for a channel (`spec/channel_change.md` 7.3). | **Known** (spec) |
 | 92 | `rom_rfcal_txcap` | Find those capacitor codes by maximising detected tone power. | **Likely** |

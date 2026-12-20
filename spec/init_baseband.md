@@ -275,7 +275,9 @@ sub-procedures at 0x40080780..0x4008080a, 0x400802e0..0x400803d9 and
 Inputs: `sb[138]` (uint8_t, Bluetooth TX attenuation from the power
 calibration), the int8_t at 0x3ffb029e (Bluetooth attenuation offset,
 initially 0), the uint16_t at 0x3ffb0004 (Bluetooth PA code, initially
-0x7a), `sb16[144]`.
+0x7a; on a boot that calibrates, the Bluetooth TX power calibration
+may have changed it just before, `spec/cal_bt_tx.md` 2.1 step 4.6),
+`sb16[144]`.
 
 1. `t = sb[138] + offset` as an int (offset sign-extended);
    `a = t mod 256`.
@@ -488,10 +490,18 @@ Oddities, reproduced as observed:
 - 0x3ff5c02c `[14:8]` and 0x3ff5c0a4 `[21:15]`: the highest table
   index the AGC may use, for Wi-Fi and for Bluetooth (**Likely**; the
   values are exactly the last indexes written).
-- 0x3ff450dc bits 11, 12, 27, 28: **Guess** enables that let the
-  hardware take RX DC and IQ corrections from the gain memory entries
-  instead of from forced registers (two bits per receiver, or one per
-  correction type); set one at a time as observed.
+- 0x3ff450dc bits 11, 12, 27, 28: bits 11 and 12 belong to the TX
+  I/Q correction and bits 27 and 28 to the RX I/Q correction. Bit 12
+  (**Likely**) lets the hardware take the TX IQ correction from the
+  gain memory entry in use instead of from the register fields: the
+  TX IQ calibration clears it around its search and sets it again;
+  bit 11 (**Guess**) enables that correction as such
+  (`spec/cal_tx_dc_iq.md` 0). Bit 28 (**Likely**) is the same
+  switch for the RX IQ correction: cleared for the RX IQ calibration
+  and set after it; bit 27 (**Likely**) enables the RX IQ correction:
+  the RX IQ calibration sets it and the RX DC calibration clears it
+  for its measurements (`spec/cal_rx.md` 0). Set one at a time as
+  observed.
 
 ### 6.3 Table generation
 
@@ -1033,7 +1043,7 @@ the original's symbol table.
 | 0x3ffb0042 | uint8_t | re-entry (`spec/state.md`) | 0 | global | read in 1 (G) |
 | 0x3ffb0044 | uint8_t | initialised (`spec/state.md`) | 0 | global | read in 1 (G) |
 | 0x3ffb0008 | uint16_t[2] | current analogue gain: PA code, baseband gain (`spec/state.md`) | 0x5f, 0x120 | global | written in 3 and 7.1; read in 1 (B3, B8) |
-| 0x3ffb0004 | uint16_t | Bluetooth PA code | 0x7a | global | read in 4.3 |
+| 0x3ffb0004 | uint16_t | Bluetooth PA code | 0x7a | global | read in 4.3; written by the Bluetooth TX power calibration (`spec/cal_bt_tx.md` 2.1) |
 | 0x3ffb029e | int8_t | Bluetooth attenuation offset | 0 | global | read in 4.3 |
 | 0x3ffb0038 | uint8_t | Bluetooth gain forced | 0 | global | read in 4.1 and 4.5 |
 | 0x3ffb0012 | uint8_t | `n_bb` (`spec/state.md`) | 22 | global | written in 6.2 (28 at init); read in 6.2, 6.4 |
@@ -1148,7 +1158,8 @@ arguments other than 255; the M4 branches that this file only names.
   of a PA code that is not in the table (the original then uses an
   uninitialised value; `spec/tx_power.md` 9.1, path D, specifies 0). The initial Bluetooth PA code 0x7a is in the
   table; 0x3ffb0004 is otherwise referenced only by the Bluetooth power
-  calibration (M4); 0x3ffb029e also by code at 0x400839fb, 0x40083b9b
+  calibration (M4, `spec/cal_bt_tx.md` 2.1), which can change it on a
+  boot that calibrates and stores table codes only; 0x3ffb029e also by code at 0x400839fb, 0x40083b9b
   and 0x40083c14, outside the init path and not analysed here.
 - Section 4.4 reads `base` back from 0x3ff46000 instead of using 110.
   On hardware this only works if the field reads back as written;

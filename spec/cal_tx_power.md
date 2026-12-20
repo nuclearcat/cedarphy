@@ -142,7 +142,12 @@ Internal I2C, block 0x6b, host 2:
 ### 1.1 TX calibration mode on
 
 Observed at 0x400d6958..0x400d69b2. One argument `m`, of which the low
-8 bits are used. Both callers pass 0.
+8 bits are used. The callers in this file pass 0. Two callers
+outside it pass 1, which is the case in which entry 54 reads and
+rewrites bus word (1, 1) (`spec/init_defaults.md` 3.9): the
+Bluetooth TX power calibration (`spec/cal_bt_tx.md` 2.2) and the TX
+IQ calibration in its Bluetooth mode (`spec/cal_tx_dc_iq.md` 7
+step 3; modes 0 and 2 pass 0).
 
 1. Entry 48 (parallel bus forced mode), no arguments.
 2. Entry 54 (transmit chain on) with

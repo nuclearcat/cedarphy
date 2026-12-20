@@ -857,6 +857,33 @@ ends at the hidden value or one code above it (0 or 511 when the
 hidden value is outside the range), and the IQ words reproduce the
 hidden gain and phase error, clamped to -15..15 and -31..31.
 
+**The implementation written from this file** (`src/cedar_cal_txdc.c`,
+`src/cedar_cal_txiq.c`) was compared with the original by
+`analysis/emu/compare.py`, seeds 1 to 8, as host code and as Xtensa
+code (`--xt`), with the stock model and with the calibration models
+of `analysis/emu/machine.py` (`--model-add cal`: comparator with
+hidden flip points, detector that follows tone and correction, bus
+read-back, closed-loop estimator):
+
+- `all` (38 cases; `init_badsum` runs all four routines and
+  everything before them with no code of the original on our side,
+  the ROM's entry 69 calling our entry 70): identical;
+- `--hybrid all` (17 cases, to the end of init) with all four ours,
+  each alone ours and all calibrations ours, and with `--table ours`:
+  identical;
+- direct calls of entries 68, 70, 78, the search of section 6,
+  section 7 (modes 0, 1, 2, 3 and 255, `att` at the wrap points) and
+  the drivers of sections 3, 4, 8 and 9 with random arguments and
+  state, original against ours as Xtensa code (a scratch driver, not
+  in the repository): 960 calls, 1.96 million accesses, identical.
+
+Nine single-line changes made to a copy of the implementation (a
+rounding constant, a clamp, which read a comparator bit is taken
+from, the early-exit threshold and the like) were tried against
+`init_badsum`: the stock model noticed one, the calibration models
+eight. The ninth moved the upper edge of the level window of section
+7 step 7.4 by 40; no seed put a reading there.
+
 A note on the emulator: without the `i2c` model its stand-in for
 entry 42 cuts the data to the field, which the ROM does not
 (`spec/init_defaults.md` 2.3). It matters only for entry 10 with an
@@ -901,8 +928,8 @@ Not resolved by analysis:
 
 ## 14. Corrections to other specifications
 
-Found while this unit was specified; not applied (this analysis writes
-only this file).
+Found while this unit was specified. **Applied** to the files named;
+the list is kept as the record of what changed.
 
 - `spec/init_overview.md`, unit 7: "the IQ step is handed rows 1 and
   4 and may rewrite them" is wrong. Rows 1 and 4 are only read; the

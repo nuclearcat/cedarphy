@@ -80,7 +80,7 @@ listed so that the table covers all 196 bytes.
 | 52 | uint16_t[2] | TX IQ words | yes |
 | 56 | uint16_t[4] | RX IQ words | yes |
 | 64 | uint8_t[12] | TX capacitor values | yes |
-| 76 | uint16_t | one further IQ-format word | no |
+| 76 | uint16_t | IQ word of the loopback TX IQ calibration, in the TX IQ format | no |
 | 78 | int16_t | RX noise floor | yes |
 | 80 | uint8_t | RC calibration code | no |
 | 81 | int8_t | current channel | yes |
@@ -93,7 +93,7 @@ listed so that the table covers all 196 bytes.
 | 120 | uint8_t[9] | Bluetooth PA gain codes: eight used (120..127, `spec/init_baseband.md` 4.3); byte 128 is storage only | no |
 | 129 | int8_t[9] | Bluetooth digital attenuations: eight used (129..136); byte 137 is storage only | no |
 | 138 | uint8_t | Bluetooth TX power attenuation | no |
-| 139 | int8_t[5] | Bluetooth attenuation deltas | no |
+| 139 | int8_t[5] | Bluetooth attenuation deltas: 139 the reference entry (never written), 140..142 for channels 1, 3, 11, 143 a copy of 142 | no |
 | 144 | uint16_t | Bluetooth baseband gain | no |
 | 146 | uint16_t[3] | Bluetooth TX IQ words | no |
 | 152 | uint16_t[3][4] | Bluetooth TX DC table | no |
@@ -111,12 +111,18 @@ listed so that the table covers all 196 bytes.
 | 194 | uint16_t | supply reading (mean ADC code) | no |
 
 **Meaning (not normative).** Offsets and types of the rows marked "no"
-are **Known** (layout); their contents are **Likely** for 80, 88, 138,
-146, 152, 177, 192 (each is written by the calibration step that the
-description names and, for 138, 146 and 152, compared in section 5 the
-same way as its Wi-Fi counterpart) and **Guess** for 76, 120, 129, 139,
-144 (no specified procedure reads them; a Wi-Fi-only reimplementation
-has to carry them through unchanged, nothing more).
+are **Known** (layout); their contents are **Likely** for 80, 88,
+177, 192 (each is written by the calibration step that the
+description names) and **Guess** for 120, 129 (no specified procedure
+reads them; a Wi-Fi-only reimplementation has to carry them through
+unchanged, nothing more). **Known** since their calibrations were
+specified: 76 is written by the loopback TX IQ calibration
+(`spec/cal_tx_dc_iq.md` 8) and read by the RX IQ calibration
+(`spec/cal_rx.md` 4.7 step 4); 146 and 152 are written by the
+Bluetooth TX IQ and TX DC calibrations (`spec/cal_tx_dc_iq.md` 9
+and 4); 138, 140..143 and 144 by the Bluetooth TX power calibration
+(`spec/cal_bt_tx.md` 2.1). 138, 146 and 152 are compared in section
+5 the same way as their Wi-Fi counterparts.
 
 ## 2. Checksum and stamp
 

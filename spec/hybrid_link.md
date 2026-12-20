@@ -389,6 +389,7 @@ Shim functions, declarations for the target layer's header:
     void cedar_shim_bt_tx_iq_cal(void);
     void cedar_shim_bt_tx_power_cal(void);
     void cedar_shim_rx_dc_cal(bool bt, const uint8_t *rf, uint8_t n_rf);
+    void cedar_shim_rx_iq_cal(void);
     int  cedar_shim_cal_compare(const uint8_t *ref);
     void cedar_shim_cal_export(uint8_t *cal_data);
 
@@ -399,12 +400,13 @@ Shim functions, declarations for the target layer's header:
 | `cedar_hook_tx_dc_cal(phy)` | `cedar_shim_tx_dc_cal()` | ROM-table entry 69 with (address of the original's `S[12]`, the original's current PA code, its current baseband gain, 0) | `S[12..51]` |
 | `cedar_hook_tx_cap_tune(phy)` | `cedar_shim_tx_cap_tune()` | 0x400d7dd4..0x400d7f4f | `S[64..75]`, flag bit 18, channel data image |
 | `cedar_hook_supply_temp_ref(phy, arg)` | `cedar_shim_supply_temp_ref(arg)` | 0x400d8ce0..0x400d8d63, argument as a 16-bit value | `S[90..95]`, `S[192..195]`, flag bit 22 |
-| `cedar_hook_tx_iq_cal(phy)` | `cedar_shim_tx_iq_cal()` | 0x400d2870..0x400d294b | flag bit 14; **Likely** the TX IQ words `S[52..55]` (their values did not change in the emulator's model) |
+| `cedar_hook_tx_iq_cal(phy)` | `cedar_shim_tx_iq_cal()` | 0x400d2870..0x400d294b | `S[52..55]` (the TX IQ words), `S[76..77]` (the IQ word of the loopback calibration), flag bit 14 (**Known**, `spec/cal_tx_dc_iq.md` 10.2; in the emulator's stock model all three words are 0, with the detector model of `analysis/emu` they change) |
 | `cedar_hook_tx_power_cal(phy, arg)` | `cedar_shim_tx_power_cal(arg)` | 0x400d86f4..0x400d8797, argument as an 8-bit value | `S[4..11]`, `S[81]` (left at 14), `S[96..119]`, `S[188..191]`, flag bit 20, current gain pair, channel data image |
 | `cedar_hook_bt_tx_dc_cal(phy)` | `cedar_shim_bt_tx_dc_cal()` | 0x400d1638..0x400d164a: tests flag bit 12 and calls 0x400d0584 | `S[152..175]`, flag bit 12 |
-| `cedar_hook_bt_tx_iq_cal(phy)` | `cedar_shim_bt_tx_iq_cal()` | 0x400d1654..0x400d1666: tests flag bit 11 and calls 0x400d0650 | flag bit 11; **Likely** the Bluetooth TX IQ words `S[146..151]` (not seen to change in the emulator's model) |
-| `cedar_hook_bt_tx_power_cal(phy)` | `cedar_shim_bt_tx_power_cal()` | 0x400d87e0..0x400d89d5 | `S[138]`, `S[144..145]`, flag bit 15, 0x3ffb0004, channel data image |
-| `cedar_hook_rx_dc_cal(phy, bt, rf, n_total, codes, n_rf)` | `cedar_shim_rx_dc_cal(bt, rf, n_rf)` | 0x400d1330..0x400d155f | RF DC and baseband DC words, channel data image; the Wi-Fi run also the RX IQ words and flag bit 10 |
+| `cedar_hook_bt_tx_iq_cal(phy)` | `cedar_shim_bt_tx_iq_cal()` | 0x400d1654..0x400d1666: tests flag bit 11 and calls 0x400d0650 | `S[146..151]` (the Bluetooth TX IQ words), flag bit 11 (**Known**, `spec/cal_tx_dc_iq.md` 10.4) |
+| `cedar_hook_bt_tx_power_cal(phy)` | `cedar_shim_bt_tx_power_cal()` | 0x400d87e0..0x400d89d5 | `S[138]`, `S[140..143]`, `S[144..145]`, flag bit 15, 0x3ffb0004, channel data image (`spec/cal_bt_tx.md` 2.5; the stock detector model gives the same result on every channel, so `S[140..143]` stay 0 there) |
+| `cedar_hook_rx_dc_cal(phy, bt, rf, n_total, codes, n_rf)` | `cedar_shim_rx_dc_cal(bt, rf, n_rf)` | 0x400d1330..0x400d155f | RF DC and baseband DC words, `S[81]` (14, by its retunes; it is 14 already after step B6), channel data image; the Wi-Fi run also the RX IQ words and flag bit 10, and it reads `S16[76]` (`spec/cal_rx.md` 5) |
+| `cedar_hook_rx_iq_cal(phy)` (not in `src/cedar_hooks.h` yet; `spec/cal_rx.md` 5.3) | `cedar_shim_rx_iq_cal()` | 0x400d08ec..0x400d0c2e with (0, 128, address of the original's `S[56]`, 0) | `S[56..63]` (the RX IQ words); reads `S16[76]` |
 | `cedar_hook_cal_compare(phy, ref)` | `return cedar_shim_cal_compare(ref)` | 0x400d37d0..0x400d3ac6 with (null, `ref`, 1) | nothing |
 | `cedar_hook_cal_export(phy, cal_data)` | `cedar_shim_cal_export(cal_data)` | 0x400d33e0..0x400d3554 with (`cal_data`) | `K` only |
 
@@ -438,6 +440,16 @@ Notes on single rows:
   table is not looked at), so `n_total` and `codes` of the hook are
   not passed on; the shim gives the address of the original's flags
   word, 0 and a null pointer. `rf` is only read.
+- **RX IQ.** For an implementation of the RX DC driver
+  (`spec/cal_rx.md` 3.5) that does not have the RX IQ calibration
+  yet. The hook stands at step 5 of the driver's Wi-Fi form, is
+  called only while flag bit 10 is clear, and the caller sets the bit
+  afterwards: the original's routine neither tests nor sets it. The
+  shim function takes no argument: mode 0 (Wi-Fi), tone step 128, the
+  original's own `S[56]` as the place for the four words and no
+  prints are what the original's driver passes. While the whole
+  driver runs in the original through `cedar_hook_rx_dc_cal` this
+  hook is not reached.
 - **Compare.** The original's routine compares the reference copy it
   is given with its own saved block, which step 1 of the hook has
   just made equal to ours. Its first argument (the calibration data)
@@ -475,6 +487,18 @@ and writes). The RC measurement reads the two transmit corner
 parameters (0x3ffb002d, 0x3ffb002c), so the map carries them and the
 import reads them; nothing of ours writes them. The shim functions of
 the four stay, for builds that use the macros.
+
+The same holds for the calibrations implemented since, each with its
+macro in `src/cedar_hooks.h`: TX capacitor tuning, supply and
+temperature reference, TX power (`spec/cal_tx_power.md`), TX DC,
+TX IQ, Bluetooth TX DC and Bluetooth TX IQ (`spec/cal_tx_dc_iq.md`).
+One thing differs for the Wi-Fi TX DC calibration: its driver is ROM
+entry 69, which calls the search through table entry 70, and in a
+hybrid build that slot holds the original's routine (part (c)). Our
+body then runs the ROM's driver around the original's search; our
+own search is used where our code calls it directly (the Bluetooth
+TX DC driver and the loopback TX IQ calibration). The accesses are
+the same either way.
 
 ### (e) What `--wrap` redirects, and nested entry
 
@@ -601,6 +625,7 @@ all of `.data` and `.bss`, output buffers, model state.
 | `init_full`, `init_partial`, `init_badsum` (run to the end), all four of the M4 hooks to the original (`--ours ''`) | 1..10 | identical after removing the repeated filter set-up (30 accesses, checked to be a repetition) |
 | the thirteen cases above plus full calibration with "Wi-Fi channels only", with the 26 MHz crystal, with the corner parameters at 75 and 150, and over a stored structure with one compared item moved by 3 to 6; six arrangements each: all four M4 bodies ours, each one alone ours, none | 1..8 (the moved item: 1..16) | identical in every arrangement; nothing removed when the RC measurement is ours, the 30 accesses otherwise |
 | the calibrating cases and `init_none` again in the six arrangements, with the model option `volatile` (capacitor code, second result, "search finished" and RC result read differently every time) | 1..8 | identical |
+| all seventeen hybrid cases with eleven calibrations in `src/` (`--ours`: the seven before, `txdc`, `txiq`, `bttxdc`, `bttxiq`); seven arrangements: all eleven ours, the four TX DC and TX IQ bodies ours and the rest the original's, each of the four alone ours, and all ours with `--table ours` (every replaced table slot `src/` has a function for is ours; RX DC and Bluetooth TX power, still the original's, call ours through the table); each as host code and as Xtensa code (`--xt`), with the stock model and with the calibration models (`--model-add cal`), `--stale real` | 1..8 | identical in every arrangement and mode; the 30 accesses removed where the RC measurement is the original's |
 | `init_none`, `wakeup` with `CEDAR_HYBRID_BYTES=0` (the two bytes of part (b) not written) | 1, 2 | differ, at the first I2C access to host 0 or 1: 288 and 168 extra accesses |
 
 Which calls are redirected was read from the hybrid test firmware

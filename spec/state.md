@@ -134,7 +134,7 @@ meanings are in the table added to `spec/init_data.md`.
 
 | Address | Type | Meaning |
 |---------|------|---------|
-| 0x3ffb0120 | uint32_t[34] | RF DC words: entries 9..19 per RF gain, entries 20..33 per channel 1..14 |
+| 0x3ffb0120 | uint32_t[34] | RF DC words: entries 0..8 per Bluetooth RF gain, entries 9..19 per Wi-Fi RF gain (9..17 written at init), entries 20..33 per channel 1..14 |
 | 0x3ffb0218 | uint32_t[4] | baseband DC words |
 | 0x3ffb0012 | uint8_t | `n_bb` of `spec/rx_gain.md` |
 | 0x3ffb001d | uint8_t | RF gain setting for the top entries |
@@ -146,15 +146,21 @@ meanings are in the table added to `spec/init_data.md`.
   use, so calibration measures a correction for every gain setting and
   the gain table carries it along (**Likely**; standard for a
   direct-conversion receiver).
-- An "RF DC word" packs two 9-bit corrections (in-phase in the high
-  half, quadrature in the low half, **Guess** on which is which) for
-  the RF stage; a "baseband DC word" the same for the baseband stage.
+- An "RF DC word" packs two 9-bit corrections for the RF stage: the
+  value for the word of parallel bus 2 in the high half and the value
+  for the word of bus 3 in the low half (**Known**,
+  `spec/cal_rx.md` 0; **Guess** that bus 2 is the in-phase arm); a
+  "baseband DC word" the same for the baseband stage.
   256 is the neutral value (**Likely**: the Bluetooth entries use 256
   where Wi-Fi uses a measured value, `spec/rx_gain.md`).
 - Entries 9..19 by RF gain and 20..33 by channel: at the highest RF
   gain the offset depends noticeably on the LO frequency, so it is
   measured per channel; at lower gains one value per gain suffices
-  (**Likely**). Entries 0..8 are **Likely** the Bluetooth set.
+  (**Likely**). Entries 0..8 are the Bluetooth RF gain set (**Known**,
+  `spec/cal_rx.md` 3.3). Of the Wi-Fi RF gain entries init writes
+  9..17 (nine RF gain settings); 18 and 19 stay 0. With twelve
+  settings the twelfth would land on index 20, which is channel 1's
+  word and is overwritten by the per-channel pass.
 - `n_bb` = 22 and RF gain setting 0x5c: the top 24 table entries all
   use the highest RF gain, 0x5c, and differ only in baseband gain
   (**Known** from `spec/rx_gain.md`).

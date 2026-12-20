@@ -854,6 +854,10 @@ Not resolved by analysis:
 
 ## 8. Corrections to other specifications
 
+**Applied** to the files named; the list is kept as the
+record of what changed. The additions of section 3.4 are in
+`spec/interface.md` 2.2 and 2.4.
+
 - `spec/init_overview.md`, unit 10 and section 8: the power step
   retunes to channels 7, 1, 3, 11 (right) and writes `S[138]`,
   `S[140]`, `S[141]`, `S[142]`, `S[143]` and `S16[144]`. `S[139]` is

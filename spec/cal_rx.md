@@ -1019,9 +1019,12 @@ step 6. Proposed:
 - Called only while flags bit 10 is clear; the caller (our driver)
   sets bit 10 afterwards, as the original's driver does. The
   original's routine neither tests nor sets the flag.
-- The shim calls the routine at 0x400d08ec (a global symbol) with
-  (0, 128, the address of the original's `S[56]`, 0), between the
-  usual export and import of `spec/hybrid_link.md` (d).
+- The shim function for it exists,
+  `void cedar_shim_rx_iq_cal(void)` (`spec/hybrid_link.md` (d)): it
+  calls the routine at 0x400d08ec (a global symbol) with
+  (0, 128, the address of the original's `S[56]`, 0). The hook calls
+  it between the usual export and import of `spec/hybrid_link.md`
+  (d).
 - Reads: `S16[76]`. Writes: `S16[56..62]` (four words). No retune, no
   other variable.
 - Hardware on entry, as the driver's steps 1 to 4 leave it: forced
@@ -1289,13 +1292,21 @@ For the specifications:
   with "initialised" 0: the I2C accesses of entry 10 then pause the
   channel sequencer (`spec/init_defaults.md` 2.1). Flags bit 10 is
   set by then, so 4.7 does not run in that case.
-- The emulator model of the estimator used here is scratch work. If
-  comparisons of an implementation of this file are wanted in
-  `analysis/emu/compare.py`, it needs the bus read-back and a
-  varying estimator (an option like `volatile` for `ESTI`, `ESTQ`,
-  `ESTP`, `IQA` .. `IQD`), or every seed takes the same few paths.
+- The emulator model of the estimator used here was scratch work.
+  `analysis/emu/machine.py` now has it as model options for
+  comparing an implementation of this file: `pbus` (bus read-back),
+  `est` (the "rand" model) and `estloop` (the "radio" model), all
+  in `compare.py --model-add cal`. Without them every seed takes
+  the same few paths. The busy strobe and the late done bit are not
+  among the options.
 
 ## 10. Corrections to other specifications
+
+**Applied** to the files named, except the last item,
+which corrects a note and no file; the list is kept as the record of
+what changed. The references from this file to
+`spec/cal_tx_dc_iq.md` for entries 10 and 74 (sections 1.2 and 1.3
+there) were checked again against its final text.
 
 - `spec/init_overview.md`, unit 12: entry 84 is listed with the RX DC
   calibration, but the RX DC sweep does not call it; it uses its own

@@ -573,7 +573,8 @@ A reimplementation passes the reference explicitly. Normative values:
 | A | analogue gain choice of the TX power calibration (`spec/cal_tx_power.md` 5.3 step 5) | 0 | as the original, always |
 | B | apply the gain table (section 7) when it is step 8 of the per-channel digital gain (section 3): channel set, `phy_set_most_tpw` (section 5 step 6), and every other caller of section 3 | the floor level `M` as it is when section 3 step 3 runs | as the original, except in the two situations below |
 | C | apply the gain table (section 7) called by the tracking loop (`spec/tx_tracking.md` 2.5) | 0 | deliberate deviation: the original's value is not determined |
-| D | the Bluetooth TX gain table (`spec/init_baseband.md` 4.2) and the Bluetooth TX power calibration | 0 | deliberate deviation for the first (not determined); the second holds the constant 8 there and is not specified yet |
+| D | the Bluetooth TX gain table (`spec/init_baseband.md` 4.2) | 0 | deliberate deviation: the original's value is not determined |
+| E | the Bluetooth TX power calibration (`spec/cal_bt_tx.md` 2.1 step 4.6) | 8 | as the original, always (`spec/cal_bt_tx.md` 2.4) |
 
 Why, per path (observed with the register file modelled as on the
 chip, `analysis/emu/xtensa.py` "Register windows"):
@@ -629,6 +630,9 @@ chip, `analysis/emu/xtensa.py` "Register windows"):
   and then values the selection itself left. The Bluetooth PA code is
   a table code in every run (initially 0x7a; the Bluetooth power
   calibration leaves table codes).
+- **E.** The register holds the constant 8 when the Bluetooth TX
+  power calibration calls the selection, on every path
+  (`spec/cal_bt_tx.md` 2.4).
 
 Measured on the chip (`ROADMAP.md`, TX power ceiling sweep): with
 ceilings that give an off-table code the original's two digital gain
