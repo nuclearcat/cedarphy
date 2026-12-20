@@ -43,6 +43,9 @@
 #define CAL_TRACK_POWER     184  /* i8 */
 #define CAL_TRACK_POWER2    185  /* i8 */
 #define CAL_ANALOG_GAIN     188  /* u16[2]: PA code, baseband gain */
+#define CAL_TEMP_CODE       192  /* u8 */
+#define CAL_SUPPLY_CORR     193  /* i8 */
+#define CAL_SUPPLY_READING  194  /* u16 */
 
 /* Unpack a stored block into the working structure. */
 void cedar_cal_block_load(struct cedar_cal *cal, const uint8_t *blk);

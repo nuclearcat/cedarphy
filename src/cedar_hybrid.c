@@ -275,6 +275,8 @@ static void import_init_vars(struct cedar_phy *phy,
         phy->tx_corner_40 = *map->tx_corner_40;
     if (map->tx_corner_20)
         phy->tx_corner_20 = *map->tx_corner_20;
+    if (map->tone_atten_start)
+        phy->tone_atten_start = *map->tone_atten_start;
 }
 
 /* Copy every item of spec/state.md, spec/runtime.md and
@@ -542,6 +544,10 @@ void cedar_hybrid_export_init(const struct cedar_phy *phy,
         *map->temp_code_at_init = phy->temp_code_at_init;
     if (map->bias_value)
         *map->bias_value = phy->bias_value;
+    /* Shared by the TX capacitor tuning and the TX power calibration:
+     * it has to cross whenever only one of the two runs here. */
+    if (map->tone_atten_start)
+        *map->tone_atten_start = phy->tone_atten_start;
     /* Which register each step of the channel sequence takes its data
      * from; set when the sequencer is programmed. */
     if (map->chan_src_map)
