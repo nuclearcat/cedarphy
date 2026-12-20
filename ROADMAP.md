@@ -345,8 +345,19 @@ steps) cedarphy writes different TX gain words than the original
 above, which is what the earlier tests used, agree. Being fixed: the
 emulator's register model, `spec/tx_power.md` 9, then the code.
 
-Fixed the same day (reference = floor level on that path): the sweep
-shows 0 differences in 21 cases.
+Fixed the same day (reference = floor level on that path,
+`spec/tx_power.md` 9.1): the sweep shows 0 differences in 21 cases.
+The emulator now keeps the register window as the hardware does
+(`--stale real`, the default), has cases that reach the table miss,
+and `analysis/uninit.py` scans for other registers read before they
+are written: one more read was found, in ROM entry 89, whose value is
+never used.
+
+M4 in the emulator, same day: with the synthesiser calibration, RC
+measurement, TX capacitor tuning, supply reference, TX power
+calibration, compare and export ours, each alone and all together,
+every case is identical to the original (38 plain cases, 17 hybrid
+cases per arrangement, 8 seeds, also with per-read varying readings).
 
 **M4 on hardware, first look** (2026-12-20, one board, role
 `initdump`, default calibration mode, four boots per build, the
@@ -402,7 +413,7 @@ Narrower channels: `spec/narrowband.md`; the read-only survey
 ## 5. Phases
 
 ### Phase 0: project setup
-- git repo; licence to be chosen by the project owner.
+- git repo; licence: MIT OR Apache-2.0.
 - `analysis/` scripts: pin blob version by hash, extract objects, dump
   disassembly, symbols and debug-info declarations into `build/ref/`
   (generated, never committed).

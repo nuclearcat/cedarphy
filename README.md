@@ -8,8 +8,8 @@ open Wi-Fi MAC: CedarMAC removes the Wi-Fi blob, cedarphy is meant to
 remove the one underneath it.
 
 > **Work in progress.** cedarphy cannot replace `libphy.a` yet. Today it
-> links *beside* the original library and takes over part of it; the
-> calibration routines are still Espressif's. Interfaces, specifications
+> links *beside* the original library and takes over part of it; about
+> half of the calibration routines are still Espressif's. Interfaces, specifications
 > and file layout will change. Do not build a product on this.
 
 [Status](#status) · [Try it](#try-the-hybrid-build) · [How it is made](#how-it-is-made) · [Clean-room rules](#clean-room-rules) · [Roadmap](ROADMAP.md)
@@ -25,10 +25,11 @@ is in this repository.
 
 | Part of the PHY | State | Notes |
 | --- | :---: | --- |
-| Channel change, AGC on/off, bandwidth, spur avoidance, TX power tables | 🟡 | No difference from the original in an on-chip A/B check of 42 channel changes. Known defect: TX power ceilings below 12 dBm give different gain words than the original for some values; being fixed |
+| Channel change, AGC on/off, bandwidth, spur avoidance, TX power tables | ✅ | No difference from the original in an on-chip A/B check of 42 channel changes and 21 TX power ceilings |
 | Run-time entry points: noise floor, RX sensitivity, TX power limit and tracking, antenna, watchdog, low-rate control | ✅ | Same beacon counts, noise floor and tracking behaviour as the original |
 | Initialisation from stored calibration data, wake and close | ✅ | Registers and state after init match the original on the chip; works under the stock Wi-Fi library and CedarMAC, through modem sleep and deep sleep |
-| Calibration (TX DC/IQ, RX DC/IQ, TX power, RC filter, synthesiser) | ❌ | Still runs in the original library, called through hooks |
+| Calibration: synthesiser, RC filter, TX capacitor tuning, supply reference, TX power, compare and export | 🟡 | Same decisions as the original in emulation; boots and calibrates on a board, results within the original's boot-to-boot scatter except the RC value, which reads up to two counts lower (see ROADMAP) |
+| Calibration: TX DC/IQ, RX DC/IQ, Bluetooth TX | ❌ | Still runs in the original library, called through hooks |
 | Bluetooth-side entry points | ❌ | |
 | Chips other than the original ESP32 | ❌ | |
 
@@ -38,7 +39,7 @@ How it is checked:
 - **Emulation**: the original library runs in a small Xtensa interpreter
   against a register model, and the reimplementation runs against the
   same model. Every register read and write, internal I2C access and
-  delay must match, in order, as must the resulting state. All 34 cases
+  delay must match, in order, as must the resulting state. All cases
   match on every seed tried.
 - **Hardware**: two M5StickC (ESP32-PICO-D4). One transmits beacons
   with the PHY under test, the other counts them in monitor mode,
