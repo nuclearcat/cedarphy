@@ -202,8 +202,29 @@ Hardware results, two M5StickC (ESP32-PICO-D4 rev 1.0), 2026-12-20:
 With `--wrap` the original's own initialisation also runs the
 replacements, so they are exercised during init as well.
 
-M1 is met for the entry points taken over. Next: M2 (noise floor, TX
-power tracking, watchdog, antenna). 
+M1 is met for the entry points taken over.
+
+### M2 status
+
+Specified (`spec/runtime.md`, `spec/tx_tracking.md`), implemented and
+compared with the original in emulation, all identical:
+
+- the 18 run-time entry points (noise floor, watchdog, antenna, holding
+  the Wi-Fi channel, option setters, TX power ceiling, RX sensitivity):
+  24 seeds each, 150 for the seven most complex;
+- background TX power tracking, with the four ROM routines it needs
+  reimplemented: 400 seeds, steered through the measurement gate.
+
+The hybrid build wraps 23 entry points and links for esp32 (test
+firmware and CedarMAC). **Not yet run on hardware.** To do with the
+boards: `tests/idf_app`, the radio test, and a check that the noise
+floor and the tracking correction settle to the same values as with
+the original. The emulation proves the same register traffic for the
+same inputs, not that the analogue readings are sensible.
+
+Next without hardware: M3, initialisation from stored calibration
+(`spec/cal_data.md`, the init path), and the search for a baseband
+clock divider (narrower channels).
 
 ## 5. Phases
 

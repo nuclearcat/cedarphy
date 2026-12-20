@@ -40,9 +40,13 @@ if(NOT cedar_orig_sha STREQUAL cedar_pin)
                         "the hybrid state layout was written for (ref/esp32/libphy.a.sha256)")
 endif()
 
-# Entry points taken over.
-foreach(name chip_v7_set_chan_nomac disable_wifi_agc enable_wifi_agc
-             phy_dis_hw_set_freq phy_en_hw_set_freq)
+# Entry points taken over: one CEDAR_WRAP(name) line each in the list file.
+file(STRINGS "${cedar_root}/target/esp32/cedar_wrap_list.h" cedar_wrap_lines REGEX "^CEDAR_WRAP\\(")
+if(NOT cedar_wrap_lines)
+    message(FATAL_ERROR "cedarphy: no entries found in cedar_wrap_list.h")
+endif()
+foreach(line ${cedar_wrap_lines})
+    string(REGEX REPLACE "^CEDAR_WRAP\\(([A-Za-z0-9_]+)\\).*" "\\1" name "${line}")
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=${name}")
     # The callers are in libraries that come later on the link line.
     target_link_options(${COMPONENT_LIB} INTERFACE "SHELL:-u __wrap_${name}")

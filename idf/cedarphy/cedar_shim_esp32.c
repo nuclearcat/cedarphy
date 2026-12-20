@@ -48,6 +48,19 @@ ORIG(phy_freq_wifi_only);
 ORIG(phy_freq_offset);
 ORIG(bt_wifi_chan_data);
 ORIG(freq_i2c_addr);
+ORIG(init_wifi_disable);
+ORIG(phy_meas_noise_floor);
+ORIG(sw_scan_mode);
+ORIG(phy_version_str);
+ORIG(phy_wifi_pll_track_en);
+ORIG(pwrdet_offset);
+ORIG(phy_pwdet_onetime_flag);
+ORIG(phy_tx_pwr_correct_old);
+ORIG(phy_tx_pwr_error_old);
+ORIG(phy_tx_pwr_error);
+ORIG(tx_pwctrl_track_num);
+ORIG(phy_tx_power_out);
+ORIG(btpwr_tsen_init);
 
 const struct cedar_orig_map *cedar_shim_orig_map(void)
 {
@@ -86,6 +99,19 @@ const struct cedar_orig_map *cedar_shim_orig_map(void)
         .freq_offset = phy_freq_offset,
         .chan_data = bt_wifi_chan_data,
         .chan_src_map = freq_i2c_addr,
+        .init_option = init_wifi_disable,
+        .last_noise_meas = phy_meas_noise_floor,
+        .alt_noise_mapping = sw_scan_mode,
+        .version_str = phy_version_str,
+        .synth_track_enabled = phy_wifi_pll_track_en,
+        .pwdet_offset = pwrdet_offset,
+        .pwdet_armed = phy_pwdet_onetime_flag,
+        .track_last_step = phy_tx_pwr_correct_old,
+        .track_last_step_err = phy_tx_pwr_error_old,
+        .track_err = phy_tx_pwr_error,
+        .track_passes = tx_pwctrl_track_num,
+        .track_meas_power = phy_tx_power_out,
+        .ref_temp_code = btpwr_tsen_init,
     };
     return &map;
 }
