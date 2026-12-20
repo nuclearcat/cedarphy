@@ -246,9 +246,24 @@ Not yet measured: the PA code that is not in the table
 (`spec/tx_power.md` 9), RX sensitivity on air, antenna switching (the
 boards have one antenna), long range.
 
-Next without hardware: M3, initialisation from stored calibration
-(`spec/cal_data.md`, the init path), and the search for a baseband
-clock divider (narrower channels).
+M3 status, 2026-12-20: initialisation from stored calibration
+(`cal_mode` none), wake and close are specified
+(`spec/init_overview.md`, `init_entry.md`, `init_defaults.md`,
+`init_baseband.md`, `cal_data.md`) and implemented. In the emulator
+all 34 comparison cases, 11 of them init, wake and close, are
+identical to the original on every seed tried: traces, return values,
+calibration buffer, register and memory model, and state. The
+calibration bodies are hooks until M4.
+
+Not done for M3: the hybrid wiring of the init entry points (the
+calibration hooks routed to the original, the ROM table install, the
+"initialised" byte the original's I2C routines consult), and the run
+on a board, which also has to answer whether the MAC protection wait
+clears without a MAC running and whether the frequency memory, gain
+memory and sequencer set-up survive `phy_close_rf`.
+
+Narrower channels: `spec/narrowband.md`; the read-only survey
+(experiment A) is done, the experiments that transmit are not.
 
 ## 5. Phases
 
