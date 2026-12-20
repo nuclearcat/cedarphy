@@ -40,6 +40,7 @@
                                       4..8, 9..14 */
 #define CEDAR_CHAN_DATA_LEN   20   /* sequencer steps supported */
 #define CEDAR_SRC_MAP_LEN     11   /* sequencer steps used */
+#define CEDAR_VERSION_STR_LEN 40   /* version string buffer, bytes */
 
 /*
  * One interfering clock on the board whose harmonics may need a notch
@@ -149,6 +150,9 @@ struct cedar_cal {
      * baseband amplifier gain code. */
     uint16_t cal_pa_code;
     uint16_t cal_bb_gain;
+    int16_t  noise_est;                     /* smoothed noise estimate
+                                               of the periodic noise
+                                               check, 0.25 dBm */
 };
 
 /* The frequency memory holds a calibrated record for every channel;
@@ -194,13 +198,14 @@ struct cedar_phy {
                                                  0.25 dB */
     uint8_t  class_power[CEDAR_NUM_CLASSES];  /* target power per rate
                                                  class */
-    bool     long_range;                    /* vendor low-rate mode on */
+    uint8_t  long_range;                    /* vendor low-rate mode on
+                                               (raw byte, see below) */
     bool     gain_forced;                   /* gain registers frozen */
-    /* The next three, and sw_retune_active below, are flags that a
-     * hybrid build copies back to the original library.  They are kept
-     * as the byte imported so that an untouched flag goes back
-     * unchanged (spec/state.md, copy-back rule); the code writes 1 or
-     * 0. */
+    /* The next three, long_range above, and the interlocks and
+     * sw_retune_active below are flags that a hybrid build copies back
+     * to the original library.  They are kept as the byte imported so
+     * that an untouched flag goes back unchanged (spec/state.md,
+     * copy-back rule); the code writes 1 or 0. */
     uint8_t  tracking_disabled;             /* closed-loop power
                                                tracking is off */
     uint8_t  limit_changed;                 /* the ceiling was set; for
@@ -209,8 +214,9 @@ struct cedar_phy {
                                                detector sample */
 
     /* Receiver */
-    int8_t   cca_correction;                /* CCA threshold correction;
-                                               always 0 here */
+    int8_t   cca_correction;                /* level set by
+                                               cedar_set_rx_sense(), dBm;
+                                               0 = normal sensitivity */
 
     /* Channel-change control (spec/channel_change.md) */
     bool     ch14_filter_en;                /* channel-14 filter
@@ -222,8 +228,8 @@ struct cedar_phy {
     /* Coexistence interlocks set by Bluetooth-side code: do not
      * re-enable hardware switching; the radio is pinned to the Wi-Fi
      * channel.  See cedar_synth.c. */
-    bool     keep_hw_switch_off;
-    bool     hold_wifi_channel;
+    uint8_t  keep_hw_switch_off;
+    uint8_t  hold_wifi_channel;
     uint8_t  sw_retune_active;              /* a software retune is
                                                stepping the sequencer */
 
@@ -245,6 +251,20 @@ struct cedar_phy {
                                                  comes from: 0..15 a
                                                  constant, 16..27 a
                                                  frequency memory byte */
+
+    /* Run-time entry points (spec/runtime.md) */
+    uint8_t  init_option;                   /* 1: the PHY is shared with
+                                               Bluetooth ("combo
+                                               module"); read by init */
+    int16_t  last_noise_meas;               /* raw reading of the last
+                                               noise check, 0.25 dBm;
+                                               kept for reporting */
+    uint8_t  alt_noise_mapping;             /* selects a second way of
+                                               deriving the noise floor
+                                               from the estimate; nothing
+                                               here sets it */
+    char     version_str[CEDAR_VERSION_STR_LEN]; /* built by
+                                               cedar_get_phy_version_str() */
 };
 
 /*
@@ -338,5 +358,47 @@ uint8_t cedar_rom67_txbbgain_to_index(uint16_t bb_gain);
 
 /* Per-channel rewrite of the top RX gain entries (spec/rx_gain.md). */
 void cedar_rx_gain_rewrite_top(struct cedar_phy *phy);
+
+/* Wait until the sequencer has finished the sequence software started
+ * (spec/channel_change.md section 5, step 10). */
+void cedar_synth_wait_sequence_done(void);
+
+/*
+ * Run-time entry points (spec/runtime.md).  Each is named after the
+ * link name it implements and takes the state first, then the
+ * arguments of the link-level signature, whether or not it uses the
+ * state.
+ */
+
+/* Noise floor in force and one step of noise floor tracking, 0.25 dBm
+ * (section 1). */
+int cedar_read_hw_noisefloor(struct cedar_phy *phy);
+void cedar_noise_check_loop(struct cedar_phy *phy, int enable, int update);
+/* Baseband watchdog interrupt (section 2). */
+void cedar_bb_wdt_int_enable(struct cedar_phy *phy, uint8_t enable);
+void cedar_bb_wdt_timeout_clear(struct cedar_phy *phy);
+/* Antenna selection (section 3). */
+void cedar_ant_dft_cfg(struct cedar_phy *phy, bool default_ant);
+void cedar_ant_tx_cfg(struct cedar_phy *phy, uint8_t ant0);
+void cedar_ant_rx_cfg(struct cedar_phy *phy, bool auto_en, uint8_t ant0,
+                      uint8_t ant1);
+/* Holding the radio on the Wi-Fi channel for Bluetooth-side code, and
+ * the front-end TX delay it must allow for (sections 4 and 5). */
+void cedar_phy_force_wifi_chan(struct cedar_phy *phy);
+void cedar_phy_unforce_wifi_chan(struct cedar_phy *phy);
+uint16_t cedar_phy_get_fetx_delay(struct cedar_phy *phy);
+/* Long-range mode off, receiver enable, init option (sections 6, 7). */
+void cedar_phy_disable_low_rate(struct cedar_phy *phy);
+void cedar_phy_wifi_enable_set(struct cedar_phy *phy, uint8_t enable);
+void cedar_phy_init_param_set(struct cedar_phy *phy, uint8_t param);
+/* Version information (section 8). */
+uint32_t cedar_phy_get_rf_cal_version(struct cedar_phy *phy);
+const char *cedar_get_phy_version_str(struct cedar_phy *phy);
+/* TX power ceiling, 0.25 dBm (section 9). */
+void cedar_phy_set_most_tpw(struct cedar_phy *phy, int8_t power);
+int8_t cedar_phy_get_most_tpw(struct cedar_phy *phy);
+/* Receiver sensitivity: ignore signals weaker than this many dBm; 0
+ * restores normal sensitivity (section 10). */
+void cedar_set_rx_sense(struct cedar_phy *phy, int dbm);
 
 #endif /* CEDAR_PHY_H */
