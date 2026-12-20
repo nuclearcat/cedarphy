@@ -467,6 +467,19 @@ Examples (40 MHz, offset 0): 2412 MHz gives 48, 102, 102; 2437 MHz
 gives 49, 59, 187. With `xtal` 1 (26 MHz), 2484 MHz gives 95, 98,
 118.
 
+A rounding example (40 MHz, 2400 MHz, offset -1): the original gives
+47, 255, 254. Here `x` = 9830396, `x / 3` = 3276798.67 becomes
+`s` = 3276798.75 in single precision, `q` is exactly 80 - 2^-15 and
+`t` = 3145726. Exact arithmetic would give 3145725.87 and a last
+byte of 253; the steps above give 254, as the original does. More
+values of the original for checking, as (f, `xtal`, offset) -> bytes:
+(2400, 0, 1) -> 48, 0, 2; (2400, 0, -2) -> 47, 255, 251;
+(2412, 0, -1) -> 48, 102, 100; (2437, 0, -3) -> 49, 59, 181;
+(2484, 0, -1) -> 50, 204, 203; (2400, 1, -1) -> 91, 19, 174;
+(2400, 2, -1) -> 101, 85, 82; (2400, 0, -1024) -> 47, 247, 119.
+(Emulator runs of 0x400d91bc; the floating-point helpers are the
+host's IEEE arithmetic, see section 10.)
+
 **Meaning (not normative).**
 
 - `q` is the synthesiser's division ratio
@@ -948,7 +961,7 @@ are those of `spec/state.md` and `spec/cal_data.md`.
 | 0x3ffb0252 | uint16_t | 2 | detector offset (`spec/tx_tracking.md`) | 0 | written 1.2 step 14 |
 | 0x3ffb0002 | int8_t | 1 | maximum TX power `Pmax` | 78 | written 1.2 step 14 |
 | 0x3ffb02a1 | uint8_t | 1 | reference temperature code | 0 | written 1.2 step 25 |
-| 0x3ffb02a0 | uint8_t | 1 | second copy of the temperature code taken at init | 0 | written 1.2 step 25 |
+| 0x3ffb02a0 | uint8_t | 1 | last temperature code (of the Bluetooth TX power tracking, see below); equal to the reference code after init | 0 | written 1.2 step 25 |
 | 0x3ffb02a7 | uint8_t | 1 | Wi-Fi channels only | 0 | read by the reload (1.2 step 16) |
 | 0x3ffb02a8 | int16_t | 2 | frequency offset | 0 | written 4.1; read 4.1, 4.2 |
 | 0x3ffb0058 | 196 bytes | 196 | saved calibration block `S` | 0 | `flags` read and written 1.2 steps 12, 16; whole block written step 15; `S[81]` read step 22, 4.1, 5.2; `S[83]` read 4.1, 5.2; `S[78..79]`, address of `S[64]` 5.2 |
@@ -957,6 +970,17 @@ are those of `spec/state.md` and `spec/cal_data.md`.
 | 0x3ffb01a8 | 94 bytes | 94 | board parameter block `BP` | 0 | written 1.2 step 13; `BP[51]`, `BP[14]` read step 14; `BP[78]` step 23, 4.1, 5.2; `BP[79]`, `BP[1]` 4.1 |
 | 0x3ffb0034 | pointer | 4 | `g_phyFuns` | 0 | written by the install (step 4); read at every "entry `n`" |
 | 0x3ffae0c4 | pointer[106] | 424 | the ROM function table (ROM data, `spec/rom_table.md`) | ROM values | entries 0 to 3, 56, 57, 59, 60 and the others written by the install |
+
+0x3ffb02a0 and 0x3ffb02a1 are a pair. 0x3ffb02a1 is the reference:
+written only by step 25. 0x3ffb02a0 is the temperature code at which
+the Bluetooth TX power correction was last recomputed: the Bluetooth
+temperature tracking (observed at 0x40083b74..0x40083be0, not
+specified; not on any Wi-Fi path) takes a new reading `t`, and when
+`t` minus the byte at 0x3ffb02a0 is outside -5..5 it stores `t`
+there and derives a new correction from the reference minus `t`.
+Step 25 starts both at the same value. Nothing specified so far reads
+0x3ffb02a0; a hybrid build must still write it at init, because the
+original's Bluetooth code reads it.
 
 No procedure of this file keeps state of its own. Entry 60 and 5.3
 are pure functions.

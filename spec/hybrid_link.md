@@ -105,6 +105,40 @@ rewrites the gain table), it calls each export concerned.
 the original's initialisation has run. They use no ROM table and no
 state other than their own option bits, so this is safe.
 
+## State written by initialisation, wake and close (M3)
+
+When `register_chipv7_phy`, `phy_wakeup_init` or `phy_close_rf` is
+taken over, the export of step 4 has to cover everything those entry
+points write in the original, because the original's remaining code
+(calibration, Bluetooth, tracking, the copy-out of
+`spec/cal_data.md` 4) reads it from its own variables. The complete
+list, from comparing the original's variables before and after each
+entry point in the emulator (seeds 1 to 3; init from stored data,
+with and without a forced frequency offset, and full calibration):
+
+| Item | Written by | Note |
+|------|------------|------|
+| saved block, all 196 bytes | init | The restore of `spec/cal_data.md` 3.1 overwrites every byte, including those no specified procedure uses (offsets 76..77, 128, 137, 139..143, 186..187, 192..195). The export writes all 196 bytes: the bytes without a field of their own go back as they were loaded from the calibration data. |
+| board parameter block: offsets 0..55, the spur fields, 78..93 | init (parse) | includes offsets 0 and 5..10 (`spec/state.md`) |
+| RF DC words, baseband DC words | init (restore; RX gain procedure) | |
+| 0x3ffb0008 analogue gain pair, 0x3ffb0012, 0x3ffb001d | init | |
+| 0x3ffb002f bias value | init | only when the probe of `spec/init_defaults.md` 6.5 fails |
+| 0x3ffb0034 `g_phyFuns` | init (install) | written by whoever installs the table, not by the export |
+| 0x3ffb0042, 0x3ffb0043, 0x3ffb0044 | init, wake | |
+| 0x3ffb0252 detector offset, 0x3ffb0257 | init | |
+| 0x3ffb0264 (17 bytes), 0x3ffb0278 (8), 0x3ffb0280 (17) | init, through the channel changes | |
+| 0x3ffb02a0, 0x3ffb02a1 | init | |
+| 0x3ffb02a2 applied frequency correction, 0x3ffb02a8 frequency offset | init, when the init data forces a frequency offset (`spec/init_entry.md` 4.1) | unchanged otherwise; 0x3ffb02a5 is raised and lowered again inside a retune |
+| 0x3ffb02ac channel data image (20 bytes) | init | |
+| 0x3ffb02c0 channel data source map (11 bytes) | init | `spec/init_defaults.md` 7.2 step 3 |
+| 0x3ffb004c last noise reading, and whatever else `noise_check_loop` writes (`spec/runtime.md` 1.2) | close | |
+
+A full calibration also writes 0x3ffb0004 and 0x3ffb002e; they belong
+to the calibrations (M4).
+
+`phy_wakeup_init` leaves every variable as it found it (the two
+flags it raises are lowered again before it returns).
+
 ## Hardware layer on the target
 
 | HAL function | Target implementation |

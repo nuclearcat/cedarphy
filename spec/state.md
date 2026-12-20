@@ -89,8 +89,11 @@ Fields specified so far:
 
 | Offset | Type | Meaning |
 |-------:|------|---------|
+| 0 | uint8_t | parameter version, copied from init data byte 0 |
 | 1 | uint8_t | crystal select, resolved to 0..2 |
 | 2 | int8_t[3] | RX gain compensation `C[g]` |
+| 5 | int8_t[3] | second RX compensation: init data `P[32+g] + P[35+g]`, low 8 bits |
+| 8 | int8_t[3] | third RX compensation: -30 in each |
 | 11 | int8_t[3] | Bluetooth RX offset `B[g]` |
 | 14 | uint8_t[6] | target TX power table (init data 44..49) |
 | 20 | uint8_t[8] | per-rate level table `R[0..7]` (50..57) |
@@ -108,6 +111,15 @@ Fields specified so far:
 | 66, 68, 70 | same | spur source 2 |
 | 72, 74, 76 | same | spur source 3 |
 
+
+The parse of `spec/init_data.md` writes offsets 0..55, the nine spur
+fields and 78..93, all of them on every call (seen as stores in the
+emulator). Offsets 0 and 5..10 have no reader in any run made so far
+(init from stored data, full calibration, wake, close), but they are
+part of what init writes: a hybrid build that takes the parse over
+writes them back like the others, and the comparison harness compares
+them. With ESP-IDF's default init data they hold 3; -20, -20, -18;
+-30, -30, -30.
 
 **Meaning (not normative).** A parsed, resolved copy of the init data:
 the crystal selector is already 0..2 and the big-endian spur fields
@@ -253,8 +265,14 @@ comparison harness only generates values inside them.
 
 ## Additions from the init work
 
-- Saved block offset 120, `uint8_t[8]`: Bluetooth PA code per level.
-  Offset 129, `uint8_t[8]`: Bluetooth digital attenuation per level.
-  Both are recomputed on every boot (`spec/init_baseband.md` 4).
+- Saved block offset 120, `uint8_t[9]`: Bluetooth PA code per level.
+  Offset 129, `int8_t[9]`: Bluetooth digital attenuation per level.
+  Each array has nine bytes of storage, of which the first eight
+  (120..127, 129..136) are used and recomputed on every boot
+  (`spec/init_baseband.md` 4). Bytes 128 and 137 are never read or
+  written one by one; they only travel with the whole block in the
+  restore and copy-out of `spec/cal_data.md` (checked in the
+  emulator: no access to them in an init from stored data or in a
+  full calibration other than those two block copies).
 - `n_bb` and the RF gain setting for the top entries are 28 and 0x50
   after init, not their link-time values 22 and 0x5c.

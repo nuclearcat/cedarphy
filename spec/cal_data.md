@@ -90,8 +90,8 @@ listed so that the table covers all 196 bytes.
 | 88 | uint8_t[2] | Bluetooth filter capacitor codes | no |
 | 90 | uint8_t[6] | calibrated target power per level | yes |
 | 96 | int8_t[4][6] | TX attenuation | yes |
-| 120 | uint8_t[9] | Bluetooth PA gain codes | no |
-| 129 | int8_t[9] | Bluetooth digital attenuations | no |
+| 120 | uint8_t[9] | Bluetooth PA gain codes: eight used (120..127, `spec/init_baseband.md` 4.3); byte 128 is storage only | no |
+| 129 | int8_t[9] | Bluetooth digital attenuations: eight used (129..136); byte 137 is storage only | no |
 | 138 | uint8_t | Bluetooth TX power attenuation | no |
 | 139 | int8_t[5] | Bluetooth attenuation deltas | no |
 | 144 | uint16_t | Bluetooth baseband gain | no |
@@ -522,7 +522,7 @@ letter in `symbols.txt`); none is file-local.
 | 0x3ffb0002 | int8_t | 1 | maximum TX power `Pmax` (initial value 78) | written 6 |
 | 0x3ffb0252 | uint16_t | 2 | detector offset `O` (`spec/tx_tracking.md`) | written 6 |
 | 0x3ffb02a1 | uint8_t | 1 | reference temperature code (`spec/tx_tracking.md`) | written 6 |
-| 0x3ffb02a0 | uint8_t | 1 | second copy of the temperature code taken at init | written 6 |
+| 0x3ffb02a0 | uint8_t | 1 | last temperature code of the Bluetooth TX power tracking; set to the reference code at init (`spec/init_entry.md` 8) | written 6 |
 | 0x3ffb0039 | uint8_t | 1 | init option (`spec/runtime.md`) | read 6 |
 | 0x3ffb01a8 | 94 bytes | 94 | board parameter block, bytes 14, 51, 78 | read 6 |
 | 0x3ffb0034 | pointer | 4 | `g_phyFuns` | read 5, 6 |

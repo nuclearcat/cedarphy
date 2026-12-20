@@ -16,7 +16,10 @@ ROM's data image and are the same in ROM revisions 0 and 300.
 
 ## What the original library does with it
 
-During `register_chipv7_phy` (and again in the wake-up path) the library:
+During the first `register_chipv7_phy` (`spec/init_entry.md` 1.2
+step 4; the install routine at 0x400d309c has no other caller, so
+neither a later call nor `phy_wakeup_init` installs anything again:
+the table is RAM that stays as it is) the library:
 
 1. calls `phy_get_romfuncs()` and stores the result in its exported
    pointer `g_phyFuns`;

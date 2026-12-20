@@ -74,13 +74,13 @@ once from `register_chipv7_phy` (phase 7), after the RF half.
 |-----:|------|-----------|------------------------------------|
 | B1 | ROM-table entry 12 (replaced; unit 2), no arguments; then flags bit 16 <- 1 | flags bit 16 clear | bit 16 was cleared at boot: runs |
 | B2 | RC filter procedure (section 2) | always | measurement skipped by flags bit 23; apply part runs |
-| B3 | ROM-table entry 69 (`rom_txdc_cal_init`; unit 7) with (address of the TX DC table `sb + 12`, current PA code, current baseband gain: the two uint16_t at 0x3ffb0008 and 0x3ffb000a); then flags bit 19 <- 1 | flags bit 19 clear | skipped, nothing done |
+| B3 | ROM-table entry 69 (`rom_txdc_cal_init`; unit 7) with four arguments: (address of the TX DC table `sb + 12`, current PA code, current baseband gain: the two uint16_t at 0x3ffb0008 and 0x3ffb000a, and 0); then flags bit 19 <- 1 | flags bit 19 clear | skipped, nothing done |
 | B4 | TX capacitor tuning (0x400d7dd4; unit 8), no arguments | always called; returns at once when flags bit 18 is set | nothing done |
 | B5 | supply and temperature reference (0x400d8ce0; unit 9), argument 0 | always called; returns at once when flags bit 22 is set | nothing done |
 | B6 | TX power calibration driver (0x400d86f4; unit 9), argument 1 | always called | flags bit 20 set: section 3 only |
 | B7 | TX IQ calibration (0x400d2870; unit 7), no arguments | always called; returns at once when flags bit 14 is set | nothing done |
 | B8 | analogue TX gain memory (`spec/tx_power.md` 8) with (current PA code, current baseband gain), loaded from 0x3ffb0008 and 0x3ffb000a at this point | G | runs |
-| B9 | per-rate slot selection registers (`spec/tx_power.md` 6) with argument 0 | G | runs |
+| B9 | per-rate slot selection registers (`spec/tx_power.md` 6) with argument 0, which selects the "fixed" form: eight plain writes | G | runs |
 | B10 | Bluetooth TX procedure (section 4) | G | gain table and attenuation only |
 | B11 | temperature sensor set-up (section 5) | always | runs |
 | B12 | RX gain procedure (section 6) with (2437, 3) | always | tune, tables, gain memory, registers |
@@ -96,7 +96,13 @@ Exactly, in order:
    flags word again, OR 0x10000, store.
 2. Call section 2.
 3. Load the flags word. If bit 19 is clear: call entry 69 as in the
-   table; load the flags word again, OR 0x80000, store.
+   table; load the flags word again, OR 0x80000, store. The fourth
+   argument of entry 69 (`bool` in `spec/rom_table.md`) is the value
+   `flags & 0x80000` that has just been tested, so it is always 0 at
+   this call. (Read in the ROM, 0x40004e10..0x40004e91: a fourth
+   argument that is not zero makes entry 69 read parallel bus word
+   (1, 1) through entry 47 and force it back with bit 1 set through
+   entry 46 before its five passes; with 0 that is skipped.)
 4. Call B4, B5 (argument 0), B6 (argument 1), B7.
 5. If G: B8, B9 (argument 0), B10.
 6. B11; B12 with (2437, 3); B13; B14a with 0; B14b.
@@ -1047,8 +1053,8 @@ Saved block fields (offsets from 0x3ffb0058):
 | 81 | int8_t | current channel | read in 6.4 |
 | 84 | uint8_t[4] | filter codes `F[0..3]` | read in 2 (through `spec/bandwidth.md` 3); written by the measurement |
 | 88, 89 | uint8_t | Bluetooth filter codes | read in 2; written by the measurement |
-| 120 | uint8_t[8] | Bluetooth PA code per level | written in 4.3; read in 4.4 |
-| 129 | uint8_t[8] | Bluetooth digital attenuation per level, 0..64 | written in 4.3; read in 4.5 |
+| 120 | uint8_t[9], eight used | Bluetooth PA code per level | 120..127 written in 4.3; read in 4.4 |
+| 129 | int8_t[9], eight used | Bluetooth digital attenuation per level, 0..64 | 129..136 written in 4.3; read in 4.5 |
 | 138 | uint8_t | Bluetooth TX attenuation (from the power calibration) | read in 4.3 |
 | 144 | uint16_t | Bluetooth baseband gain | read in 4.3, 4.4 |
 | 146 | uint16_t[3] | Bluetooth TX IQ words | read in 4.4 |

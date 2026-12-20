@@ -327,11 +327,14 @@ The effective maximum is stored for reporting.
 
 ## 6. Per-rate slot selection registers
 
-Observed at 0x40081ef4..0x40082051. Plain writes, no read-modify-write
-except where stated. Each register holds eight 4-bit fields, field n at
-bits `[4n+3:4n]`.
+Observed at 0x40081ef4..0x40082051. One argument, of which only the
+low 8 bits are used: not zero selects the "normal" form, zero the
+"fixed" form. One call does one form only. Plain writes, no
+read-modify-write except where stated. Each register holds eight 4-bit
+fields, field n at bits `[4n+3:4n]`.
 
-"Normal":
+"Normal" (argument 1 at every call site: section 3 step 7 and
+`spec/runtime.md`):
 
 1. Registers 0x3ff4504c, 0x3ff45050, 0x3ff45054, 0x3ff45058 (q = 0..3):
    fields 0..3 hold `sel(8 + 2q)`, fields 4..7 hold `sel(9 + 2q)`,
@@ -343,8 +346,8 @@ bits `[4n+3:4n]`.
    fields 0..2 = `IDX[2q]`, field 3 = `IDX[2q + 8]`,
    fields 4..6 = `IDX[2q + 1]`, field 7 = `IDX[2q + 9]`.
 
-"Fixed" (used elsewhere, when rate-dependent selection is turned off),
-eight writes in this order: 0x3ff4506c <- 0xfedcba98; 0x3ff45070,
+"Fixed" (argument 0; the only caller is step B9 of initialisation,
+`spec/init_baseband.md` 1), eight writes in this order: 0x3ff4506c <- 0xfedcba98; 0x3ff45070,
 0x3ff45074, 0x3ff45078 <- 0xffffffff; 0x3ff4503c, 0x3ff45040,
 0x3ff45044, 0x3ff45048 <- 0x77777777.
 
@@ -368,7 +371,11 @@ the table these registers form (**Likely**).
 - "Fixed" covers rates 0..7 (802.11b) with 0x77777777: slot 7 for
   every 802.11b rate. These four registers are written only by the
   "fixed" form; in the "normal" form they keep that value from init
-  (**Likely**).
+  (**Likely**). So the argument is not "rate-dependent selection on
+  or off": the "fixed" form writes the eight registers that never
+  change (rates 0..7 and 24..31) once at init, and the "normal" form
+  writes the eight that depend on the channel's levels (rates 8..23)
+  (**Known** from the two register sets being disjoint).
 - "Fixed" also writes rates 24..31 (MCS with short guard interval)
   with slots 8..15. **Guess**: the slot field is four bits wide and
   slots 8..15 select something other than the eight gain bytes, for

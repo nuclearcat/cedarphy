@@ -15,10 +15,10 @@ Power values are in units of 0.25 dBm.
 
 | Bytes | Type | Parameter | Default | Used by |
 |-------|------|-----------|---------|---------|
-| 0 | uint8_t | parameter version | 3 | |
+| 0 | uint8_t | parameter version; copied to board block offset 0 | 3 | |
 | 1 | uint8_t | crystal select, see below | 3 | synthesiser, spur |
 | 32..34 | int8_t[3] | RX gain compensation `C[g]` for channels 1..3, 4..8, 9..14 | -4, -4, -2 | channel change 7.2 |
-| 35..37 | int8_t[3] | second RX compensation, stored as `P[32+g] + P[35+g]` | -16 each | |
+| 35..37 | int8_t[3] | second RX compensation, stored as `P[32+g] + P[35+g]` (low 8 bits) at board block offsets 5..7 | -16 each | |
 | 41..43 | int8_t[3] | Bluetooth RX offset `B[g]` | 24 each | channel change 7.2 |
 | 44..49 | uint8_t[6] | target TX power table, highest first | 78, 72, 66, 60, 56, 52 | TX power |
 | 50..57 | uint8_t[8] | per-rate index into the target power table | 0, 1, 1, 2, 2, 3, 4, 5 | TX power |
@@ -39,7 +39,9 @@ Power values are in units of 0.25 dBm.
 | 107..120 | uint8_t[14] | per-channel limit, second 20 MHz table, channels 1..14 | 0 | TX power |
 
 A third RX compensation triple is not taken from the init data; it is
-set to -30 for all three groups.
+set to -30 for all three groups (board block offsets 8..10). Where
+every parsed value is kept is in `spec/state.md`, "Board parameter
+block".
 
 
 ### Meaning of the fields (not normative)

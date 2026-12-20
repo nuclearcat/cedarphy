@@ -257,13 +257,13 @@ flag is 1 but the re-entry flag is 0).
 |-----:|-------------|------|------|-----:|
 | B1 | entry 12, 0x400d0064 | gain memory defaults and parallel bus default words | bit 16 | 2 |
 | B2 | 0x400d7908 | RC filter calibration, then always: analogue filter for 20 MHz (`spec/bandwidth.md` 3) and four Bluetooth filter code writes | bit 23 (measurement only) | 6 |
-| B3 | entry 69 (ROM) | TX DC calibration for the five baseband gain settings, into the TX DC table | bit 19 | 7 |
+| B3 | entry 69 (ROM; four arguments, the fourth 0) | TX DC calibration for the five baseband gain settings, into the TX DC table | bit 19 | 7 |
 | B4 | 0x400d7dd4 | TX capacitor tuning on four channels | bit 18 | 8 |
 | B5 | 0x400d8ce0 (argument 0) | supply voltage and temperature reading; calibrated target power table <- board target power table | bit 22 | 9 |
 | B6 | 0x400d86f4 (argument 1) | TX power calibration on channels 6, 1, 11; when skipped: current analogue gain pair <- saved pair (saved block offset 188) | bit 20 | 9 |
 | B7 | 0x400d2870 | TX IQ calibration (two baseband gain settings and one loopback setting) | bit 14 | 7 |
 | B8 | `spec/tx_power.md` 8 | analogue TX gain memory for the current gain pair | G | specified |
-| B9 | `spec/tx_power.md` 6 (argument 0) | per-rate slot selection registers | G | specified |
+| B9 | `spec/tx_power.md` 6 (argument 0: the "fixed" form) | per-rate slot selection registers | G | specified |
 | B10 | 0x400d1954 | Bluetooth TX: DC calibration (bit 12), IQ calibration (bit 11), power calibration (bit 15), then gain table and attenuation registers unless the Bluetooth gain is forced (0x3ffb0038) | G, bits 12, 11, 15 | 10 |
 | B11 | 0x400da3d0 | temperature sensor set-up | | 9 |
 | B12 | 0x400d25e0 (arguments 2437, 3) | RX gain: table generation (bit 9), Bluetooth RX DC calibration (bit 8), Wi-Fi RX DC and IQ calibration (bits 17, 10), gain memory write (bit 5), then four register updates | bits 9, 8, 17, 10, 5 | 11, 12, 13 |
