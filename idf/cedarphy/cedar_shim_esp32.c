@@ -75,6 +75,8 @@ ORIG(dreg_1p2_set);
 ORIG(bt_dig_gain_force);
 ORIG(btpwr_atten_offset);
 ORIG(btpwr_tsen_old);
+ORIG(wifi_txband_ht40);
+ORIG(wifi_txband);
 
 const struct cedar_orig_map *cedar_shim_orig_map(void)
 {
@@ -131,6 +133,8 @@ const struct cedar_orig_map *cedar_shim_orig_map(void)
         .bt_gain_forced = bt_dig_gain_force,
         .bt_atten_offset = btpwr_atten_offset,
         .temp_code_at_init = btpwr_tsen_old,
+        .tx_corner_40 = wifi_txband_ht40,
+        .tx_corner_20 = wifi_txband,
     };
     return &map;
 }

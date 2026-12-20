@@ -105,7 +105,8 @@ Run from the repository root. Each step reads the previous step's output.
    - the trace is the reference a reimplementation is compared against,
      driven by the same model with the same seed and state;
    - `--model LIST` turns on model features that are off by default
-     (why each is needed: `spec/init_overview.md` section 7):
+     (why each is needed: `spec/init_overview.md` section 7; `volatile`
+     is for the calibrations of `spec/cal_synth_rc.md`):
      `forced` (six busy/done bits read the way unbounded waits need
      them), `fold` (an address 0x6000xxxx is stored and traced as
      0x3ff4xxxx, so both bus views are one register; the microsecond
@@ -115,7 +116,12 @@ Run from the repository root. Each step reads the previous step's output.
      traffic appears as R/W of 0x3ff4e000 + 4 * host), `burst` (the
      accessors stay hooked, but write commands stored straight into a
      command word reach the modelled I2C registers), `zero`
-     (never-written registers read 0 instead of seed values);
+     (never-written registers read 0 instead of seed values),
+     `volatile` (the synthesiser's capacitor code, second result and
+     "search finished" bit and the RC measurement result, I2C 0x62/1
+     registers 5, 6, 7 and 0x6a/2 register 5, read differently every
+     time, so that codes differ per frequency and waits end after
+     different numbers of rounds);
    - the initialisation entry points take buffers: `@init` is ESP-IDF's
      default init data, read from `components/esp_phy/esp32/phy_init_data.c`
      of the checkout at run time; `@cal` is a calibration structure,
@@ -154,12 +160,28 @@ Run from the repository root. Each step reads the previous step's output.
      memory, I2C registers). The initialisation cases are defined
      this way: `init_none` and its variants, `init_again`,
      `init_badsum`, `wakeup`, `wakeup_closed`, `wakeup_foff` and
-     `close_rf` compare the implementation; `init_full` and
-     `init_partial` calibrate and have none yet. The calibrations the
-     implementation leaves out are hooks (`src/cedar_hooks.h`); the
-     harness defines them, records every call and fails a case in
-     which a hook runs that should not. `init_badsum` compares up to
-     the first calibration. `--self` runs
+     `close_rf` compare the implementation; `init_full`,
+     `init_partial` and the `init_full_*` variants calibrate to the
+     end, which the implementation alone cannot do yet. The
+     calibrations the implementation leaves out are hooks
+     (`src/cedar_hooks.h`); the harness defines them, records every
+     call and fails a case in which a hook runs that should not.
+     `init_badsum` compares up to the first calibration that is a
+     hook (the TX DC calibration; the synthesiser calibration and the
+     RC measurement before it are the implementation's).
+   - `--hybrid` runs our side of an initialisation case as a hybrid
+     firmware does (`spec/hybrid_link.md`): the calibrations behind
+     hooks run in the original on the second machine, so the
+     calibrating cases can be compared to the end. `--ours LIST`
+     chooses which of the four calibrations that exist both ways
+     (`synth`, `rc`, `compare`, `export`) run in our code, the
+     others going to the original through their hooks; the default is
+     all four, `''` none:
+
+         analysis/emu/compare.py --hybrid --seeds 8 all
+         analysis/emu/compare.py --hybrid --ours rc --seeds 8 init_full
+         analysis/emu/compare.py --hybrid --model forced,fold,i2c,volatile init_full
+ `--self` runs
      the original on both sides, on two machines, which checks the
      harness; `--perturb ADDR:MASK:VALUE` forces register bits on the
      second machine only and must produce a difference:

@@ -191,7 +191,10 @@ adds the widths.
   (With the initial `P20` and `P40` nothing wraps: the smallest
   intermediate value is 121.)
 - Store order: `sb[84]`, `sb[86]`, `sb[85]`, `sb[87]`, `sb[88]`; then
-  flags bit 23 <- 1; then `sb[89]`.
+  the flags word is loaded; then `sb[89]`; then the flags word is
+  stored with bit 23 set. All of these are RAM accesses with no
+  hardware access in between, so no trace shows the order
+  (`spec/cal_synth_rc.md` 4.1 gives the measurement step by step).
 - A `P20` or `P40` of 0 is a division by zero in the original
   (processor exception). Outside the value range.
 

@@ -58,7 +58,14 @@ MODEL_OPTIONS = {
     "i2c": ("i2c_master", True),         # I2C through the master command words
     "burst": ("i2c_burst", True),        # hooked accessors, but direct command-word writes land
     "zero": ("defaults", "zero"),        # never-written registers read 0, not seed values
+    "volatile": ("volatile_i2c", True),  # four measurement results read differently every time
 }
+# Internal I2C registers that hold results of the analogue blocks and
+# are never written: the synthesiser's capacitor code, its second
+# result and its "search finished" bit, and the RC measurement result
+# (spec/cal_synth_rc.md 3.3, 4.1). With "volatile" each read of one of
+# them gives the next value of a seed-derived sequence.
+VOLATILE_I2C = ((0x62, 1, 5), (0x62, 1, 6), (0x62, 1, 7), (0x6A, 2, 5))
 INIT_MODEL = "forced,fold,i2c"           # what the initialisation entry points need
 
 
@@ -104,6 +111,11 @@ class Peripherals:
         I2C register, so a later IR sees it.
     defaults: "seed" or "zero", what a register, frequency memory word
         or I2C register that was never written reads as.
+    volatile_i2c: the I2C registers of VOLATILE_I2C return a new
+        seed-derived value at every read (the n-th read of a register
+        gives the same value on every machine with the same seed), so
+        that capacitor codes differ from frequency to frequency and
+        waits end after different numbers of rounds.
 
     The gain memory is recorded (never read back by the code under
     test): gain_mem[address] is the 64-bit entry, updated per byte lane
@@ -111,13 +123,14 @@ class Peripherals:
     """
 
     def __init__(self, seed, forced_bits=False, fold_aliases=False, i2c_master=False, i2c_burst=False,
-                 defaults="seed"):
+                 defaults="seed", volatile_i2c=False):
         if defaults not in ("seed", "zero"):
             raise ValueError("defaults must be 'seed' or 'zero'")
         self.seed = seed
         self.fold_aliases = fold_aliases
         self.i2c_master = i2c_master
         self.i2c_burst = i2c_burst
+        self.volatile = dict.fromkeys(VOLATILE_I2C, 0) if volatile_i2c else {}   # key -> reads so far
         self.defaults = defaults
         self.regs = {}
         self.freq_mem = {}
@@ -167,6 +180,10 @@ class Peripherals:
         return addr
 
     def _i2c_value(self, key):
+        if key in self.volatile:
+            self.volatile[key] += 1
+            h = hashlib.sha256(f"{self.seed}:volatile:{key}:{self.volatile[key]}".encode()).digest()
+            return h[0]
         v = self.i2c.get(key)
         if v is None:
             v = self._default("i2c", key) & 0xFF

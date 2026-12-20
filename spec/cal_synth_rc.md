@@ -722,13 +722,14 @@ state before the first later hook, which 3.2 step 7 does.
 | Hardware | masked writes to 0x6a/2 registers 6, 0, 4 and 0x68/3 register 1; masked read of 0x6a/2/5; one delay |
 | Later readers of the result | the apply part of step B2; every bandwidth change (`spec/bandwidth.md` 3), ours or the original's, through `S[84..87]`; the internal I2C defaults on wake (`S[88]`, `S[89]`); the export |
 
-`P20` and `P40` are variables of the original that the shared-state
-map does not carry today. Nothing on the init path writes them; one
+`P20` and `P40` are variables of the original; the shared-state map
+carries them (fields for 0x3ffb002c and 0x3ffb002d) and the import
+reads them, so a measurement of ours uses the original's values. Nothing on the init path writes them; one
 exported routine of the original (0x400d2a9c..0x400d2ae2, one 8-bit
 argument: zero stores 95 and 195, non-zero stores 75 and 150) does,
-and nothing inside the library calls it. An implementation that uses
-the constants 95 and 195 is exact unless some other binary has called
-that routine before init; see the open points.
+and nothing inside the library calls it. An implementation that used
+the constants 95 and 195 would be exact unless some other binary has
+called that routine before init.
 
 When the hook was the whole of step B2 in the original, the caller's
 own apply part followed it and repeated ten writes. With the
@@ -849,6 +850,15 @@ and waits end after different numbers of rounds); forced values
 | stamp and check, by direct calls of 0x400db438 | 40 random structures: stamp, check, check after one changed bit inside and outside the summed range, first argument 0x100 and 0x201 | equal to `spec/cal_data.md` 2 |
 | all of them inside `register_chipv7_phy` | seeds 0..16, each with twelve calls: full from a zeroed structure; partial with the structure just exported; partial with one compared word of the reference moved by +5, +4, -5 and restamped; full with a valid structure, unchanged and with one reference byte moved; partial and none with a changed byte (bad checksum); none with a valid structure; none with stored bit 4 cleared; none with stored bit 23 cleared. Seeds 7..9 volatile; 10, 11, 16 with "Wi-Fi channels only"; 12 with a 26 MHz crystal, 13 with 24 MHz; 14, 15 in the simple model | the segments of 3.2, of step B2 and of the export replay without a difference in all 204 calls; the compare is called exactly when `chk` is 0 and `calibrate` is 1, with the reference equal to the stored image; the return value is 1 for +-5, 0 for +4 and for an unchanged reference, 1 for a bad checksum; the final `K` equals export plus stamp; in mode none `K` changes only in bytes 0..3 |
 
+Afterwards the implementation written from this file was compared
+with the original by `analysis/emu/compare.py --hybrid`, with all
+four procedures in our code, each one alone and none, the others
+running in the original (`spec/hybrid_link.md`, "How this was
+checked"): trace, return value, calibration structure, model state
+and all variables identical on every seed, also with the volatile
+readings, the 14-record form, the 26 MHz crystal, `P20`/`P40` at 75
+and 150, and one compared item of the reference moved by 3 to 6.
+
 Model artefact met: the emulator's frequency memory stores a word on
 a rising edge of `FSW` bit 9, and with some seeds the never-written
 `FSW` reads with bit 9 already set, so the first word of the first
@@ -925,12 +935,13 @@ To be checked on real hardware:
 
 Others:
 
-- `P20` and `P40` are not in the shared-state map of the hybrid
-  build. Either the map gains the two bytes, or the implementation
-  uses 95 and 195 and the routine at 0x400d2a9c is declared out of
-  scope until some firmware is found to call it. ESP-IDF's open
-  sources do not call it; the other binary libraries and CedarMAC
-  were not searched.
+- `P20` and `P40`: settled for the hybrid build, the map has the
+  two bytes and the import reads them (checked in the emulator with
+  75 and 150 in the original's variables). A standalone build has no
+  routine that sets them yet; the one at 0x400d2a9c is out of scope
+  until some firmware is found to call it. ESP-IDF's open sources do
+  not call it; the other binary libraries and CedarMAC were not
+  searched.
 - Meaning of 0x6a/2/6 [4:0], 0x6a/2/0 [5:4], 0x6a/2/4 [7:4] and of
   0x68/3/1 bit 5: guesses only (section 4).
 - What 0x62/1/6 [3:0] is, and whether bit 7 of 0x62/1/2 is an
@@ -946,7 +957,8 @@ Others:
 
 ## 10. Corrections to other specifications
 
-Found while writing this file; the other files were not edited.
+Found while writing this file, and since applied to the files named
+(the list is kept as a record of what changed).
 
 - `spec/init_baseband.md` section 2, "Store order: ... `sb[88]`; then
   flags bit 23 <- 1; then `sb[89]`": the order in the original is

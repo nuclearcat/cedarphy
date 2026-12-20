@@ -423,7 +423,9 @@ Notes on single rows:
   runs, the hybrid repeats the set-up once: 30 accesses in the
   emulator's I2C model, the same registers in the same order with the
   same values written. This is the only place where a calibrating
-  hybrid init makes accesses the original does not.
+  hybrid init makes accesses the original does not. It is gone when
+  the measurement runs in our code (below): the hook is then not
+  called, and the set-up is made once.
 - **TX power.** The routine also has the "flag set" form (current
   gain pair from the saved pair); the hook is called only with the
   flag clear, so that form does not run here.
@@ -453,6 +455,21 @@ power calibration and read only by them. It stays in the original.
 
 For the two phase 8 hooks step 3 changes nothing; it is kept so that
 all hooks are alike.
+
+**Four hooks with a body of ours (M4).** The synthesiser calibration,
+the RC measurement, the comparison and the export are specified in
+`spec/cal_synth_rc.md` and implemented in `src/`. By default the
+init sequence runs those and does not call the four hooks; each of the
+build macros `CEDAR_USE_HOOK_SYNTH_CAL`, `CEDAR_USE_HOOK_RC_FILTER`,
+`CEDAR_USE_HOOK_CAL_COMPARE`, `CEDAR_USE_HOOK_CAL_EXPORT`
+(`src/cedar_hooks.h`) sends one of them back through its hook as
+above. A body of ours works on `I` and exchanges nothing: what it
+wrote reaches the original's variables with step 1 of the next hook
+(`spec/cal_synth_rc.md` section 6 has the lists of what each reads
+and writes). The RC measurement reads the two transmit corner
+parameters (0x3ffb002d, 0x3ffb002c), so the map carries them and the
+import reads them; nothing of ours writes them. The shim functions of
+the four stay, for builds that use the macros.
 
 ### (e) What `--wrap` redirects, and nested entry
 
@@ -530,7 +547,8 @@ original and our code stamps the result.
 Expected result, from the emulator (`init_full`, `init_partial`,
 `init_badsum` with `--hybrid`, seeds 1 to 10): the same accesses in
 the same order as the original alone, except the one repeated filter
-set-up of part (d); the same return value; a byte-identical
+set-up of part (d) while the RC measurement is the original's; the
+same return value; a byte-identical
 calibration structure; every variable of the original equal at the
 end; the same register, I2C, frequency memory and gain memory
 contents. The flags word is 0x00dfff38 after full and 0x00ffff38
@@ -575,7 +593,9 @@ all of `.data` and `.bss`, output buffers, model state.
 |-------|-------|--------|
 | `init_none`, `init_none_filled`, `init_none_foff`, `init_none_x26`, `init_none_opts`, `init_again` | 1..6 | identical |
 | `wakeup`, `wakeup_closed`, `wakeup_foff`, `close_rf` | 1..6 | identical |
-| `init_full`, `init_partial`, `init_badsum` (run to the end) | 1..10 | identical after removing the repeated filter set-up (30 accesses, checked to be a repetition) |
+| `init_full`, `init_partial`, `init_badsum` (run to the end), all four of the M4 hooks to the original (`--ours ''`) | 1..10 | identical after removing the repeated filter set-up (30 accesses, checked to be a repetition) |
+| the thirteen cases above plus full calibration with "Wi-Fi channels only", with the 26 MHz crystal, with the corner parameters at 75 and 150, and over a stored structure with one compared item moved by 3 to 6; six arrangements each: all four M4 bodies ours, each one alone ours, none | 1..8 (the moved item: 1..16) | identical in every arrangement; nothing removed when the RC measurement is ours, the 30 accesses otherwise |
+| the calibrating cases and `init_none` again in the six arrangements, with the model option `volatile` (capacitor code, second result, "search finished" and RC result read differently every time) | 1..8 | identical |
 | `init_none`, `wakeup` with `CEDAR_HYBRID_BYTES=0` (the two bytes of part (b) not written) | 1, 2 | differ, at the first I2C access to host 0 or 1: 288 and 168 extra accesses |
 
 Which calls are redirected was read from the hybrid test firmware

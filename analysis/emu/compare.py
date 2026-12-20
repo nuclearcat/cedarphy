@@ -41,13 +41,22 @@ variable init writes that the hybrid map does not carry shows up.
   init_none_opts    Wi-Fi-disabled option and "Wi-Fi channels only" set
   init_again        a second call after a complete one (the wake path)
   init_badsum       stored structure with a bad checksum, up to the
-                    first calibration (see "Hooks")
+                    first calibration src/ does not have (see "Hooks");
+                    the synthesiser calibration and the RC measurement
+                    come before it and are compared
   wakeup, wakeup_closed, wakeup_foff
                     phy_wakeup_init after init / after phy_close_rf /
                     with a forced frequency offset
   close_rf          phy_close_rf after init
   init_full, init_partial
-                    calibrate: no implementation, --self only
+                    calibrate to the end: --self, or --hybrid
+  init_full_opts, init_full_x26, init_full_corner
+                    full calibration with "Wi-Fi channels only" set (14
+                    records), with the 26 MHz crystal, with the transmit
+                    corner parameters at 75 and 150
+  init_full_moved   full calibration over a valid stored structure in
+                    which one item was moved by 3 to 6: the comparison
+                    of phase 8 decides the result
 
 --self puts the original on both sides, on two independent machines;
 --perturb forces register bits on the second machine only and shows
@@ -63,7 +72,20 @@ firmware will run it (spec/hybrid_link.md "Entry points taken over in
 M3"), and compares that with the original alone:
 
   compare.py --hybrid init_none        (and the other init_*, wakeup*, close_rf)
-  compare.py --hybrid init_full        (also init_partial; init_badsum runs to the end)
+  compare.py --hybrid init_full        (also init_partial and the init_full_*
+                                        cases; init_badsum runs to the end)
+  compare.py --hybrid --ours synth init_full
+  compare.py --hybrid --ours '' init_full
+
+Four calibrations exist in src/ and as hooks (src/cedar_hooks.h: the
+synthesiser calibration, the RC measurement, the comparison and the
+export of phase 8; spec/cal_synth_rc.md 6). --ours LIST says which of
+synth, rc, compare, export run in our code: the library is built with
+the CEDAR_USE_HOOK_... macro of every other one, under a name of its
+own in build/host/. The default is all four; '' sends all four to the
+original, which is the arrangement before they were implemented. A
+calibration of ours exchanges no state: what it wrote reaches the
+original with the export of the next hook.
 
 - the ROM table is installed by the original's routine when our init
   asks for it, and every slot stays the original's (nothing of
@@ -77,7 +99,9 @@ M3"), and compares that with the original alone:
   routine on the second machine (HYBRID_BODIES and Ours.hybrid_body,
   by address in the reference ELF) and imports;
 - the one known deviation is taken out of our trace after checking it
-  (hybrid_notes): the filter set-up repeated after the RC hook.
+  (hybrid_notes): the filter set-up repeated after the RC hook. It
+  only exists while the RC measurement is the original's (--ours
+  without rc); with ours nothing is removed.
 
 CEDAR_HYBRID_LOG=1 prints the hooks reached, the size of that
 repetition, and every call the original's code made to a wrapped link
@@ -92,7 +116,7 @@ How our side of an initialisation case is put together:
    through cedar_hybrid_export, the run-time and tracking exports and
    cedar_hybrid_export_init.
 2. The HAL functions for kept ROM entries (11, 24, 30, 47, 49, 51, 53,
-   55, 61, 62, 63, 99) run that entry of the ROM in the interpreter of
+   55, 58, 61, 62, 63, 99) run that entry of the ROM in the interpreter of
    the second machine, against the same register model. With the "i2c"
    model option the I2C functions go through ROM entries 38, 40, 41, 42.
 3. The original's install routine is run on the second machine before
@@ -111,7 +135,8 @@ How our side of an initialisation case is put together:
 Hooks
 -----
 src/cedar_hooks.h declares the calibrations the implementation does not
-have. The harness defines every hook: it records the call (name,
+have, and four it has as well (without --hybrid those four always run
+in our code). The harness defines every hook: it records the call (name,
 number of accesses made so far) and returns. The hooks of
 HOOKS_RETURN_AT_ONCE are called by init whatever the flags are and
 must do nothing when their flag is set; any other hook called in a
@@ -120,7 +145,8 @@ stored data in mode none nothing is calibrated. CEDAR_HOOK_LOG=1 prints
 the calls.
 
 A case with a "stop" (init_badsum) is compared up to the first
-calibration: the original is stopped when it calls the given address,
+calibration without an implementation (FIRST_CAL): the original is
+stopped when it calls the given address or ROM-table entry,
 ours is abandoned (longjmp out of the entry point) when it calls the
 given hook, and traces, variables, buffers and model state at that
 point must be equal. If ours never reaches the hook, or reaches
@@ -175,6 +201,8 @@ HAL = [  # name, result type, argument types
     ("rom30_noise_floor_auto_set", None, []),
     ("rom62_phy_freq_correct", None, [ct.c_bool, ct.c_int16]),
     ("rom63_set_rf_freq_offset", None, [ct.c_uint8, ct.c_uint16, ct.c_int16]),
+    # kept ROM entry the synthesiser calibration uses (spec/cal_synth_rc.md 2.4)
+    ("rom58_write_rfpll_sdm", None, [ct.POINTER(ct.c_uint8)]),
     ("rom_table_install", None, []),
 ]
 # Replaced ROM-table entries that ROM code reaches when our side calls a
@@ -238,8 +266,10 @@ CTYPE_NAMES = {ct.c_uint32: "uint32_t", ct.c_uint8: "uint8_t", ct.c_int32: "int3
                ct.POINTER(ct.c_uint8): "uint8_t *", ct.POINTER(ct.c_uint16): "uint16_t *", ct.c_char_p: "const char *", None: "void"}
 
 
-def build():
-    """Compile src/ with a glue file that forwards the HAL to callbacks."""
+def build(defines=()):
+    """Compile src/ with a glue file that forwards the HAL to callbacks.
+    defines: macros of src/cedar_hooks.h to build with; each sends one
+    of the calibrations src/ has back to its hook."""
     os.makedirs(OUT, exist_ok=True)
     glue = ["#include <stdint.h>"]
     for name, res, args in HAL:
@@ -278,8 +308,10 @@ def build():
         extra.append(os.path.join(OUT, "hooks_glue.c"))
         with open(extra[0], "w") as f:
             f.write("\n".join(g) + "\n")
-    lib = os.path.join(OUT, "libcedar.so")
+    tag = "".join("-" + d[len("CEDAR_USE_HOOK_"):].lower() for d in defines)
+    lib = os.path.join(OUT, f"libcedar{tag}.so")
     subprocess.run(["gcc", "-std=c11", "-O0", "-g", "-fPIC", "-shared", "-I", SRC, "-o", lib,
+                    *(f"-D{d}" for d in defines),
                     path, *extra, *sorted(glob.glob(os.path.join(SRC, "*.c")))], check=True)
     return lib
 
@@ -348,6 +380,10 @@ class Ours:
             table = machine.mem.read(machine.addr["g_phyFuns"], 4)
             return cpu.call(machine.mem.read(table + 4 * n, 4), *a)
 
+        def rom58(divider):
+            machine.mem.load(SCRATCH + 32, bytes(divider[i] for i in range(3)))
+            rom_entry(58, SCRATCH + 32)
+
         def rom55(words):
             machine.mem.load(SCRATCH, b"".join(words[i].to_bytes(2, "little") for i in range(4)))
             rom_entry(55, SCRATCH)
@@ -402,6 +438,7 @@ class Ours:
             "rom30_noise_floor_auto_set": lambda: rom_entry(30) and None,
             "rom62_phy_freq_correct": lambda en, off: rom_entry(62, en, off) and None,
             "rom63_set_rf_freq_offset": lambda xtal, mhz, off: rom_entry(63, xtal, mhz, off) and None,
+            "rom58_write_rfpll_sdm": rom58,
             "rom_table_install": table_install,
         }
         for name, res, args in HAL:
@@ -637,6 +674,14 @@ def options_set(m, seed, model):
     m.mem.write(0x3FFB02A7, 1, 1)
 
 
+def corners_set(m, seed, model):
+    """Setup: the transmit filter corner parameters (spec/cal_synth_rc.md
+    6.2) at 75 and 150 instead of 95 and 195, as the one routine that
+    writes them would leave them."""
+    m.mem.write(0x3FFB002D, 1, 75)
+    m.mem.write(0x3FFB002C, 1, 150)
+
+
 def after_init_foff(m, seed, model):
     after_init(m, seed, model, "foff")
 
@@ -664,12 +709,49 @@ def filled_cal(seed, model):
     return stamp(data, init_data())
 
 
+# What the comparison of phase 8 looks at in the saved block
+# (spec/cal_data.md 5): (offset, kind). "u16", "s8", "u8" are whole
+# values; "iq_hi" and "iq_lo" the two signed parts of a word, bits
+# [10:6] and [5:0].
+COMPARED = ([(o, "u16") for row in range(5) for o in (12 + 8 * row, 14 + 8 * row)]
+            + [(o, "u16") for row in range(3) for o in (152 + 8 * row, 154 + 8 * row)]
+            + [(o, k) for o in (52, 54, 56, 58, 60, 62, 146, 148, 150) for k in ("iq_hi", "iq_lo")]
+            + [(o, "s8") for o in range(96, 120)] + [(138, "u8")] + [(o, "u8") for o in range(64, 73)])
+# ... and places next to them that it does not look at: the third and
+# fourth entry of a DC row, bits [15:11] of an IQ word, the last three
+# TX capacitor values.
+NOT_COMPARED = [(16, "u16"), (50, "u16"), (158, "u16"), (52, "iq_top"), (150, "iq_top"), (73, "u8"), (75, "u8")]
+
+
+def moved_cal(seed, model):
+    """A valid stored structure in which one item of the saved block's
+    image is moved by a seed-chosen amount around the threshold of the
+    comparison (3 to 6 either way), or one uncompared neighbour by 9,
+    and the checksum redone. A full calibration from it returns whether
+    that item counts."""
+    data = bytearray(stored_cal(seed, model))
+    pick = hashlib.sha256(f"{seed}:moved".encode()).digest()
+    if pick[0] % 8 == 0:
+        (offset, kind), delta = NOT_COMPARED[pick[1] % len(NOT_COMPARED)], 9
+    else:
+        (offset, kind), delta = COMPARED[pick[1] % len(COMPARED)], (5, -5, 4, -4, 6, -6, 5, -3)[pick[2] % 8]
+    at = 1036 + offset
+    shift, bits = {"u16": (0, 16), "s8": (0, 8), "u8": (0, 8), "iq_hi": (6, 5), "iq_lo": (0, 6), "iq_top": (11, 5)}[kind]
+    size = 2 if bits != 8 else 1
+    word = int.from_bytes(data[at:at + size], "little")
+    mask = ((1 << bits) - 1) << shift
+    word = (word & ~mask) | ((((word & mask) >> shift) + delta) << shift & mask)
+    data[at:at + size] = word.to_bytes(size, "little")
+    return stamp(data, init_data())
+
+
 MAX_STEPS = 50_000_000   # interpreter limit per machine; a full calibration needs about a million
 INIT = Buf("init data", buffers.INIT_ADDR, lambda seed, model: buffers.default_init_data())
 CAL_ZERO = Buf("calibration structure", buffers.CAL_ADDR,
                lambda seed, model: bytes(buffers.CAL_DATA_SIZE), out=True)
 CAL_STORED = Buf("calibration structure", buffers.CAL_ADDR, stored_cal, out=True)
 CAL_FILLED = Buf("calibration structure", buffers.CAL_ADDR, filled_cal, out=True)
+CAL_MOVED = Buf("calibration structure", buffers.CAL_ADDR, moved_cal, out=True)
 INIT_FOFF = Buf("init data", buffers.INIT_ADDR, lambda seed, model: init_data("foff"))
 CAL_FOFF = Buf("calibration structure", buffers.CAL_ADDR, lambda seed, model: stored_cal(seed, model, "foff"), out=True)
 INIT_X26 = Buf("init data", buffers.INIT_ADDR, lambda seed, model: init_data("x26"))
@@ -692,11 +774,19 @@ def after_close(m, seed, model):
     m.call("phy_close_rf")
 
 
-# The original's synthesiser calibration at every frequency (step A6 of
-# spec/init_overview.md 3, called at 0x400da9d3 when flag bit 4 is
-# clear) and the hook that stands for it: the first calibration a run
-# without usable stored data reaches.
-FIRST_CAL = (0x400D9934, "cedar_hook_synth_calibrate_all")
+# The first calibration src/ does not have that a run without usable
+# stored data reaches, and the hook that stands for it: the TX DC
+# calibration (step B3 of spec/init_overview.md 3), which the original
+# calls through ROM-table entry 69 when flag bit 19 is clear. A number
+# below 256 is a table entry, anything else an address in the reference
+# ELF. Before it come the synthesiser calibration (A6) and the RC
+# measurement (B2), which src/ has (spec/cal_synth_rc.md 3 and 4).
+FIRST_CAL = (69, "cedar_hook_tx_dc_cal")
+
+# The calibrations src/ has both ways (src/cedar_hooks.h): short name
+# for --ours -> the macro that sends it back to its hook.
+OURS_CALS = {"synth": "CEDAR_USE_HOOK_SYNTH_CAL", "rc": "CEDAR_USE_HOOK_RC_FILTER",
+             "compare": "CEDAR_USE_HOOK_CAL_COMPARE", "export": "CEDAR_USE_HOOK_CAL_EXPORT"}
 REG = "cedar_register_chipv7_phy"
 IGNORE_INIT = ()
 
@@ -763,6 +853,19 @@ CASES = {
                   lambda r: [buffers.MODES["none"]], INIT_MODEL, "boot", None, IGNORE_INIT, True),
     "init_partial": ("register_chipv7_phy", None, True, [INIT, CAL_STORED, INT], INT,
                      lambda r: [buffers.MODES["partial"]], INIT_MODEL, "boot"),
+    # calibrating with "Wi-Fi channels only" set (14 records instead of
+    # 85 in the fill and in the export) and with the 26 MHz crystal
+    "init_full_opts": ("register_chipv7_phy", None, True, [INIT, CAL_ZERO, INT], INT,
+                       lambda r: [buffers.MODES["full"]], INIT_MODEL, "boot", options_set),
+    "init_full_x26": ("register_chipv7_phy", None, True, [INIT_X26, CAL_ZERO, INT], INT,
+                      lambda r: [buffers.MODES["full"]], INIT_MODEL, "boot"),
+    # full calibration over a valid stored structure with one item moved:
+    # the comparison of phase 8 decides the return value
+    "init_full_moved": ("register_chipv7_phy", None, True, [INIT, CAL_MOVED, INT], INT,
+                        lambda r: [buffers.MODES["full"]], INIT_MODEL, "boot"),
+    # ... and with the two transmit corner parameters at their other setting
+    "init_full_corner": ("register_chipv7_phy", None, True, [INIT, CAL_ZERO, INT], INT,
+                         lambda r: [buffers.MODES["full"]], INIT_MODEL, "boot", corners_set),
     # variants: unused bytes of the stored block filled; forced frequency
     # offset in the init data; 26 MHz crystal selected in the init data
     "init_none_filled": ("register_chipv7_phy", REG, True, [INIT, CAL_FILLED, INT], INT,
@@ -789,6 +892,10 @@ CASES = {
                  after_init, IGNORE_INIT, True),
 }
 CASES = {name: Case(*row) for name, row in CASES.items()}
+# cases that calibrate to the end: --self, or --hybrid (the calibrations
+# src/ does not have then run in the original)
+CALIBRATING = ("init_full", "init_partial", "init_full_opts", "init_full_x26", "init_full_corner",
+               "init_full_moved")
 
 
 CAL, BOARD = 0x3FFB0058, 0x3FFB01A8  # blocks of spec/state.md
@@ -850,7 +957,7 @@ def differences(seed, case, args, a, b, base, names, verbose):
             print(f"seed {seed}: args {args}: result {a.result & mask:#x} ({names[0]}), "
                   f"{int(b.result) & mask:#x} ({names[1]})")
     if os.environ.get("CEDAR_TRACE_LEN"):
-        print(f"seed {seed}: args {args}: {len(a.trace)} accesses")
+        print(f"seed {seed}: args {args}: {len(a.trace)} accesses, results {a.result} and {b.result}")
     if a.trace != b.trace:
         ok = False
         n = next((i for i, (x, y) in enumerate(zip(a.trace, b.trace)) if x != y), min(len(a.trace), len(b.trace)))
@@ -937,13 +1044,18 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
         full = [next(addrs) if isinstance(t, Buf) else next(vals) for t in c.argtypes]
         if c.stop:
             def on_call(target, depth):
-                if target == c.stop[0]:
+                at = c.stop[0]
+                if at < 256:        # a ROM-table entry, once the table is there
+                    table = m.mem.read(m.addr["g_phyFuns"], 4)
+                    at = m.mem.read(table + 4 * at, 4) if table else None
+                if target == at:
                     raise Stopped()
             m.cpu.on_call = on_call
         try:
             result = m.call(c.orig, *full)
             if c.stop:
-                raise RuntimeError(f"the original never called {c.stop[0]:#x}")
+                raise RuntimeError(f"the original never called {c.stop[0]:#x}"
+                                   if c.stop[0] >= 256 else f"the original never called table entry {c.stop[0]}")
         except Stopped:
             result = None
         return Run(result, list(m.per.trace), m.mem.raw(base, end - base),
@@ -1048,6 +1160,10 @@ def main():
     ap.add_argument("--hybrid", action="store_true",
                     help="initialisation cases as a hybrid firmware runs them: the original's ROM table "
                     "install and table entries, its calibrations behind the hooks, the wrapper's state exchange")
+    ap.add_argument("--ours", metavar="LIST", default="all",
+                    help="with --hybrid: which of the calibrations src/ has run in our code, comma-separated "
+                    f"from {', '.join(OURS_CALS)}; 'all' (default) or '' for none. The others go through "
+                    "their hooks to the original, like every calibration src/ does not have")
     ap.add_argument("--perturb", action="append", default=[], metavar="ADDR:MASK:VALUE",
                     help="with --self: force these register bits on the second machine (repeatable)")
     ap.add_argument("--ignore", action="append", default=[], metavar="ADDR[-ADDR]",
@@ -1060,15 +1176,21 @@ def main():
     if args.perturb and not args.self_check:
         ap.error("--perturb needs --self")
     perturb = [tuple(int(x, 0) for x in p.split(":")) for p in args.perturb]
+    ours_cals = list(OURS_CALS) if args.ours == "all" else [n for n in args.ours.split(",") if n]
+    if set(ours_cals) - set(OURS_CALS):
+        ap.error(f"--ours: unknown name; known: {', '.join(OURS_CALS)}")
+    if args.ours != "all" and not args.hybrid:
+        ap.error("--ours needs --hybrid (without it a hook has nothing behind it)")
+    defines = [macro for name, macro in OURS_CALS.items() if name not in ours_cals]
     if args.hybrid:
         if args.self_check:
             ap.error("--hybrid and --self exclude each other")
         # the calibrating cases get an implementation (ours plus the
         # original behind the hooks), and nothing stops at a hook
-        for name in ("init_full", "init_partial"):
+        for name in CALIBRATING:
             CASES[name] = CASES[name]._replace(ours=REG, ignore=IGNORE_INIT, init=True)
         for name, c in list(CASES.items()):
-            CASES[name] = c._replace(stop=None, ours=c.ours if c.init or name in ("init_full", "init_partial") else None)
+            CASES[name] = c._replace(stop=None, ours=c.ours if c.init else None)
 
     if args.case == "all":
         cases = [c for c in sorted(CASES) if args.self_check or CASES[c].ours]
@@ -1076,7 +1198,7 @@ def main():
         cases = [args.case]
         if not args.self_check and not CASES[args.case].ours:
             sys.exit(f"{args.case}: no implementation to compare yet; --self runs the original against itself")
-    lib = None if args.self_check else build()
+    lib = None if args.self_check else build(defines)
     failed = 0
     for case in cases:
         passed = 0

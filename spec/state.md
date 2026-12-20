@@ -33,10 +33,12 @@ address in the reference ELF.
 | 56 | uint16_t[4] | RX IQ words | rx gain |
 | 64 | uint8_t[12] | TX capacitor values, 4 channel groups x 3 | channel change 7.3 |
 | 78 | int16_t | RX noise floor, 0.25 dBm | channel change 7.1 |
+| 80 | uint8_t | raw RC calibration code `r`, 0..63 (written by the measurement, read by nothing) | cal synth rc 4.1 |
 | 81 | int8_t | current channel | channel change 1 |
 | 82 | uint8_t | 40 MHz mode flag | bandwidth 1 |
 | 83 | int8_t | current bandwidth configuration | channel change 1 |
 | 84 | uint8_t[4] | filter capacitor codes `F[0..3]` | bandwidth 3 |
+| 88 | uint8_t[2] | Bluetooth filter capacitor codes (the same value twice) | init baseband 2, cal synth rc 4.1 |
 | 90 | uint8_t[6] | calibrated target power per level | tx power 1 |
 | 96 | int8_t[4][6] | TX attenuation, anchor x level | tx power 3 |
 | 176 | uint8_t | RX gain maximum (table entries minus 1) | rx gain |
@@ -77,8 +79,7 @@ the few run-time settings that describe the radio's current state.
   `spec/bandwidth.md` section 3).
 - Offset 176: index of the last RX gain table entry (**Likely**).
 - Gaps in the table are fields no specified procedure reads yet.
-  **Likely** contents of some of them: offset 80 the raw RC
-  calibration code, offsets 88..89 the Bluetooth filter codes, offset
+  **Likely** contents of some of them: offset
   178 the smoothed noise estimate of the periodic check, offset 192
   the supply voltage and temperature readings taken at init.
 
@@ -166,6 +167,8 @@ Booleans are one byte, zero or non-zero.
 | 0x3ffb0001 | int8_t | normal maximum TX power | 1 |
 | 0x3ffb0002 | int8_t | maximum TX power Pmax | 1 |
 | 0x3ffb0008 | uint16_t[2] | current analogue gain: PA code, baseband gain | 4 |
+| 0x3ffb002c | uint8_t | transmit filter corner parameter for 40 MHz, `P40` (`spec/init_baseband.md` 2) | 1 |
+| 0x3ffb002d | uint8_t | transmit filter corner parameter for 20 MHz, `P20` | 1 |
 | 0x3ffb003e | int8_t | CCA threshold correction | 1 |
 | 0x3ffb0040 | uint8_t | long range flag | 1 |
 | 0x3ffb0041 | uint8_t | channel-14 filter handling enabled | 1 |
@@ -193,7 +196,8 @@ Booleans are one byte, zero or non-zero.
 
 Initial values that are not zero (from the library's data image):
 channel-14 maximum TX power 48, normal maximum and `Pmax` 78,
-analogue gain pair (PA code 0x5f, baseband gain 0x120), `n_bb` 22, RF gain setting
+analogue gain pair (PA code 0x5f, baseband gain 0x120), `P40` 195,
+`P20` 95, `n_bb` 22, RF gain setting
 0x5c.
 
 

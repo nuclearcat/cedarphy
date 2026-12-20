@@ -5,8 +5,8 @@ Addresses in "Observed at" are in the reference ELF. Conventions as in
 `spec/channel_change.md`.
 
 Status: the four helpers used by a channel change are specified. How
-the frequency memory is first filled belongs to initialisation and is
-pending.
+the frequency memory is first filled is specified in
+`spec/cal_synth_rc.md` section 3.
 
 ## Registers
 
@@ -58,7 +58,8 @@ Known contents:
 | 1 | [31:24] | kept unchanged by the correction |
 | 0..2 | all | twelve bytes from which the channel data bytes are taken (section 2) |
 
-The rest is unknown until the init path that fills the memory is read.
+What init writes into each word is in the meaning table below; the
+normative statement is `spec/cal_synth_rc.md` 3.6.
 
 **Meaning (not normative).**
 
@@ -69,8 +70,9 @@ record and writes it to the analogue blocks. 85 records cover
 2400..2484 MHz. Wi-Fi uses the same records for its 14 channels.
 
 One record is twelve bytes, three words. What init puts in them
-(**Likely**; taken from the init path, which is not yet specified
-normatively):
+(the contents are **Known**, specified in `spec/cal_synth_rc.md` 3.6;
+the confidence column is about where each byte goes and what it is
+for):
 
 | Word | Bits | Content | Goes to | Confidence |
 |------|------|---------|---------|------------|
@@ -81,9 +83,10 @@ normatively):
 | 1 | [23:16] | integer part of the divider, minus 32 | block 0x63 register 3 | **Likely** |
 | 1 | [15:8], [7:0] | fraction of the divider, high and low byte | block 0x63 registers 4 and 5 | **Likely** |
 | 1 | [31:24] | 0, unused | | **Likely** |
-| 2 | [7:0] | LNA tank capacitor code for Bluetooth reception | block 0x64 register 4 | **Likely** |
-| 2 | [15:8] | second-stage tank capacitor code for Bluetooth reception | block 0x64 register 7 | **Likely** |
-| 2 | [31:16] | copies of two unrelated analogue registers (**Guess**: kept for diagnostics or to validate restored data) | not sent to hardware | **Likely** |
+| 2 | [7:0] | LNA tank capacitor byte for Bluetooth reception: `0x40 | clamp(code - 5, 15, 1)` of the Wi-Fi code of section 3, so the nibble is never 0 and bit 6 is part of the byte | block 0x64 register 4 | **Likely** |
+| 2 | [15:8] | second-stage tank capacitor byte for Bluetooth reception, formed the same way | block 0x64 register 7 | **Likely** |
+| 2 | [23:16] | copy of I2C 0x66/4 register 5, read once before the fill (**Guess**: kept for diagnostics or to validate restored data) | not sent to hardware | **Likely** |
+| 2 | [31:24] | copy of I2C 0x68/3 register 0, read once before the fill (same **Guess**) | not sent to hardware | **Likely** |
 
 The divider word (**Likely**, from the arithmetic of ROM-table entry
 60, which the library replaces): the VCO runs at 4/3 of the carrier,
@@ -178,7 +181,9 @@ with bit 6 set and nothing else).
 
 Observed at 0x400d9264..0x400d92bd.
 
-Input: `x`, the 8-bit synthesiser capacitor code. Output: two codes.
+Input: `x`, the synthesiser capacitor code, taken as a 16-bit value
+(every caller passes an 8-bit code). Output: two codes, stored as
+16-bit values.
 
 - first (LNA): `(24*x - 340) / 227`
 - second (VGA): `(23*x + 29) / 207`
@@ -199,8 +204,10 @@ by ROM-table entry 11 (`rom_get_data_sat`, called with value, 15, 0).
   (**Guess**): slope 24/227 = 0.106 and offset -340/227 = -1.5 for the
   first, slope 23/207 = 0.111 and offset +29/207 = +0.14 for the
   second. A VCO code of about 14..156 maps onto 0..15.
-- For Bluetooth the record stores these codes minus 5 (**Likely**):
-  Bluetooth receives with a deliberately different tuning.
+- For Bluetooth the record stores these codes minus 5, not below 1,
+  with bit 6 of the register in the same byte: exactly
+  `0x40 | clamp(code - 5, 15, 1)` (`spec/cal_synth_rc.md` 3.5).
+  **Likely** Bluetooth receives with a deliberately different tuning.
 - Entry 11 is `clamp(value, upper, lower)` (**Known**: read in the
   ROM, it returns `upper` if the value exceeds it, else the larger of
   value and `lower`). The open point about it is settled.
@@ -316,7 +323,8 @@ The flag is re-read on every pass of the loop.
 
 ## Open points
 
-- Who fills the source map `S` and the frequency memory (init).
+- Who fills the source map `S` (init, `spec/init_defaults.md` 7.2).
+  The frequency memory: answered, `spec/cal_synth_rc.md` section 3.
 - Meaning of the remaining memory bytes and of channel data bytes 0..10.
 - The exact behaviour of ROM-table entry 11 is assumed from its
   arguments (value, upper bound, lower bound); to be confirmed in ROM.
@@ -324,6 +332,7 @@ The flag is re-read on every pass of the loop.
 **Meaning (not normative), on the open points.** The first two are
 answered provisionally in the tables above (**Likely**): init fills the
 source map with 15, 16, 17, 0, 22, 20, 21, 1, 2, 24, 25, and the
-memory with the per-frequency calibration results. They stay open as
-normative statements until the init path is specified and compared.
+memory with the per-frequency calibration results. Both are
+now specified: the source map in `spec/init_defaults.md` 7.2, the
+memory fill in `spec/cal_synth_rc.md` section 3.
 The third is settled: entry 11 is a plain clamp (**Known**).

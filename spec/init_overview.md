@@ -439,17 +439,20 @@ words: one synthesiser setting per MHz from 2400 to 2484 (**Likely**,
 - ROM-table entries: ROM 11, 38, 40, 41, 42, 58; replaced 56, 57, 59,
   60. Imports `__floatunsidf`, `__divdf3`, `__truncdfsf2`,
   `__divsf3`.
-- I2C: 0x62/1 (registers 0, 1, 2 written; 5, 6, 7 read), 0x63/0
+- I2C: 0x62/1 (registers 0, 1, 2 written, 0 and 2 by masked writes
+  that read them first; 2, 5, 6, 7 read), 0x63/0
   (registers 0, 3, 4, 5 through ROM entry 58), 0x64/0 (registers 4,
   7), 0x66/4 (register 5), 0x68/3 (register 0).
 - Registers: `FSW`, `MWR`.
 - Outline: 85 frequencies (channel codes 0..84), or 14 with the
   "Wi-Fi channels only" flag. Per frequency: entry 56, entry 60,
   entry 58, entry 57, entry 59 (wait up to 100 x 20 us for I2C 0x62
-  register 7 bit 7), read the capacitor code found (0x62 register 5)
-  and a second value (0x62 registers 2 and 6), derive the RX capacitor
-  codes (`spec/synthesiser.md` 3), write the three-word record. Sets
-  flags bit 4 at the end.
+  register 7 bit 7), write the two RX capacitor registers from a read
+  of the capacitor code of its own (0x62 register 5,
+  `spec/synthesiser.md` 3), read the capacitor code found (0x62
+  register 5 again) and a second value (0x62 registers 2 and 6),
+  write the three-word record. Sets flags bit 4 at the end. Step by
+  step in `spec/cal_synth_rc.md` section 3.
 - State produced: the frequency memory; flags bit 4.
 - Depends on: unit 2 (I2C defaults); `spec/synthesiser.md` 1 and 3.
 - M4, except that 0x400d97b4 (reload) and entries 56, 57, 59, 60 run
@@ -992,7 +995,7 @@ following bit 8, the frequency memory port, the microsecond counter.
 Bounded waits that need nothing but cost accesses when the bit is
 wrong: I2C 0x62/1 register 7 bit 7 (VCO calibration finished, 100
 polls of 20 us; with all-zero I2C defaults the 85-frequency fill
-takes 8500 extra reads); the noise measurement time-out (not on these
+takes 8500 reads in all, 8415 more than the minimum); the noise measurement time-out (not on these
 paths).
 
 ### Calibration loops
