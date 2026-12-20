@@ -97,6 +97,7 @@
 #include "cedar_hooks.h"
 #include "cedar_hybrid.h"
 #include "cedar_shim.h"
+#include "cedar_wrap_stats.h"
 
 void __wrap_chip_v7_set_chan_nomac(uint8_t channel, uint8_t bw_cfg);
 void __wrap_disable_wifi_agc(void);
@@ -395,6 +396,26 @@ static struct cedar_phy init_state;
  * runs its entry point on the state as it is. */
 static uint8_t init_in_progress;
 
+/* Diagnostics only: how often each of the three, and each hook, was
+ * entered (cedar_wrap_stats.h). */
+static struct cedar_wrap_stats stats;
+
+const struct cedar_wrap_stats *cedar_wrap_stats(void)
+{
+    return &stats;
+}
+
+const char *cedar_wrap_hook_name(unsigned index)
+{
+    static const char *const name[CEDAR_HOOK_COUNT] = {
+        "synth_cal", "rc_filter", "tx_dc", "tx_cap", "supply_temp",
+        "tx_iq", "tx_power", "bt_tx_dc", "bt_tx_iq", "bt_tx_power",
+        "rx_dc", "compare", "export",
+    };
+
+    return index < CEDAR_HOOK_COUNT ? name[index] : "?";
+}
+
 static void store_init_bytes(const struct cedar_orig_map *map,
                              uint8_t initialised, uint8_t keep_off)
 {
@@ -420,9 +441,13 @@ int __wrap_register_chipv7_phy(const uint8_t *init_data, uint8_t *cal_data,
     const struct cedar_orig_map *map;
     int ret;
 
-    if (init_in_progress)
+    if (init_in_progress) {
+        stats.nested_calls++;
         return cedar_register_chipv7_phy(&init_state, init_data, cal_data,
                                          cal_mode);
+    }
+    stats.init_calls++;
+    stats.last_init_mode = (uint8_t)cal_mode;
 
     map = cedar_shim_orig_map();
     cedar_phy_reset(&init_state);
@@ -433,6 +458,7 @@ int __wrap_register_chipv7_phy(const uint8_t *init_data, uint8_t *cal_data,
                                     cal_mode);
     cedar_hybrid_export_init(&init_state, map);
     init_in_progress = 0;
+    stats.last_init_result = ret;
     return ret;
 }
 
@@ -453,9 +479,11 @@ void __wrap_phy_wakeup_init(void)
     uint32_t key;
 
     if (init_in_progress) {
+        stats.nested_calls++;
         cedar_phy_wakeup_init(&init_state);
         return;
     }
+    stats.wake_calls++;
 
     key = cedar_hal_enter_critical();
     map = cedar_shim_orig_map();
@@ -481,9 +509,11 @@ void __wrap_phy_close_rf(void)
     uint32_t key;
 
     if (init_in_progress) {
+        stats.nested_calls++;
         cedar_phy_close_rf(&init_state);
         return;
     }
+    stats.close_calls++;
 
     key = cedar_hal_enter_critical();
     map = cedar_shim_orig_map();
@@ -515,10 +545,12 @@ void __wrap_phy_close_rf(void)
  * therefore imports current state, and whatever it exports is picked
  * up by the import here.
  */
-static const struct cedar_orig_map *hook_enter(const struct cedar_phy *phy)
+static const struct cedar_orig_map *hook_enter(const struct cedar_phy *phy,
+                                               enum cedar_hook_index hook)
 {
     const struct cedar_orig_map *map = cedar_shim_orig_map();
 
+    stats.hook_calls[hook]++;
     cedar_hybrid_export_init(phy, map);
     cedar_hybrid_export_runtime(phy, map);
     cedar_hybrid_export_tracking(phy, map);
@@ -535,7 +567,8 @@ static void hook_leave(struct cedar_phy *phy,
  * memory and sets flag bit 4. */
 void cedar_hook_synth_calibrate_all(struct cedar_phy *phy)
 {
-    const struct cedar_orig_map *map = hook_enter(phy);
+    const struct cedar_orig_map *map =
+        hook_enter(phy, CEDAR_HOOK_SYNTH_CALIBRATE_ALL);
 
     cedar_shim_synth_calibrate_all();
     hook_leave(phy, map);
@@ -547,7 +580,8 @@ void cedar_hook_synth_calibrate_all(struct cedar_phy *phy)
  * init writes those filter registers twice, with the same values. */
 void cedar_hook_rc_filter_measure(struct cedar_phy *phy)
 {
-    const struct cedar_orig_map *map = hook_enter(phy);
+    const struct cedar_orig_map *map =
+        hook_enter(phy, CEDAR_HOOK_RC_FILTER_MEASURE);
 
     cedar_shim_rc_filter();
     hook_leave(phy, map);
@@ -556,7 +590,8 @@ void cedar_hook_rc_filter_measure(struct cedar_phy *phy)
 /* ROM-table entry 69 on the original's TX DC table and gain pair. */
 void cedar_hook_tx_dc_cal(struct cedar_phy *phy)
 {
-    const struct cedar_orig_map *map = hook_enter(phy);
+    const struct cedar_orig_map *map =
+        hook_enter(phy, CEDAR_HOOK_TX_DC_CAL);
 
     cedar_shim_tx_dc_cal();
     hook_leave(phy, map);
@@ -564,7 +599,8 @@ void cedar_hook_tx_dc_cal(struct cedar_phy *phy)
 
 void cedar_hook_tx_cap_tune(struct cedar_phy *phy)
 {
-    const struct cedar_orig_map *map = hook_enter(phy);
+    const struct cedar_orig_map *map =
+        hook_enter(phy, CEDAR_HOOK_TX_CAP_TUNE);
 
     cedar_shim_tx_cap_tune();
     hook_leave(phy, map);
@@ -572,7 +608,8 @@ void cedar_hook_tx_cap_tune(struct cedar_phy *phy)
 
 void cedar_hook_supply_temp_ref(struct cedar_phy *phy, int arg)
 {
-    const struct cedar_orig_map *map = hook_enter(phy);
+    const struct cedar_orig_map *map =
+        hook_enter(phy, CEDAR_HOOK_SUPPLY_TEMP_REF);
 
     cedar_shim_supply_temp_ref(arg);
     hook_leave(phy, map);
@@ -580,7 +617,8 @@ void cedar_hook_supply_temp_ref(struct cedar_phy *phy, int arg)
 
 void cedar_hook_tx_iq_cal(struct cedar_phy *phy)
 {
-    const struct cedar_orig_map *map = hook_enter(phy);
+    const struct cedar_orig_map *map =
+        hook_enter(phy, CEDAR_HOOK_TX_IQ_CAL);
 
     cedar_shim_tx_iq_cal();
     hook_leave(phy, map);
@@ -590,7 +628,8 @@ void cedar_hook_tx_iq_cal(struct cedar_phy *phy)
  * current one. */
 void cedar_hook_tx_power_cal(struct cedar_phy *phy, int arg)
 {
-    const struct cedar_orig_map *map = hook_enter(phy);
+    const struct cedar_orig_map *map =
+        hook_enter(phy, CEDAR_HOOK_TX_POWER_CAL);
 
     cedar_shim_tx_power_cal(arg);
     hook_leave(phy, map);
@@ -598,7 +637,8 @@ void cedar_hook_tx_power_cal(struct cedar_phy *phy, int arg)
 
 void cedar_hook_bt_tx_dc_cal(struct cedar_phy *phy)
 {
-    const struct cedar_orig_map *map = hook_enter(phy);
+    const struct cedar_orig_map *map =
+        hook_enter(phy, CEDAR_HOOK_BT_TX_DC_CAL);
 
     cedar_shim_bt_tx_dc_cal();
     hook_leave(phy, map);
@@ -606,7 +646,8 @@ void cedar_hook_bt_tx_dc_cal(struct cedar_phy *phy)
 
 void cedar_hook_bt_tx_iq_cal(struct cedar_phy *phy)
 {
-    const struct cedar_orig_map *map = hook_enter(phy);
+    const struct cedar_orig_map *map =
+        hook_enter(phy, CEDAR_HOOK_BT_TX_IQ_CAL);
 
     cedar_shim_bt_tx_iq_cal();
     hook_leave(phy, map);
@@ -614,7 +655,8 @@ void cedar_hook_bt_tx_iq_cal(struct cedar_phy *phy)
 
 void cedar_hook_bt_tx_power_cal(struct cedar_phy *phy)
 {
-    const struct cedar_orig_map *map = hook_enter(phy);
+    const struct cedar_orig_map *map =
+        hook_enter(phy, CEDAR_HOOK_BT_TX_POWER_CAL);
 
     cedar_shim_bt_tx_power_cal();
     hook_leave(phy, map);
@@ -627,7 +669,8 @@ void cedar_hook_rx_dc_cal(struct cedar_phy *phy, bool bt, const uint8_t *rf,
                           uint8_t n_total, const uint16_t *codes,
                           uint8_t n_rf)
 {
-    const struct cedar_orig_map *map = hook_enter(phy);
+    const struct cedar_orig_map *map =
+        hook_enter(phy, CEDAR_HOOK_RX_DC_CAL);
 
     (void)n_total;
     (void)codes;
@@ -639,7 +682,8 @@ void cedar_hook_rx_dc_cal(struct cedar_phy *phy, bool bt, const uint8_t *rf,
  * which the export has just made equal to ours. */
 int cedar_hook_cal_compare(struct cedar_phy *phy, const uint8_t *ref)
 {
-    const struct cedar_orig_map *map = hook_enter(phy);
+    const struct cedar_orig_map *map =
+        hook_enter(phy, CEDAR_HOOK_CAL_COMPARE);
     int n = cedar_shim_cal_compare(ref);
 
     hook_leave(phy, map);
@@ -651,7 +695,8 @@ int cedar_hook_cal_compare(struct cedar_phy *phy, const uint8_t *ref)
  * caller's buffer. */
 void cedar_hook_cal_export(struct cedar_phy *phy, uint8_t *cal_data)
 {
-    const struct cedar_orig_map *map = hook_enter(phy);
+    const struct cedar_orig_map *map =
+        hook_enter(phy, CEDAR_HOOK_CAL_EXPORT);
 
     cedar_shim_cal_export(cal_data);
     hook_leave(phy, map);
