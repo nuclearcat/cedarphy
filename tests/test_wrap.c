@@ -13,6 +13,7 @@
 #include "cedar_phy.h"
 #include "cedar_hybrid.h"
 #include "cedar_shim.h"
+#include "cedar_wrap_stats.h"
 #include "fake_hal.h"
 
 int __wrap_register_chipv7_phy(const uint8_t *init_data, uint8_t *cal_data,
@@ -261,6 +262,40 @@ static void make_cal_data(uint32_t flags)
     (void)cedar_cal_data_check(false, cal_data, init_data);
 }
 
+/* The counters run from program start; tests look at what one call
+ * added. */
+static struct cedar_wrap_stats mark;
+
+static void stats_mark(void)
+{
+    mark = *cedar_wrap_stats();
+}
+
+#define ADDED(field) (cedar_wrap_stats()->field - mark.field)
+
+static unsigned hooks_added(void)
+{
+    unsigned n = 0;
+
+    for (unsigned i = 0; i < CEDAR_HOOK_COUNT; i++)
+        n += ADDED(hook_calls[i]);
+    return n;
+}
+
+static void test_stats_names(void)
+{
+    CHECK_EQ(CEDAR_HOOK_COUNT, 13);
+    CHECK_EQ(strcmp(cedar_wrap_hook_name(CEDAR_HOOK_SYNTH_CALIBRATE_ALL),
+                    "synth_cal"), 0);
+    CHECK_EQ(strcmp(cedar_wrap_hook_name(CEDAR_HOOK_RX_DC_CAL), "rx_dc"), 0);
+    CHECK_EQ(strcmp(cedar_wrap_hook_name(CEDAR_HOOK_CAL_EXPORT), "export"),
+             0);
+    CHECK_EQ(strcmp(cedar_wrap_hook_name(CEDAR_HOOK_COUNT), "?"), 0);
+    CHECK_EQ(strcmp(cedar_wrap_hook_name(1000), "?"), 0);
+    for (unsigned i = 0; i < CEDAR_HOOK_COUNT; i++)
+        CHECK_EQ(cedar_wrap_hook_name(i)[0] != '?', 1);
+}
+
 /* (a), (b), (d): init from stored data */
 static void test_init_none(void)
 {
@@ -270,7 +305,22 @@ static void test_init_none(void)
 
     power_on();
     make_cal_data(FLAGS_STORED);
+    stats_mark();
     CHECK_EQ(__wrap_register_chipv7_phy(init_data, cal_data, 1), 0);
+
+    /* statistics: one init, mode none, the four hooks once each */
+    CHECK_EQ(ADDED(init_calls), 1);
+    CHECK_EQ(ADDED(wake_calls), 0);
+    CHECK_EQ(ADDED(close_calls), 0);
+    CHECK_EQ(ADDED(nested_calls), 0);
+    CHECK_EQ(cedar_wrap_stats()->last_init_mode, 1);
+    CHECK_EQ(cedar_wrap_stats()->last_init_result, 0);
+    CHECK_EQ(hooks_added(), 4);
+    CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_TX_CAP_TUNE]), 1);
+    CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_SUPPLY_TEMP_REF]), 1);
+    CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_TX_IQ_CAL]), 1);
+    CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_BT_TX_POWER_CAL]), 1);
+    CHECK_EQ(ADDED(hook_calls[CEDAR_HOOK_SYNTH_CALIBRATE_ALL]), 0);
 
     /* only the four routines that are always called.  (The table
      * install goes through the hardware layer, which here is the
@@ -327,7 +377,11 @@ static void test_wake_close(void)
     n_shim = 0;
     orig.last_noise[0] = 0xee;
     orig.last_noise[1] = 0xee;
+    stats_mark();
     __wrap_phy_close_rf();
+    CHECK_EQ(ADDED(close_calls), 1);
+    CHECK_EQ(ADDED(init_calls) + ADDED(wake_calls) + ADDED(nested_calls), 0);
+    CHECK_EQ(hooks_added(), 0);
     n = fake_count();
     CHECK_EQ(fake_at(0)->op, OP_CRIT_ENTER);
     CHECK_EQ(fake_at(1)->op, OP_CRIT_ENTER);
@@ -348,7 +402,11 @@ static void test_wake_close(void)
      * at 0 */
     fake_reset();
     fake_set_i2c(0x62, 7, 0x80);
+    stats_mark();
     __wrap_phy_wakeup_init();
+    CHECK_EQ(ADDED(wake_calls), 1);
+    CHECK_EQ(ADDED(init_calls) + ADDED(close_calls) + ADDED(nested_calls), 0);
+    CHECK_EQ(hooks_added(), 0);
     n = fake_count();
     CHECK_EQ(fake_at(0)->op, OP_CRIT_ENTER);
     CHECK_EQ(fake_at(1)->op, OP_CRIT_ENTER);
@@ -368,7 +426,14 @@ static void test_wake_close(void)
     /* a second init call is the wake path with the init export */
     fake_reset();
     fake_set_i2c(0x62, 7, 0x80);
+    stats_mark();
     CHECK_EQ(__wrap_register_chipv7_phy(init_data, cal_data, 2), 0);
+    /* counted as an init call with its mode, although it only wakes */
+    CHECK_EQ(ADDED(init_calls), 1);
+    CHECK_EQ(ADDED(wake_calls), 0);
+    CHECK_EQ(cedar_wrap_stats()->last_init_mode, 2);
+    CHECK_EQ(cedar_wrap_stats()->last_init_result, 0);
+    CHECK_EQ(hooks_added(), 0);
     CHECK_EQ(n_shim, 0);
     CHECK_EQ(fake_at(0)->op, OP_READ_RAW);
     CHECK_EQ(fake_at(1)->op, OP_CRIT_ENTER);
@@ -402,7 +467,17 @@ static void test_init_full(void)
     power_on();
     make_cal_data(FLAGS_STORED);
     compare_count = 2;
+    stats_mark();
     CHECK_EQ(__wrap_register_chipv7_phy(init_data, cal_data, 2), 1);
+
+    /* statistics: every hook once, the RX DC one twice */
+    CHECK_EQ(ADDED(init_calls), 1);
+    CHECK_EQ(ADDED(nested_calls), 0);
+    CHECK_EQ(cedar_wrap_stats()->last_init_mode, 2);
+    CHECK_EQ(cedar_wrap_stats()->last_init_result, 1);
+    CHECK_EQ(hooks_added(), 14);
+    for (unsigned i = 0; i < CEDAR_HOOK_COUNT; i++)
+        CHECK_EQ(ADDED(hook_calls[i]), i == CEDAR_HOOK_RX_DC_CAL ? 2 : 1);
 
     CHECK_EQ(n_shim, 14);
     for (int i = 0; i < 14 && i < n_shim; i++) {
@@ -462,7 +537,11 @@ static void test_init_full(void)
     /* a compare that counts nothing: 0 */
     power_on();
     make_cal_data(FLAGS_STORED);
+    stats_mark();
     CHECK_EQ(__wrap_register_chipv7_phy(init_data, cal_data, 0), 0);
+    CHECK_EQ(cedar_wrap_stats()->last_init_mode, 0);
+    CHECK_EQ(cedar_wrap_stats()->last_init_result, 0);
+    CHECK_EQ(hooks_added(), 14);
     CHECK_EQ(n_shim, 14);
     CHECK_EQ(orig_flags(), FLAGS_STORED | 0x00200000);
 }
@@ -475,7 +554,15 @@ static void test_nesting(void)
     power_on();
     make_cal_data(FLAGS_STORED);
     nest_close_in = S_TX_CAP;
+    stats_mark();
     CHECK_EQ(__wrap_register_chipv7_phy(init_data, cal_data, 1), 0);
+    /* the nested close is counted as nested, not as a close */
+    CHECK_EQ(ADDED(init_calls), 1);
+    CHECK_EQ(ADDED(nested_calls), 1);
+    CHECK_EQ(ADDED(close_calls), 0);
+    CHECK_EQ(hooks_added(), 4);
+    CHECK_EQ(cedar_wrap_stats()->last_init_mode, 1);
+    CHECK_EQ(cedar_wrap_stats()->last_init_result, 0);
     /* only the entry point's own critical section, no wrapper's */
     CHECK_EQ(nest_crit_enters, 1);
     /* nothing was written back by the nested wrapper */
@@ -502,6 +589,7 @@ static void test_nesting(void)
 
 int main(void)
 {
+    test_stats_names();
     test_init_none();
     test_wake_close();
     test_init_full();
