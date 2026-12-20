@@ -128,6 +128,57 @@
 #define CEDAR_ANT3_BT_RX1_B       3, 0
 
 /* ------------------------------------------------------------------ */
+/* TX power detector and the SAR ADC that reads it                     */
+/* ------------------------------------------------------------------ */
+
+/* The detector's control and results sit in the sequencer block.
+ * Status, as far as it is understood: bit 0 "detector runs
+ * continuously"; [26:24] state of its measurement state machine, 0 =
+ * idle; bit 31 most likely "a triggered single measurement has not
+ * completed yet". */
+#define CEDAR_REG_PWDET_STATUS  (CEDAR_BASE_SEQ + 0x050u)
+#define CEDAR_PWDET_CONTINUOUS    0, 0
+#define CEDAR_PWDET_STATE         26, 24
+#define CEDAR_PWDET_PENDING       31, 31
+/* Bit 0: a 0-to-1 edge appears to request one measurement during a
+ * coming transmission.  [31:24]: bit 31 of unknown meaning, then the
+ * hardware rate code (rate * 4 + sub) of the frame that was sampled. */
+#define CEDAR_REG_PWDET_MEAS    (CEDAR_BASE_SEQ + 0x060u)
+#define CEDAR_PWDET_MEAS_TRIGGER  0, 0
+#define CEDAR_PWDET_MEAS_RATE     31, 24
+/* The eight 12-bit conversions of one measurement, stored inverted. */
+#define CEDAR_REG_PWDET_SAMPLE(i) (CEDAR_BASE_SEQ + 0x080u + 4u * (i))
+#define CEDAR_PWDET_SAMPLE_MASK   0xfffu
+
+/* The ADC itself belongs to the low-power sensor block.  Registers
+ * and fields carry the names of the public ESP-IDF headers. */
+#define CEDAR_BASE_SENS   0x3ff48800u  /* DR_REG_SENS_BASE */
+#define CEDAR_BASE_APB_CTRL 0x3ff66000u /* DR_REG_APB_CTRL_BASE */
+
+#define CEDAR_REG_SENS_SAR_START_FORCE (CEDAR_BASE_SENS + 0x02cu)
+#define CEDAR_SENS_SAR2_BIT_WIDTH   3, 2   /* 3 = 12 bits */
+#define CEDAR_SENS_SAR2_PWDET_CCT   7, 5   /* detector sampling
+                                              capacitor setting */
+#define CEDAR_REG_SENS_SAR_ATTEN2   (CEDAR_BASE_SENS + 0x038u)
+#define CEDAR_SENS_SAR2_ATTEN_FIRST 1, 0   /* attenuation fields 0 */
+#define CEDAR_SENS_SAR2_ATTEN_LAST  31, 30 /* and 15; 0 = 0 dB */
+#define CEDAR_REG_SENS_SAR_SLAVE_ADDR3 (CEDAR_BASE_SENS + 0x044u)
+#define CEDAR_SENS_TSENS_OUT        29, 22
+#define CEDAR_REG_SENS_SAR_TSENS_CTRL (CEDAR_BASE_SENS + 0x04cu)
+#define CEDAR_SENS_TSENS_POWER_UP   24, 24
+#define CEDAR_SENS_TSENS_DUMP_OUT   26, 26
+#define CEDAR_REG_SENS_SAR_READ_CTRL2 (CEDAR_BASE_SENS + 0x090u)
+#define CEDAR_SENS_SAR2_PWDET_FORCE 27, 27 /* detector controller owns
+                                              ADC2 */
+#define CEDAR_SENS_SAR2_DIG_FORCE   28, 28 /* digital controller does */
+#define CEDAR_REG_SENS_SAR_MEAS_START2 (CEDAR_BASE_SENS + 0x094u)
+#define CEDAR_SENS_SAR2_EN_PAD      30, 19 /* pads connected to ADC2 */
+#define CEDAR_SENS_SAR2_EN_PAD_FORCE 31, 31
+#define CEDAR_REG_APB_SARADC_CTRL   (CEDAR_BASE_APB_CTRL + 0x010u)
+#define CEDAR_APB_SARADC_SAR2_MUX   2, 2   /* 0: ADC2 to the detector
+                                              controller */
+
+/* ------------------------------------------------------------------ */
 /* FE: digital TX gain, TX/RX force                                    */
 /* ------------------------------------------------------------------ */
 
