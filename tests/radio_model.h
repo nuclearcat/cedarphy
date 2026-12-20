@@ -20,7 +20,8 @@
  *  - DC comparators.  Each answers "lower" while the word last forced
  *    on its bus is above a hidden value, which depends on the bus,
  *    the word and the baseband gain forced.
- *  - Supply: when set, every sample of a conversion reads it.
+ *  - Supply: when set, every sample of a conversion made with the
+ *    supply path selected reads it.
  *  - "busy": the detector state, and the comparator's "done" bit,
  *    read as still converting that many times after a start.
  */
@@ -34,6 +35,7 @@
 #define RM_REG_TONE1   0x3ff460b8u
 #define RM_REG_IQC     0x3ff450dcu
 #define RM_REG_PD      0x3ff4e050u
+#define RM_REG_PD2     0x3ff4e05cu
 #define RM_REG_DCC     0x3ff4e04cu
 #define RM_REG_SD0     0x3ff4e080u
 #define RM_REG_PF      0x3ff46094u
@@ -201,7 +203,7 @@ static uint32_t radio_model_read(uint32_t addr, uint32_t value)
     if (addr < RM_REG_SD0 || addr > RM_REG_SD0 + 28)
         return value;
     i = (addr - RM_REG_SD0) / 4;
-    if (det.supply)
+    if (det.supply && (fake_reg(RM_REG_PD2) & (1u << 23)))
         sample = (uint32_t)det.supply;
     else if (i >= 6)
         sample = RM_BASELINE;
@@ -249,7 +251,8 @@ static void radio_model_reinstall(void)
 
 /* A plausible radio: 21 dBm at tone attenuation 43, linear up to
  * knee16, detector offset 288, best capacitor codes 9, 5, 2, DC flip
- * points near the middle, a few units of I/Q error. */
+ * points near the middle, a few units of I/Q error, a supply a
+ * little under nominal. */
 static void radio_model_typical(int knee16)
 {
     det.top16 = 16 * 21 + 4 * 43;
@@ -264,6 +267,7 @@ static void radio_model_typical(int knee16)
     det.dc_hidden[1][1] = 0x0fa;
     det.iq_gain = -4;
     det.iq_phase = 6;
+    det.supply = 3300;
 }
 
 #endif /* RADIO_MODEL_H */
