@@ -309,9 +309,8 @@ of the hardware:
   registers that is inside the code range only for chips with `r` up
   to about 28. A 5 MHz channel (about 2.4 MHz) is out of range for
   every `r`.
-- Which `r` the boards at hand have is not known; it is in the
-  saved calibration block and can be read without transmitting
-  (experiment A).
+- The two boards at hand have `r` = 38 (section 8a): code 127 gives
+  about 5.3 MHz, and 4.75 MHz is out of range.
 - A filter that is wider than ideal does not prevent a narrow mode
   from working. On transmit the signal is band-limited digitally and
   the analogue filter only removes converter images; on receive a
@@ -588,8 +587,7 @@ No file-local variable is involved.
 ## 8. Experiments, ranked
 
 Ranked by information gained per unit of effort and risk. "SA" is a
-spectrum analyser; "board B" a second, unmodified board. None has been
-run. Register writes use the ROM's internal-I2C accessors
+spectrum analyser; "board B" a second, unmodified board. A has been run (section 8a); the others have not. Register writes use the ROM's internal-I2C accessors
 (`rom_i2c_writeReg_Mask(block, host, register, msb, lsb, value)`,
 also public as `esp_rom_regi2c_write_mask`) or plain stores. All of
 them are undone by a reset; none writes flash or eFuse.
@@ -731,6 +729,91 @@ record left modified misleads later channel changes until re-init.
 Suggested order: A and C first (one board, quiet), then B and D with
 two boards, E and F as follow-ups to D, G last, H whenever a channel
 plan needs it.
+
+## 8a. Experiment A: results
+
+Run 2026-12-20 with `tests/idf_radio` role `survey` on two
+ESP32-PICO-D4 (revision 1.0, 40 MHz crystal), original PHY, receiver
+held on in monitor mode on channel 6. All values **Known** for these
+two chips; the conclusions drawn are labelled.
+
+Filter:
+
+| Item | Board 1 | Board 2 | Board 1, CPU at 240 MHz |
+|------|--------:|--------:|--------:|
+| `r` read back | 38 | 38 | 38 |
+| `F[0..3]` | 68 68 24 24 | 68 68 24 24 | 67 67 23 23 |
+| Bluetooth codes | 119 | 119 | 118 |
+| block 0x67 registers 1..8 | ce ce 42 44 75 77 75 77 | the same | cd cd 41 43 74 76 74 76 |
+| block 0x67 registers 9..15 | 71 10 61 10 00 ea ea | the same | the same |
+
+- The formulas of 2.1 hold on hardware: `r` = 38 gives `X` = 94,
+  `F[0]` = 68 and a Bluetooth code of 119; what is in the registers
+  is `F - 2`, `F`, `(F[1] + 10) | 0x80` as stated.
+- The 240 MHz run shows one less in every code: the calibration came
+  out at 37 that time while the register reads 38 afterwards. So `r`
+  has about one count of noise (2 % of the corner).
+- For these chips (by the formula, **Guess** as a prediction of the
+  filter): the Wi-Fi TX registers at code 127 give a corner of about
+  5.3 MHz; the code for 4.75 MHz would be 142, out of range. So a
+  10 MHz channel gets a filter about 12 % wider than ideal from the
+  Wi-Fi registers, which is harmless (2.2). The Bluetooth registers
+  sit at 119 of 127, so they have no room to go narrower: their
+  nominal setting is the narrowest filter the chip has, about 3 MHz if
+  "30" is read rightly (2.4).
+- Register 13 reads 0 and register 15 reads 0xea like register 14
+  (14 was not in the list of registers the original writes).
+
+Clocks:
+
+| Item | CPU 160 MHz | CPU 240 MHz |
+|------|-------------|-------------|
+| `I2C_BBPLL` registers 0..12 | 18 20 00 20 9a c6 01 00 21 84 10 42 00 | 18 20 00 1c 9a c6 01 00 21 74 10 c2 00 |
+| APB clock reported | 80 MHz | 80 MHz |
+| `BBCFG` | 0x10000002 | the same |
+| `SYSCON_SYSCLK_CONF_REG` | 0x00002400 | the same |
+| 0x3ff450c4, 0x3ff450c8 | 1 000 000 each | the same |
+| 0x3ff450d0 | 0 | the same |
+| 0x3ff460a0 | 0x01000000 | the same |
+| 0x3ff5c400 | 0x0018e0a5 | the same |
+| `BW_B` | 0x001241fc | the same |
+
+- Registers 8, 9 [3:0], 10 [5:4] and 11 bit 0 hold what 1.1 says the
+  original writes (0x21, 4, 1, 0). `BBADC_DCM` is 2 in both; between
+  160 and 240 MHz only register 3, `BBADC_DSMP` (8 against 7) and
+  `ENDIV5` differ, as ESP-IDF's clock code sets them.
+- `BBCFG[3:2]` is 0 on a 20 MHz channel, bit 1 is left set and bit 28
+  set, as 1.1 describes.
+- The TX ratio pair is 1 000 000 : 1 000 000 with the bypass bit
+  clear, so the ratio stage is in the path at 1:1 (**Likely**), which
+  makes experiment F a clean test: any other pair should show.
+- With the radio powered down (an idle station), block 0x67, block
+  0x62, 0x3ff5c400, `BW_B` and `BBCFG` bit 1 read as zero, while
+  `I2C_BBPLL`, block 0x6a, the front-end registers and the frequency
+  memory read normally. Experiments must hold the radio on.
+
+Synthesiser, word 0 [7:0] of the 85 records (2400..2484 MHz):
+
+- Board 1: 0x6a at 2400 falling to 0x53 at 2484; board 2 the same
+  end values, individual records differing by at most one; a second
+  boot of board 1 differs by at most one in places.
+- That is 23 codes for 84 MHz, about 3.7 MHz of carrier per code, and
+  the band uses codes 83..106 of 0..255, inside the 14..156 span
+  guessed in section 6.
+- **Guess**: extrapolated in a straight line the code range would
+  reach from below 2.0 GHz to above 2.7 GHz. A tuned circuit is not
+  linear in its capacitor code and the rest of the radio is tuned to
+  the band, so the honest reading is only that the VCO code is not
+  what limits tuning a few tens of MHz outside 2400..2484.
+- Word 0 [31:24] is 0xff in a few records and 0 in the rest; word 2
+  changes in steps along the band (0x63c64644 to 0x63c64442), as
+  `spec/synthesiser.md` 3 has it. Address 255, after the last record,
+  holds a different arbitrary word on each board and boot.
+
+What this changes in the plan: B, D and F are worth running as
+written. For C, the interesting sweep is the Wi-Fi TX and RX codes up
+to 127 (expected about 5.3 MHz); the Bluetooth configuration has only
+its nominal setting to offer.
 
 ## 9. What is and is not possible
 
