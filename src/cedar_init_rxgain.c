@@ -50,6 +50,8 @@
 #define BT_NUM_RF            9u
 #define BT_LPF_MAX           28u
 #define BT_LAST_START        6u
+/* Where a rerun of the set-up tunes to, as init does. */
+#define RERUN_FREQ_MHZ       2437u
 
 static const uint16_t stage_code[NUM_STAGE_CODES] = { 0, 1, 5, 13, 29 };
 
@@ -235,15 +237,15 @@ void cedar_rx_gain_init(struct cedar_phy *phy, uint16_t freq_mhz,
     }
 
     if (!(phy->cal.done_flags & CEDAR_CAL_FLAG_BT_RX_DC)) {
-        cedar_hook_rx_dc_cal(phy, true, bt_rf,
-                             (uint8_t)(phy->cal.rx_gain_max_bt + 1u),
-                             phy->rx_codes_bt, BT_NUM_RF);
+        cedar_cal_run_rx_dc(phy, true, bt_rf,
+                            (uint8_t)(phy->cal.rx_gain_max_bt + 1u),
+                            phy->rx_codes_bt, BT_NUM_RF);
         phy->cal.done_flags |= CEDAR_CAL_FLAG_BT_RX_DC;
     }
     if (!(phy->cal.done_flags & CEDAR_CAL_FLAG_RX_DC)) {
-        cedar_hook_rx_dc_cal(phy, false, wifi_rf,
-                             (uint8_t)(phy->cal.rx_gain_max + 1u),
-                             phy->rx_codes_wifi, n_rf);
+        cedar_cal_run_rx_dc(phy, false, wifi_rf,
+                            (uint8_t)(phy->cal.rx_gain_max + 1u),
+                            phy->rx_codes_wifi, n_rf);
         phy->cal.done_flags |= CEDAR_CAL_FLAG_RX_DC;
     }
 
@@ -261,11 +263,45 @@ void cedar_rx_gain_init(struct cedar_phy *phy, uint16_t freq_mhz,
                         phy->cal.rx_gain_max & 0x7fu);
     cedar_reg_set_field(CEDAR_REG_RX_GAIN_BT, CEDAR_RX_GAIN_MAX_BT,
                         phy->cal.rx_gain_max_bt & 0x7fu);
-    /* Four enables in a front-end register.  The first two belong to
-     * the TX I/Q correction (on, and taken from the gain memory entry
-     * in use); what the other two are is not known. */
+    /* Both I/Q corrections on, and each taken from the gain memory
+     * entry in use.  The RX DC calibration had switched the RX one
+     * off for its measurements. */
     cedar_reg_set_field(CEDAR_REG_FE2_DC, CEDAR_TXIQ_ENABLE, 1);
     cedar_reg_set_field(CEDAR_REG_FE2_DC, CEDAR_TXIQ_FROM_GAIN_MEM, 1);
-    cedar_reg_set_field(CEDAR_REG_FE2_DC, 27, 27, 1);
-    cedar_reg_set_field(CEDAR_REG_FE2_DC, 28, 28, 1);
+    cedar_reg_set_field(CEDAR_REG_FE2_DC, CEDAR_RXIQ_ENABLE, 1);
+    cedar_reg_set_field(CEDAR_REG_FE2_DC, CEDAR_RXIQ_FROM_GAIN_MEM, 1);
+}
+
+/*
+ * Build the RX gain tables again with another number of top RF gain
+ * settings left out (0..11): the tables are generated, the Wi-Fi RX DC
+ * calibration runs and the gain memory is written anew.  The RX I/Q
+ * step keeps its own flag and does not run again; the Bluetooth RX DC
+ * calibration runs only if it never ran.
+ *
+ * No critical section, no receiver gating, and the synthesiser stays
+ * at 2437 MHz: all left to the caller.  A facility of RF test
+ * firmware as far as we can tell, not something for a running link.
+ *
+ * spec/cal_bt_tx.md section 3.1.
+ */
+void cedar_rx_gain_rerun(struct cedar_phy *phy, uint8_t drop)
+{
+    phy->cal.done_flags &= ~(CEDAR_CAL_FLAG_RX_GAIN_MEM
+                             | CEDAR_CAL_FLAG_RX_TABLES
+                             | CEDAR_CAL_FLAG_RX_DC);
+    cedar_rx_gain_init(phy, RERUN_FREQ_MHZ, drop);
+}
+
+/*
+ * rx_gain_level: non-zero is what init does (RF gain up to 0x50, 28
+ * baseband steps on top), zero the full RF gain range (up to 0x5c, 22
+ * steps).  Perhaps a choice between tolerating strong off-channel
+ * signals and the best sensitivity.
+ *
+ * spec/cal_bt_tx.md section 3.2.
+ */
+void cedar_rx_gain_level(struct cedar_phy *phy, bool level)
+{
+    cedar_rx_gain_rerun(phy, level ? 3 : 0);
 }

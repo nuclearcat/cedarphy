@@ -44,6 +44,12 @@ void cedar_shim_bt_tx_power_cal(void);
 /* bt: Bluetooth table; rf: the list of RF gain settings; n_rf: its
  * length. */
 void cedar_shim_rx_dc_cal(bool bt, const uint8_t *rf, uint8_t n_rf);
+/* The original's RX IQ calibration alone, the routine its Wi-Fi RX DC
+ * calibration calls while flag bit 10 is clear, with the arguments
+ * that caller passes: not Bluetooth, tone step 128, the four RX IQ
+ * words of the original's saved block (offset 56) as the destination,
+ * no prints.  It neither tests nor sets the flag. */
+void cedar_shim_rx_iq_cal(void);
 /* Number of results that differ by 5 or more from the 196-byte
  * reference copy. */
 int cedar_shim_cal_compare(const uint8_t *ref);

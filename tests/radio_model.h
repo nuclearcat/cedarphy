@@ -24,6 +24,21 @@
  *    supply path selected reads it.
  *  - "busy": the detector state, and the comparator's "done" bit,
  *    read as still converting that many times after a start.
+ *  - Parallel bus read-back: the read-back registers return the words
+ *    last forced.
+ *  - Baseband estimator.  The mean of each arm is linear in the two
+ *    DC correction words of that arm: the RF-stage word counts once
+ *    per unit, doubled for every baseband stage switched on, the
+ *    baseband-stage word half a unit, more from two stages up.  The
+ *    hidden RF value moves a little with the RF gain bits and the
+ *    Bluetooth bit, so that results can be told apart.  The power
+ *    sum is the means plus a noise floor; "rx_burst" makes that many
+ *    estimates read as if a frame were on the air.  With the tone on
+ *    through the loopback path the power is the tone's: it follows
+ *    the PA code, the tone attenuation and the stage count.
+ *  - I/Q correlation words: gain and phase mismatch are the distance
+ *    of the RX correction fields from hidden best values, which
+ *    depend on the stage count.
  */
 #ifndef RADIO_MODEL_H
 #define RADIO_MODEL_H
@@ -39,6 +54,12 @@
 #define RM_REG_DCC     0x3ff4e04cu
 #define RM_REG_SD0     0x3ff4e080u
 #define RM_REG_PF      0x3ff46094u
+#define RM_REG_RDBACK  0x3ff460a8u     /* four registers */
+#define RM_REG_EST     0x3ff4607cu
+#define RM_REG_ESTI    0x3ff460dcu
+#define RM_REG_ESTQ    0x3ff460e0u
+#define RM_REG_ESTP    0x3ff460e4u
+#define RM_REG_IQA     0x3ff46080u     /* A, B, X, D */
 
 #define RM_BASELINE    100
 #define RM_REF_SAMPLE  1000     /* above the baseline */
@@ -59,6 +80,18 @@ static struct {
     uint16_t pbus[16][4];
     uint8_t last_word[16];
     int bb_forced;              /* a baseband gain word has been forced */
+    /* receiver */
+    int rx_rf_hidden[2];        /* RF-stage word that nulls each arm */
+    int rx_bb_hidden[2];        /* the same for the baseband stage */
+    int rx_noise;               /* power without the means */
+    unsigned rx_burst;          /* estimates that read a strong signal */
+    unsigned est_busy;          /* estimator reads "not done" */
+    int lb_power;               /* looped-back tone power at PA code
+                                   0x0d, no attenuation, no stage */
+    int rxiq_gain, rxiq_phase;  /* best RX corrections with no stage */
+    unsigned est_runs;          /* estimates read so far */
+    int flat_rx;                /* hidden values do not move with the
+                                   gain or the path */
 } det;
 
 /* 2^(f/48) in 16.16 fixed point. */
@@ -188,10 +221,156 @@ static inline uint32_t rm_comparators(uint32_t value)
     return value;
 }
 
+static inline int rm_popcount(unsigned v)
+{
+    int n = 0;
+
+    for (; v; v >>= 1)
+        n += (int)(v & 1u);
+    return n;
+}
+
+/* Baseband stages switched on, from the gain word on the bus. */
+static inline int radio_rx_stages(void)
+{
+    return rm_popcount(det.pbus[1][2] & 0x3fu);
+}
+
+/* The RF-stage word that nulls an arm (0: bus 2, 1: bus 3) at the RF
+ * gain forced now. */
+static inline int radio_rx_rf_hidden(int arm)
+{
+    int rfg = (det.pbus[0][1] >> 3) & 15;
+    int bt = (det.pbus[1][1] & 2u) ? 3 : 0;
+
+    if (det.flat_rx)
+        return det.rx_rf_hidden[arm];
+    return det.rx_rf_hidden[arm] + (arm ? -rfg : rfg) + bt;
+}
+
+/* Mean of an arm in quarter units. */
+static inline int rm_est_mean4(int arm)
+{
+    static const int bb4[4] = { 2, 2, 3, 5 };
+    int nb = radio_rx_stages();
+    int rf = (int)det.pbus[2 + arm][1] - radio_rx_rf_hidden(arm);
+    int bb = (int)det.pbus[2 + arm][2] - det.rx_bb_hidden[arm];
+    int m4 = 4 * rf * (1 << (nb > 6 ? 6 : nb)) + bb4[nb > 3 ? 3 : nb] * bb;
+
+    return m4 > 2000 ? 2000 : m4 < -2000 ? -2000 : m4;
+}
+
+static inline int rm_tone_looped(void)
+{
+    return (fake_reg(RM_REG_TONE1) & (1u << 18))
+           && (fake_i2c(0x67, 0) & 0x40);
+}
+
+/* Power of the looped-back tone at the estimator. */
+static inline int64_t radio_loopback_power(void)
+{
+    uint32_t tone = fake_reg(RM_REG_TONE1);
+    int att = (uint8_t)(0u - ((tone >> 10) & 0xffu));
+    unsigned pa = det.pbus[5][1];
+    int weaker = pa == 0x0c ? 2 : pa == 0x04 ? 4 : pa == 0x00 ? 6 : 0;
+    int64_t p = (int64_t)det.lb_power << (2 * radio_rx_stages());
+
+    p >>= weaker + att / 12;
+    return p > (1 << 20) ? (1 << 20) : p;
+}
+
+static inline uint32_t rm_estimator(uint32_t addr)
+{
+    int d = (int)((fake_reg(RM_REG_EST) >> 2) & 0x7fffu) + 1;
+    int i = rm_est_mean4(0) * d / 4;
+    int q = rm_est_mean4(1) * d / 4;
+    int64_t mi = i / d, mq = q / d, p;
+
+    if (addr == RM_REG_ESTI)
+        return (uint32_t)i << 6;
+    if (addr == RM_REG_ESTQ)
+        return (uint32_t)q << 6;
+    det.est_runs++;
+    if (rm_tone_looped()) {
+        p = radio_loopback_power();
+    } else {
+        p = mi * mi + mq * mq + det.rx_noise;
+        if (det.rx_burst) {
+            det.rx_burst--;
+            p += 1 << 16;
+        }
+    }
+    p = (p + 7) / 8 * d;
+    return (uint32_t)(p > 0x7fffffff ? 0x7fffffff : p);
+}
+
+/* The best RX I/Q corrections at the stage count forced now. */
+static inline int radio_rxiq_gain_now(void)
+{
+    if (det.flat_rx)
+        return det.rxiq_gain;
+    return det.rxiq_gain + radio_rx_stages();
+}
+
+static inline int radio_rxiq_phase_now(void)
+{
+    if (det.flat_rx)
+        return det.rxiq_phase;
+    return det.rxiq_phase - radio_rx_stages();
+}
+
+static inline uint32_t rm_correlation(uint32_t addr)
+{
+    uint32_t iqc = fake_reg(RM_REG_IQC);
+    int on = (iqc >> 27 & 1u) && !(iqc >> 28 & 1u);
+    int g = on ? rm_sext(iqc >> 16, 5) : 0;
+    int p = on ? rm_sext(iqc >> 21, 6) : 0;
+    int mg = radio_rxiq_gain_now() - g - ((p * p + 128) >> 8);
+    int mp = p - radio_rxiq_phase_now();
+
+    switch ((addr - RM_REG_IQA) / 4) {
+    case 0: return (uint32_t)((1 << 25) + (1 << 17) * mg);
+    case 3: return (uint32_t)((1 << 25) - (1 << 17) * mg);
+    default: return (uint32_t)((1 << 17) * mp);
+    }
+}
+
+static inline uint32_t rm_readback(uint32_t addr)
+{
+    switch ((addr - RM_REG_RDBACK) / 4) {
+    case 0:
+        return det.pbus[1][1] | (uint32_t)det.pbus[0][1] << 9;
+    case 1:
+        return det.pbus[2][2] | (uint32_t)det.pbus[2][1] << 9
+               | (uint32_t)det.pbus[1][2] << 18;
+    case 2:
+        return det.pbus[4][1] | (uint32_t)det.pbus[3][2] << 9
+               | (uint32_t)det.pbus[3][1] << 18;
+    default:
+        return det.pbus[5][1];
+    }
+}
+
 static inline uint32_t radio_model_read(uint32_t addr, uint32_t value)
 {
     unsigned i;
     uint32_t sample;
+
+    if (addr >= RM_REG_RDBACK && addr <= RM_REG_RDBACK + 12)
+        return rm_readback(addr);
+    if (addr == RM_REG_EST) {
+        if (!(value & 2u))
+            return value;
+        if (det.est_busy) {
+            det.est_busy--;
+            return value;
+        }
+        return value | 1u << 31;
+    }
+    if (addr == RM_REG_ESTI || addr == RM_REG_ESTQ || addr == RM_REG_ESTP)
+        return rm_estimator(addr);
+    if (addr >= RM_REG_IQA && addr <= RM_REG_IQA + 12)
+        return rm_correlation(addr);
 
     /* busy only once a conversion has been started */
     if (addr == RM_REG_PD && det.busy && (value & 2u)) {
@@ -252,7 +431,9 @@ static inline void radio_model_reinstall(void)
 /* A plausible radio: 21 dBm at tone attenuation 43, linear up to
  * knee16, detector offset 288, best capacitor codes 9, 5, 2, DC flip
  * points near the middle, a few units of I/Q error, a supply a
- * little under nominal. */
+ * little under nominal; a receiver with DC offsets of some tens of
+ * DAC steps, a quiet antenna, a loopback level inside the probe's
+ * window and a few units of RX I/Q error. */
 static inline void radio_model_typical(int knee16)
 {
     det.top16 = 16 * 21 + 4 * 43;
@@ -268,6 +449,14 @@ static inline void radio_model_typical(int knee16)
     det.iq_gain = -4;
     det.iq_phase = 6;
     det.supply = 3300;
+    det.rx_rf_hidden[0] = 0x0f0;
+    det.rx_rf_hidden[1] = 0x10c;
+    det.rx_bb_hidden[0] = 0x104;
+    det.rx_bb_hidden[1] = 0x0f9;
+    det.rx_noise = 16;
+    det.lb_power = 20000;
+    det.rxiq_gain = 5;
+    det.rxiq_phase = -7;
 }
 
 #endif /* RADIO_MODEL_H */

@@ -220,6 +220,18 @@
 #define CEDAR_TXIQ_PHASE_CORR     10, 5
 #define CEDAR_TXIQ_ENABLE         11, 11
 #define CEDAR_TXIQ_FROM_GAIN_MEM  12, 12
+/* The RX I/Q correction lives in the same register in the same
+ * format: a 5-bit signed gain term and a 6-bit signed phase term,
+ * both in 1/256 (0.034 dB, 0.22 degrees).  ROM code loads the two
+ * fields.  Bit 28 most likely takes the correction from the gain
+ * memory entry in use instead (each RX entry carries an 11-bit word);
+ * bit 27 most likely enables the correction as such: the RX DC
+ * calibration clears it for its measurements, the RX I/Q calibration
+ * sets it. */
+#define CEDAR_RXIQ_GAIN_CORR      20, 16
+#define CEDAR_RXIQ_PHASE_CORR     26, 21
+#define CEDAR_RXIQ_ENABLE         27, 27
+#define CEDAR_RXIQ_FROM_GAIN_MEM  28, 28
 #define CEDAR_REG_FE2_114       (CEDAR_BASE_FE2 + 0x114u)
 /* Forced RX gain table index and its enable. */
 #define CEDAR_RX_FORCE_GAIN_INDEX 31, 24
@@ -296,6 +308,33 @@
  * and the receiver.  Which bit does what is unverified. */
 #define CEDAR_REG_TXRX_FORCE    (CEDAR_BASE_FE + 0x0a0u)
 #define CEDAR_TXRX_FORCE_OFF      11, 8
+/* The two bits of the RX sample clock gate, which ROM-table entry 16
+ * writes together.  The RX DC calibration sets them one at a time;
+ * one may be the ADC clock and the other the clock of the digital
+ * receive chain. */
+#define CEDAR_TXRX_RX_CLK_FIRST   14, 14
+#define CEDAR_TXRX_RX_CLK_SECOND  15, 15
+
+/* The baseband estimator: a block of the digital front end that sums
+ * the receiver's I and Q samples, and their power, over a programmed
+ * number of samples.  Bit 0 of the control word enables the block,
+ * bit 1 starts one accumulation, bit 31 reports that it is complete.
+ * [20:19] there and [27:26] of the mode register are always written 2
+ * and 1; they probably select where in the receive chain the samples
+ * are taken and what the block computes.  The sums of I and Q carry
+ * six fractional bits; the power sum is in units eight times coarser
+ * than I squared. */
+#define CEDAR_REG_EST_MODE      (CEDAR_BASE_FE + 0x060u)
+#define CEDAR_EST_MODE_SEL        27, 26
+#define CEDAR_REG_EST_CTRL      (CEDAR_BASE_FE + 0x07cu)
+#define CEDAR_EST_ENABLE          0, 0
+#define CEDAR_EST_START           1, 1
+#define CEDAR_EST_LENGTH          16, 2
+#define CEDAR_EST_TAP             20, 19
+#define CEDAR_EST_DONE            (1u << 31)
+#define CEDAR_REG_EST_SUM_I     (CEDAR_BASE_FE + 0x0dcu)
+#define CEDAR_REG_EST_SUM_Q     (CEDAR_BASE_FE + 0x0e0u)
+#define CEDAR_REG_EST_SUM_POWER (CEDAR_BASE_FE + 0x0e4u)
 
 /* ------------------------------------------------------------------ */
 /* Frequency memory and channel-switch sequencer                       */

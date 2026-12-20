@@ -87,6 +87,8 @@ struct cedar_orig_map {
     uint8_t *tx_corner_40;        /* 0x3ffb002c, uint8_t */
     uint8_t *tx_corner_20;        /* 0x3ffb002d, uint8_t */
     uint8_t *tone_atten_start;    /* 0x3ffb002e, uint8_t */
+
+    uint8_t *bt_power_track_en;   /* 0x3ffb02a4, uint8_t */
 };
 
 /* Copy every item of spec/state.md from the original into phy. */

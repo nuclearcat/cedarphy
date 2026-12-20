@@ -36,7 +36,10 @@ static int asr(int v, unsigned n)
  * the analogue gain in use and the carrier-leak corrections that
  * belong to it, the DAC clock running, the detector and its ADC on.
  *
- * pa_flag: goes into bit 8 of the PA word; 0 in every use.
+ * pa_flag: goes into bit 8 of the PA word.  The Wi-Fi calibrations
+ * pass 0; the Bluetooth power calibration passes 1, which makes the
+ * transmit set-up read the second enable word back and add what is
+ * most likely a Bluetooth-mode switch of the transmit chain.
  *
  * Section 1.1.
  */

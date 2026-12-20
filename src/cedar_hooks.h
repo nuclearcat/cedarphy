@@ -1,21 +1,16 @@
 /*
  * Calibrations that can run outside this code.
  *
- * Initialisation is implemented; of the calibrations it runs, only
- * some are.  Where the init sequence would run one that is not, it
- * calls a hook from this file instead.  A build that keeps the
- * original library beside this code routes each hook to the original's
- * routine; a host test supplies stubs.  The portable code attaches no
- * behaviour to a hook beyond what its comment states.
+ * Every calibration the init sequence runs is implemented in this
+ * code.  Each also has a hook in this file, a function the build
+ * supplies: a build that keeps the original library beside this code
+ * can route a hook to the original's routine; a host test supplies
+ * stubs.  The portable code attaches no behaviour to a hook beyond
+ * what its comment states.
  *
- * Some of them are implemented here as well: the synthesiser
- * calibration, the RC filter measurement, the comparison and the
- * export of the results, the TX capacitor tuning, the supply and
- * temperature reference, the TX power calibration, and the TX DC and
- * TX IQ calibrations of both radios.  For those the
- * hook remains as a build-time
- * alternative, one macro each, so that a hybrid build can hand any one
- * of them back to the original while the others stay:
+ * Which of the two runs is a build-time choice, one macro per
+ * calibration, so that a hybrid build can hand any one of them back to
+ * the original while the others stay:
  *
  *   CEDAR_USE_HOOK_SYNTH_CAL    step A6 through cedar_hook_synth_calibrate_all
  *   CEDAR_USE_HOOK_RC_FILTER    step B2's measurement through
@@ -31,6 +26,14 @@
  *   CEDAR_USE_HOOK_BT_TX_DC     the first calibration of step B10
  *                               through cedar_hook_bt_tx_dc_cal
  *   CEDAR_USE_HOOK_BT_TX_IQ     the second through cedar_hook_bt_tx_iq_cal
+ *   CEDAR_USE_HOOK_BT_TX_POWER  the third through
+ *                               cedar_hook_bt_tx_power_cal
+ *   CEDAR_USE_HOOK_RX_DC        both RX DC calibrations of step B12
+ *                               through cedar_hook_rx_dc_cal; the RX IQ
+ *                               calibration then runs inside the hook
+ *   CEDAR_USE_HOOK_RX_IQ        the RX IQ calibration inside our Wi-Fi
+ *                               RX DC calibration through
+ *                               cedar_hook_rx_iq_cal
  *
  * With none defined all of these run in this code.  The cedar_cal_run_...
  * macros at the end of this file are what the init sequence calls.
@@ -87,10 +90,18 @@ void cedar_hook_bt_tx_power_cal(struct cedar_phy *phy);
  * list of RF gain settings; n_total: number of table entries; codes:
  * the table; n_rf: number of RF settings.  Called only while the flag
  * is clear; the caller sets the flag.  The Wi-Fi run sets flag bit 10
- * (RX IQ) itself. */
+ * (RX IQ) itself.  n_total and codes are not used by the calibration. */
 void cedar_hook_rx_dc_cal(struct cedar_phy *phy, bool bt, const uint8_t *rf,
                           uint8_t n_total, const uint16_t *codes,
                           uint8_t n_rf);
+
+/* Inside the Wi-Fi RX DC calibration, flag bit 10: the RX IQ
+ * calibration into cal.rx_iq, from cal.loopback_iq.  Called only while
+ * the flag is clear, with the receive chain forced on through the
+ * parallel bus and the RX sample clock running; the caller sets the
+ * flag.  It returns with the loopback off and both sample clocks
+ * gated off, and has made no retune. */
+void cedar_hook_rx_iq_cal(struct cedar_phy *phy);
 
 /* Entry point, phase 8: count how many calibration results differ by
  * 5 or more from the reference copy taken before calibrating
@@ -103,7 +114,7 @@ int cedar_hook_cal_compare(struct cedar_phy *phy, const uint8_t *ref);
  * from the hardware. */
 void cedar_hook_cal_export(struct cedar_phy *phy, uint8_t *cal_data);
 
-/* What the init sequence runs for the four that exist in both forms. */
+/* What the init sequence runs for each. */
 #ifdef CEDAR_USE_HOOK_SYNTH_CAL
 #define cedar_cal_run_synth(phy)         cedar_hook_synth_calibrate_all(phy)
 #else
@@ -168,6 +179,28 @@ void cedar_hook_cal_export(struct cedar_phy *phy, uint8_t *cal_data);
 #define cedar_cal_run_bt_tx_iq(phy)      cedar_hook_bt_tx_iq_cal(phy)
 #else
 #define cedar_cal_run_bt_tx_iq(phy)      cedar_bt_tx_iq_calibrate(phy)
+#endif
+
+#ifdef CEDAR_USE_HOOK_BT_TX_POWER
+#define cedar_cal_run_bt_tx_power(phy)   cedar_hook_bt_tx_power_cal(phy)
+#else
+#define cedar_cal_run_bt_tx_power(phy)   cedar_bt_tx_power_calibrate(phy)
+#endif
+
+#ifdef CEDAR_USE_HOOK_RX_DC
+#define cedar_cal_run_rx_dc(phy, bt, rf, n_total, codes, n_rf) \
+    cedar_hook_rx_dc_cal(phy, bt, rf, n_total, codes, n_rf)
+#else
+#define cedar_cal_run_rx_dc(phy, bt, rf, n_total, codes, n_rf) \
+    cedar_rx_dc_calibrate(phy, bt, rf, n_rf)
+#endif
+
+/* Tone step 128 is the one the Wi-Fi calibrations use. */
+#ifdef CEDAR_USE_HOOK_RX_IQ
+#define cedar_cal_run_rx_iq(phy)         cedar_hook_rx_iq_cal(phy)
+#else
+#define cedar_cal_run_rx_iq(phy) \
+    cedar_rx_iq_calibrate(phy, false, 128, (phy)->cal.rx_iq, false)
 #endif
 
 #endif /* CEDAR_HOOKS_H */

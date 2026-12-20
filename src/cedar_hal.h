@@ -100,12 +100,22 @@ void cedar_hal_rom99_target_power_add_backoff(uint8_t *out, uint8_t *in,
  * Entry 51 (rom_pbus_xpd_rx_off): receive chain words to "off".
  * Entry 53 (rom_pbus_xpd_tx_off): transmit chain words to "off".
  * Entry 55 (rom_pbus_set_dco): force the four DC correction words.
+ * Entry 50 (rom_pbus_set_rxgain): force an RX gain code: the baseband
+ * gain word from bits [8:0] rearranged, and the RF gain bits [14:10]
+ * into the chain-enable word, which it reads back first (entry 47).
+ * Entry 8 (rom_set_loopback_gain): the five words of a TX-to-RX
+ * loopback measurement: transmit driver on, the PA code, the
+ * chain-enable word, the second enable word 0x1f9, the baseband gain
+ * word.
  */
 uint16_t cedar_hal_rom47_pbus_rd(uint8_t bus, uint8_t word);
 void cedar_hal_rom49_pbus_workmode(void);
 void cedar_hal_rom51_pbus_xpd_rx_off(void);
 void cedar_hal_rom53_pbus_xpd_tx_off(void);
 void cedar_hal_rom55_pbus_set_dco(uint16_t *words);
+void cedar_hal_rom50_pbus_set_rxgain(uint32_t code);
+void cedar_hal_rom8_set_loopback_gain(uint16_t pa, uint16_t chain_en,
+                                      uint16_t bb);
 
 /*
  * More routines that stay in the ROM.
@@ -154,12 +164,22 @@ void cedar_hal_rom58_write_rfpll_sdm(uint8_t *divider);
  * Entry 74 (rom_txiq_set_reg): clamp a TX I/Q correction to its field
  * (gain: 15, phase: 31) and write it; returns the clamped value.
  * Entry 80 (rom_abs_temp): absolute value.
+ * Entry 89 (rom_get_rfcal_rxiq_data): one RX I/Q correction word, gain
+ * term in [10:6] and phase term in [5:0].  With the test tone at the
+ * given step and attenuation it measures the mismatch and corrects it,
+ * twice per measurement, and repeats the measurement until two in a
+ * row agree within 1, four times at most.  It works through entries
+ * 85 to 88 of the ROM, the tone entries 17 and 19, and entries 81 and
+ * 82 of the table, the estimator, which are replaced.  It leaves the
+ * RX I/Q correction fields at the last measurement.
  */
 void cedar_hal_rom10_loopback_mode_en(bool en);
 void cedar_hal_rom69_txdc_cal_init(uint16_t *table, uint16_t pa,
                                    uint16_t bb, bool flag);
 int8_t cedar_hal_rom74_txiq_set_reg(int8_t value, bool gain);
 int32_t cedar_hal_rom80_abs_temp(int32_t value);
+uint16_t cedar_hal_rom89_get_rfcal_rxiq_data(int16_t tone, uint8_t atten,
+                                             bool print);
 
 void cedar_hal_rom17_start_tx_tone_step(bool en1, int16_t step1,
                                         uint8_t att1, bool en2,

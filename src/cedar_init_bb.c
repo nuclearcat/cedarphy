@@ -11,9 +11,9 @@
  * calibration-done flags.  With stored calibration data all those
  * bits are set and what remains is to load the stored results into
  * the hardware, which is what this file implements; the calibrations
- * themselves are reached through cedar_hooks.h, except the RC
- * measurement of step B2, which is cedar_cal_rc.c unless the build
- * routes it out.
+ * themselves are in the cedar_cal_ files and are reached through the
+ * macros of cedar_hooks.h, so that a build can route any of them
+ * out.
  *
  * spec/init_baseband.md sections 1 to 5, spec/init_overview.md
  * section 3.
@@ -136,9 +136,13 @@ static void bt_level_table(struct cedar_phy *phy)
         uint16_t pa = phy->bt_pa_code;
         uint16_t bb = phy->cal.bt_bb_gain;
         /* A Bluetooth PA code outside the table counts as gain 0
-         * (spec/tx_power.md section 9.1, path D); what the reference
-         * library uses on this path is a left-over.  The code is a
-         * table code in every run observed. */
+         * here (spec/tx_power.md section 9.1, path D), a deliberate
+         * choice: what the reference library uses on this path is a
+         * left-over.  The Bluetooth power calibration, which is the
+         * other user of the selection for Bluetooth, takes 8, as the
+         * reference always has there (spec/cal_bt_tx.md 2.4).  The
+         * code is a table code unless something outside this code
+         * writes the variable. */
         int16_t got = cedar_tx_analog_gain_select(want, &pa, &bb, false, 0);
         int8_t d;
 
@@ -237,7 +241,7 @@ static void bt_tx_init(struct cedar_phy *phy)
         cedar_cal_run_bt_tx_dc(phy);
     if (!(phy->cal.done_flags & CEDAR_CAL_FLAG_BT_TX_IQ))
         cedar_cal_run_bt_tx_iq(phy);
-    cedar_hook_bt_tx_power_cal(phy);
+    cedar_cal_run_bt_tx_power(phy);
 
     if (phy->bt_gain_forced != 0)
         return;
@@ -256,7 +260,7 @@ static void bt_tx_init(struct cedar_phy *phy)
  *
  * Section 5.
  */
-static void temp_sensor_setup(void)
+void cedar_temp_sensor_setup(void)
 {
     cedar_reg_set_field(CEDAR_REG_SENS_SAR_TSENS_CTRL,
                         CEDAR_SENS_TSENS_CLK_DIV, TSENS_CLK_DIV);
@@ -266,6 +270,21 @@ static void temp_sensor_setup(void)
                         CEDAR_SENS_TSENS_POWER_UP, 0);
     cedar_reg_set_field(CEDAR_REG_SENS_SAR_TSENS_CTRL,
                         CEDAR_SENS_TSENS_POWER_UP, 1);
+}
+
+/*
+ * phy_bt_power_track: switch Bluetooth TX power tracking on or off.
+ * The byte is stored as it comes; its readers are the Bluetooth
+ * controller's periodic tracking entry and a gain forcing routine,
+ * neither of which is part of this code.  The tracking reads the
+ * temperature sensor, hence the set-up, made whatever the argument.
+ *
+ * spec/cal_bt_tx.md section 3.3.
+ */
+void cedar_phy_bt_power_track(struct cedar_phy *phy, uint8_t enable)
+{
+    phy->bt_power_track_en = enable;
+    cedar_temp_sensor_setup();
 }
 
 /*
@@ -310,7 +329,7 @@ void cedar_init_bb_half(struct cedar_phy *phy)
     }
 
     /* B11 to B14. */
-    temp_sensor_setup();
+    cedar_temp_sensor_setup();
     cedar_rx_gain_init(phy, RX_GAIN_FREQ_MHZ, RX_GAIN_DROP);
     cedar_pbus_default_words();
     /* The reset at the start of init forced transmitter and receiver
