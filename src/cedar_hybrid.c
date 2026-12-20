@@ -277,6 +277,12 @@ static void import_init_vars(struct cedar_phy *phy,
         phy->tx_corner_20 = *map->tx_corner_20;
     if (map->tone_atten_start)
         phy->tone_atten_start = *map->tone_atten_start;
+    /* Written only by cedar_phy_bt_power_track(), which no wrapped
+     * entry point reaches yet; whoever wraps it has to write the byte
+     * back.  No export group carries it, so that an unrelated entry
+     * point cannot undo a change the Bluetooth side made meanwhile. */
+    if (map->bt_power_track_en)
+        phy->bt_power_track_en = *map->bt_power_track_en;   /* raw byte */
 }
 
 /* Copy every item of spec/state.md, spec/runtime.md and
@@ -544,6 +550,11 @@ void cedar_hybrid_export_init(const struct cedar_phy *phy,
         *map->temp_code_at_init = phy->temp_code_at_init;
     if (map->bias_value)
         *map->bias_value = phy->bias_value;
+    /* The Bluetooth TX power calibration may choose another code, and
+     * the original's Bluetooth tracking builds its level ladder from
+     * this variable. */
+    if (map->bt_pa_code)
+        put16(map->bt_pa_code, phy->bt_pa_code);
     /* Shared by the TX capacitor tuning and the TX power calibration:
      * it has to cross whenever only one of the two runs here. */
     if (map->tone_atten_start)
