@@ -48,6 +48,12 @@ void fake_set_fsw_done_after(unsigned n_reads);
 #define FAKE_HOOK_COMPARE      100
 #define FAKE_HOOK_EXPORT       101
 #define FAKE_ROM_TABLE_INSTALL 255
+/* The firmware's temperature read is logged as OP_ROM with this. */
+#define FAKE_TEMP_SENS_READ    254
+void fake_set_temp_sens(uint32_t value);
+/* Every register read then returns what fn makes of the address and
+ * the stored value: a test's model of the detector, say. */
+void fake_set_read_hook(uint32_t (*fn)(uint32_t addr, uint32_t value));
 /* What the comparison hook returns. */
 void fake_set_compare_result(int n);
 

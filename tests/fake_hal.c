@@ -9,9 +9,10 @@
  *    number of reads;
  *  - internal I2C blocks are byte arrays.
  * ROM entries are stand-ins: entry 11 clamps (the behaviour the specs
- * assume), entry 99 subtracts the backoff from each input (invented
- * for the tests only; the real function is a black box), entry 61
- * returns a marker value.
+ * assume), entry 99 subtracts the backoff, at most 24, from each
+ * input, entry 61 returns a marker value.  Entries 17, 19, 52, 77 and
+ * 94 follow spec/cal_tx_power.md section 1; the two detector ones
+ * reach entry 76 as the table would, in the portable code.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -43,6 +44,8 @@ static unsigned fsw_reads_since_start;
 static uint32_t timer_now, timer_step;
 static char last_print[256];
 static int compare_result;
+static uint32_t temp_sens_value;
+static uint32_t (*read_hook)(uint32_t addr, uint32_t value);
 
 static void record(enum fake_op op, uint32_t a0, uint32_t a1, uint32_t a2,
                    uint32_t a3, uint32_t a4, uint32_t a5)
@@ -75,6 +78,18 @@ void fake_reset(void)
     timer_step = 0;
     last_print[0] = 0;
     compare_result = 0;
+    temp_sens_value = 0;
+    read_hook = NULL;
+}
+
+void fake_set_temp_sens(uint32_t value)
+{
+    temp_sens_value = value;
+}
+
+void fake_set_read_hook(uint32_t (*fn)(uint32_t addr, uint32_t value))
+{
+    read_hook = fn;
 }
 
 size_t fake_count(void)
@@ -161,7 +176,7 @@ void fake_set_fsw_done_after(unsigned n_reads)
     fsw_done_after = n_reads;
 }
 
-static uint32_t model_read(uint32_t addr)
+static uint32_t model_read_plain(uint32_t addr)
 {
     uint32_t v = fake_reg(addr);
 
@@ -178,6 +193,13 @@ static uint32_t model_read(uint32_t addr)
             v |= 1u << 31;
     }
     return v;
+}
+
+static uint32_t model_read(uint32_t addr)
+{
+    uint32_t v = model_read_plain(addr);
+
+    return read_hook ? read_hook(addr, v) : v;
 }
 
 uint32_t cedar_hal_reg_read(uint32_t addr)
@@ -271,6 +293,8 @@ void cedar_hal_rom99_target_power_add_backoff(uint8_t *out, uint8_t *in,
                                               int16_t backoff)
 {
     record(OP_ROM99, (uint32_t)backoff, 0, 0, 0, 0, 0);
+    if (backoff > 24)
+        backoff = 24;
     for (unsigned i = 0; i < 6; i++)
         out[i] = (uint8_t)(in[i] - backoff);
 }
@@ -366,6 +390,15 @@ void cedar_hal_rom53_pbus_xpd_tx_off(void)
     cedar_rom46_pbus_force_test(0, 1, 0);
 }
 
+void cedar_hal_rom52_pbus_xpd_rx_on(uint16_t bb)
+{
+    cedar_rom46_pbus_force_test(4, 1, 0);
+    cedar_rom46_pbus_force_test(5, 1, 0);
+    cedar_rom46_pbus_force_test(0, 1, 0x184);
+    cedar_rom46_pbus_force_test(1, 1, 0x189);
+    cedar_rom46_pbus_force_test(1, 2, bb);
+}
+
 void cedar_hal_rom55_pbus_set_dco(uint16_t *words)
 {
     cedar_rom46_pbus_force_test(2, 1, words[0]);
@@ -388,6 +421,83 @@ static void raw_field(uint32_t addr, unsigned msb, unsigned lsb, uint32_t v)
 
     cedar_hal_reg_write(addr, (cedar_hal_reg_read_raw(addr) & ~mask)
                               | ((v << lsb) & mask));
+}
+
+#define REG_TONE1 0x600060b8u
+#define REG_TONE2 0x600060bcu
+#define REG_TSTEP 0x600050a8u
+
+void cedar_hal_rom17_start_tx_tone_step(bool en1, int16_t step1,
+                                        uint8_t att1, bool en2,
+                                        int16_t step2, uint8_t att2)
+{
+    uint32_t n1 = (uint8_t)(0u - att1), n2 = (uint8_t)(0u - att2);
+    uint32_t s1, s2, v;
+
+    if (cedar_hal_reg_read_raw(REG_TONE1) & (1u << 29)) {
+        v = cedar_hal_reg_read_raw(REG_TSTEP);
+        cedar_hal_reg_write(REG_TSTEP, (v & ~3u) | ((uint32_t)step1 & 3u));
+        v = cedar_hal_reg_read_raw(REG_TSTEP);
+        cedar_hal_reg_write(REG_TSTEP,
+                            (v & ~0xcu) | (((uint32_t)step2 & 3u) << 2));
+        s1 = (uint32_t)(step1 >= 0 ? step1 >> 2 : ~(~step1 >> 2))
+             & 0x0fffffffu;
+        s2 = (uint32_t)(step2 >= 0 ? step2 >> 2 : ~(~step2 >> 2))
+             & 0x0fffffffu;
+    } else {
+        s1 = (uint32_t)(int32_t)step1 & 0x0fffffffu;
+        s2 = (uint32_t)(int32_t)step2 & 0x0fffffffu;
+    }
+    v = cedar_hal_reg_read_raw(REG_TONE1);
+    cedar_hal_reg_write(REG_TONE1, (v & 0xf0000000u) | s1
+                                   | (uint32_t)en1 << 18 | n1 << 10);
+    v = cedar_hal_reg_read_raw(REG_TONE2);
+    cedar_hal_reg_write(REG_TONE2, (v & 0xf0000000u) | s2
+                                   | (uint32_t)en2 << 18 | n2 << 10);
+}
+
+void cedar_hal_rom19_stop_tx_tone(int which)
+{
+    uint32_t addr = which == 1 ? REG_TONE1 : which == 2 ? REG_TONE2
+                    : which == 3 ? 0x600060c4u : 0;
+
+    if (addr)
+        cedar_hal_reg_write(addr,
+                            cedar_hal_reg_read_raw(addr) & ~(1u << 18));
+}
+
+int16_t cedar_hal_rom77_txtone_linear_pwr(bool mean)
+{
+    int16_t acc = 0;
+
+    for (int i = 0; i < 4; i++) {
+        int16_t sig, ref;
+        int16_t m = cedar_rom76_get_fm_sar_dout(&sig, &ref);
+
+        if (ref == 0)
+            ref = 1;
+        acc = (int16_t)(uint16_t)((uint32_t)acc
+                  + (uint32_t)(mean ? m : ((int32_t)sig << 10) / ref));
+    }
+    return acc;
+}
+
+int16_t cedar_hal_rom94_get_power_db(uint16_t offset)
+{
+    int16_t sig, ref;
+    int16_t ls, lr;
+
+    (void)cedar_rom76_get_fm_sar_dout(&sig, &ref);
+    ls = cedar_rom93_linear_to_db(sig, 3);
+    lr = cedar_rom93_linear_to_db(ref, 3);
+    return (int16_t)(uint16_t)((uint32_t)offset + (uint32_t)ls
+                               - (uint32_t)lr);
+}
+
+uint32_t cedar_hal_temp_sens_read(void)
+{
+    record(OP_ROM, FAKE_TEMP_SENS_READ, 0, 0, 0, 0, 0);
+    return temp_sens_value;
 }
 
 void cedar_hal_rom30_noise_floor_auto_set(void)
