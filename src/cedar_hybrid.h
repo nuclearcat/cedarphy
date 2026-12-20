@@ -62,15 +62,26 @@ struct cedar_orig_map {
     uint8_t *freq_offset;         /* 0x3ffb02a8, int16_t */
     uint8_t *chan_data;           /* 0x3ffb02ac, 20 bytes */
     uint8_t *chan_src_map;        /* 0x3ffb02c0, 11 bytes */
+
+    uint8_t *init_option;         /* 0x3ffb0039, uint8_t */
+    uint8_t *last_noise_meas;     /* 0x3ffb004c, int16_t */
+    uint8_t *alt_noise_mapping;   /* 0x3ffb004e, uint8_t */
+    uint8_t *version_str;         /* 0x3ffb0228, 40 bytes */
 };
 
 /* Copy every item of spec/state.md from the original into phy. */
 void cedar_hybrid_import(struct cedar_phy *phy,
                          const struct cedar_orig_map *map);
 
-/* Write back every item the channel-change path can modify.  Items
- * imported and not modified since go back with the value they had. */
+/* Write back every item the channel-change path can modify, which
+ * includes what setting the TX power ceiling writes.  Items imported
+ * and not modified since go back with the value they had. */
 void cedar_hybrid_export(const struct cedar_phy *phy,
                          const struct cedar_orig_map *map);
+
+/* Write back the items only the run-time entry points of
+ * spec/runtime.md modify, on the same terms. */
+void cedar_hybrid_export_runtime(const struct cedar_phy *phy,
+                                 const struct cedar_orig_map *map);
 
 #endif /* CEDAR_HYBRID_H */

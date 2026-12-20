@@ -41,6 +41,7 @@
 #define CAL_LEVEL_TARGET    90   /* u8[6] */
 #define CAL_TX_ATTEN        96   /* i8[4][6] */
 #define CAL_RX_GAIN_MAX     176  /* u8 */
+#define CAL_NOISE_EST       178  /* i16 */
 #define CAL_TRACK_ATTEN     182  /* i16 */
 #define CAL_TRACK_POWER     184  /* i8 */
 #define CAL_ANALOG_GAIN     188  /* u16[2]: PA code, baseband gain */
@@ -122,6 +123,7 @@ static void import_cal(struct cedar_cal *cal, const uint8_t *blk)
             cal->tx_atten[j][k] =
                 s8(blk[CAL_TX_ATTEN + CEDAR_NUM_LEVELS * j + k]);
     cal->rx_gain_max = blk[CAL_RX_GAIN_MAX];
+    cal->noise_est = s16(blk + CAL_NOISE_EST);
     cal->track_atten = s16(blk + CAL_TRACK_ATTEN);
     cal->track_power = s8(blk[CAL_TRACK_POWER]);
     cal->cal_pa_code = get16(blk + CAL_ANALOG_GAIN);
@@ -204,7 +206,7 @@ static void import_tx_vars(struct cedar_phy *phy,
         phy->cur_bb_gain = get16(map->cur_gain + 2);
     }
     if (map->long_range)
-        phy->long_range = *map->long_range != 0;
+        phy->long_range = *map->long_range;                /* raw byte */
     if (map->floor_level)
         phy->floor_level = *map->floor_level;
     if (map->user_backoff)
@@ -240,7 +242,7 @@ static void import_chan_vars(struct cedar_phy *phy,
     if (map->reentry)
         phy->reentry = *map->reentry != 0;
     if (map->keep_hw_switch_off)
-        phy->keep_hw_switch_off = *map->keep_hw_switch_off != 0;
+        phy->keep_hw_switch_off = *map->keep_hw_switch_off; /* raw */
     if (map->initialised)
         phy->initialised = *map->initialised != 0;
     if (map->freq_corr_applied)
@@ -248,7 +250,7 @@ static void import_chan_vars(struct cedar_phy *phy,
     if (map->sw_retune_active)
         phy->sw_retune_active = *map->sw_retune_active;    /* raw byte */
     if (map->hold_wifi_channel)
-        phy->hold_wifi_channel = *map->hold_wifi_channel != 0;
+        phy->hold_wifi_channel = *map->hold_wifi_channel;  /* raw byte */
     if (map->wifi_channels_only)
         phy->wifi_channels_only = *map->wifi_channels_only != 0;
     if (map->freq_offset)
@@ -259,8 +261,24 @@ static void import_chan_vars(struct cedar_phy *phy,
         memcpy(phy->chan_src_map, map->chan_src_map, CEDAR_SRC_MAP_LEN);
 }
 
-/* Copy every item of spec/state.md from the original into phy.  An
- * item whose pointer in the map is null is left as it is. */
+/* Single variables used by the run-time entry points
+ * (spec/runtime.md, "State"). */
+static void import_runtime_vars(struct cedar_phy *phy,
+                                const struct cedar_orig_map *map)
+{
+    if (map->init_option)
+        phy->init_option = *map->init_option;               /* raw byte */
+    if (map->last_noise_meas)
+        phy->last_noise_meas = s16(map->last_noise_meas);
+    if (map->alt_noise_mapping)
+        phy->alt_noise_mapping = *map->alt_noise_mapping;
+    if (map->version_str)
+        memcpy(phy->version_str, map->version_str, CEDAR_VERSION_STR_LEN);
+}
+
+/* Copy every item of spec/state.md and spec/runtime.md from the
+ * original into phy.  An item whose pointer in the map is null is
+ * left as it is. */
 void cedar_hybrid_import(struct cedar_phy *phy,
                          const struct cedar_orig_map *map)
 {
@@ -271,11 +289,17 @@ void cedar_hybrid_import(struct cedar_phy *phy,
     import_rx_dc(phy, map);
     import_tx_vars(phy, map);
     import_chan_vars(phy, map);
+    import_runtime_vars(phy, map);
 }
 
 /*
- * Copy-back.  Only items the channel-change path can write are
- * exported.  Each is held in the state exactly as imported until an
+ * Copy-back.  Only items some entry point can write are exported,
+ * in two groups: what the channel-change path writes
+ * (cedar_hybrid_export) and what only the run-time entry points write
+ * (cedar_hybrid_export_runtime).  The groups are separate because the
+ * second holds flags that the original's Bluetooth-side entry points
+ * set, possibly from an interrupt; a channel change that wrote them
+ * back could undo such a change for no benefit.  Each is held in the state exactly as imported until an
  * entry point assigns it, so an untouched item goes back byte for byte
  * (flags included: they are kept as raw bytes and only become 1 or 0
  * when set or cleared).  That matters because the original might use a
@@ -339,6 +363,37 @@ static void export_synth_vars(const struct cedar_phy *phy,
         *map->sw_retune_active = phy->sw_retune_active;
     if (map->chan_data)
         memcpy(map->chan_data, phy->chan_data, CEDAR_CHAN_DATA_LEN);
+}
+
+/* What only the run-time entry points write (spec/runtime.md): the
+ * noise floor and its smoothed estimate, the sensitivity request, the
+ * long-range flag, the two interlocks of the Wi-Fi channel hold, the
+ * init option, the last noise reading and the version string.  The
+ * alternate noise mapping flag is only ever read, so it is not
+ * written back.  The TX power ceiling is covered by
+ * cedar_hybrid_export(). */
+void cedar_hybrid_export_runtime(const struct cedar_phy *phy,
+                                 const struct cedar_orig_map *map)
+{
+    if (map->cal_block) {
+        put16(map->cal_block + CAL_RX_NOISE, (uint16_t)phy->cal.rx_noise);
+        put16(map->cal_block + CAL_NOISE_EST,
+              (uint16_t)phy->cal.noise_est);
+    }
+    if (map->cca_correction)
+        *map->cca_correction = (uint8_t)phy->cca_correction;
+    if (map->long_range)
+        *map->long_range = phy->long_range;
+    if (map->keep_hw_switch_off)
+        *map->keep_hw_switch_off = phy->keep_hw_switch_off;
+    if (map->hold_wifi_channel)
+        *map->hold_wifi_channel = phy->hold_wifi_channel;
+    if (map->init_option)
+        *map->init_option = phy->init_option;
+    if (map->last_noise_meas)
+        put16(map->last_noise_meas, (uint16_t)phy->last_noise_meas);
+    if (map->version_str)
+        memcpy(map->version_str, phy->version_str, CEDAR_VERSION_STR_LEN);
 }
 
 /* Write back every item the channel-change path can modify. */
