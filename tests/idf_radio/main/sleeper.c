@@ -11,6 +11,7 @@
 
 #include "esp_attr.h"
 #include "esp_event.h"
+#include "esp_pm.h"
 #include "esp_netif.h"
 #include "esp_sleep.h"
 #include "esp_timer.h"
@@ -76,6 +77,13 @@ void app_main(void)
     memcpy(cfg.sta.ssid, RT_SSID, strlen(RT_SSID));
     cfg.sta.listen_interval = 3;
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
+#ifdef CONFIG_PM_ENABLE
+    /* Automatic light sleep: the chip sleeps between the beacons the
+     * station listens to, not just the radio. */
+    esp_pm_config_t pm = {.max_freq_mhz = 160, .min_freq_mhz = 40, .light_sleep_enable = true};
+    ESP_ERROR_CHECK(esp_pm_configure(&pm));
+    printf("sleeper: automatic light sleep on\n");
+#endif
     int64_t t0 = esp_timer_get_time();
     ESP_ERROR_CHECK(esp_wifi_start());
     ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_MAX_MODEM));

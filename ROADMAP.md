@@ -317,9 +317,27 @@ Further M3 checks on hardware, same day, one board
   its address. The original, run the same way, behaves the same;
   first start after deep sleep 28.6 ms against 24.1 ms.
 
-Still open for M3: the MAC protection wait without a MAC running,
-which no test has provoked; light sleep; and a measurement of what
-the extra millisecond per wake costs in modem-sleep current.
+- **No MAC at all** (role `phyonly`: only `esp_phy_enable` and
+  `esp_phy_disable`, no Wi-Fi library call): init and five
+  disable/enable cycles complete, so the MAC protection wait, which
+  has no time-out, does end when nothing has started the MAC; the
+  register it polls reads 0 throughout.
+- **Latency, measured without a MAC in the way**: close 124 us and
+  wake 372 us, against 112 and 321 us with the original. That is 12
+  and 50 us more, not the millisecond the Wi-Fi stop/start figures
+  above suggested (those include the Wi-Fi library's own work, which
+  varies). At 3.4 wakes a second it keeps the chip awake 0.02 % longer,
+  so no current measurement was made and nothing was moved to IRAM.
+  First enable with full calibration: 78 ms against 93 ms.
+- **Automatic light sleep configured** (`sdkconfig.lightsleep`): the
+  sleep test passes the same way with it, with our init and with the
+  original. That the chip really entered light sleep between beacons
+  was not checked.
+
+M3 is complete as far as these two boards and no instruments can show.
+Not done: proof that light sleep is entered, and anything about
+output power or sensitivity after our init beyond "the registers and
+state are the same as after the original's".
 
 Narrower channels: `spec/narrowband.md`; the read-only survey
 (experiment A) is done, the experiments that transmit are not.
