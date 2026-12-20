@@ -8,7 +8,7 @@ STRICT  := -std=c11 -Wall -Wextra -Werror -pedantic
 SAN     := -fsanitize=undefined,address -fno-sanitize-recover=all -g
 SRC     := $(wildcard ../src/*.c)
 TESTS   := test_channel test_runtime test_tracking test_init test_cal \
-           test_cal_tx
+           test_cal_tx test_cal_dciq
 
 TARGET  := $(wildcard ../target/esp32/*.c)
 # The hybrid wrappers and hooks of the target layer, run on the host
@@ -23,7 +23,9 @@ WRAP    := ../target/esp32/cedar_wrap_esp32.c
 # stand-ins record the calls, in both of their builds; test_cal_tx runs
 # them in the sequence against a model of the radio.
 TXHOOK  := -DCEDAR_USE_HOOK_TX_CAP -DCEDAR_USE_HOOK_SUPPLY_REF \
-           -DCEDAR_USE_HOOK_TX_POWER
+           -DCEDAR_USE_HOOK_TX_POWER -DCEDAR_USE_HOOK_TX_DC \
+           -DCEDAR_USE_HOOK_TX_IQ -DCEDAR_USE_HOOK_BT_TX_DC \
+           -DCEDAR_USE_HOOK_BT_TX_IQ
 HOOKED  := -DCEDAR_USE_HOOK_SYNTH_CAL -DCEDAR_USE_HOOK_RC_FILTER \
            -DCEDAR_USE_HOOK_CAL_COMPARE -DCEDAR_USE_HOOK_CAL_EXPORT \
            $(TXHOOK)

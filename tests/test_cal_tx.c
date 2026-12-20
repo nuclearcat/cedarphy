@@ -20,6 +20,7 @@
 #include "cedar_hybrid.h"
 #include "cedar_cal_block.h"
 #include "fake_hal.h"
+#include "radio_model.h"
 
 static int failures;
 static int checks;
@@ -48,104 +49,12 @@ static int checks;
 
 static struct cedar_phy phy;
 
-/* ---- detectors ---- */
-
-#define BASELINE   100
-#define REF_SAMPLE 1000         /* above the baseline */
-
-static struct {
-    int flat;                   /* signal equals reference */
-    int top16;                  /* power at attenuation 0, 1/16 dBm */
-    int knee16;                 /* above this, 1 dB in gives 0.25 dB */
-    int opt[3];                 /* best capacitor codes */
-    int offset;                 /* the detector offset the code uses */
-    int supply;                 /* when not 0: every sample reads this */
-    unsigned busy;              /* PD reads "converting" this often */
-} det;
-
-/* 2^(f/48) in 16.16 fixed point. */
-static uint32_t pow2_48(unsigned f)
-{
-    uint64_t m = 65536;
-
-    for (unsigned i = 0; i < f; i++)
-        m = m * 66489 / 65536;
-    return (uint32_t)m;
-}
-
-/* Power of the tone as the radio model has it, 1/16 dBm. */
-static int radio_power16(void)
-{
-    uint32_t tone = fake_reg(REG_TONE1);
-    int att = (uint8_t)(0u - ((tone >> 10) & 0xffu));
-    int p = det.top16 - 4 * att;
-    int cap[3];
-
-    if (p > det.knee16)
-        p = det.knee16 + (p - det.knee16) / 4;
-    cap[0] = fake_i2c(0x6b, 1) & 15;
-    cap[1] = fake_i2c(0x6b, 2) & 15;
-    cap[2] = (fake_i2c(0x6b, 2) >> 4) & 7;
-    for (int i = 0; i < 3; i++)
-        p -= 8 * (cap[i] > det.opt[i] ? cap[i] - det.opt[i]
-                                      : det.opt[i] - cap[i]);
-    return p;
-}
-
-static uint32_t signal_sample(void)
-{
-    uint32_t tone = fake_reg(REG_TONE1);
-    int q, e;
-    uint64_t sum;
-
-    if (det.flat)
-        return BASELINE + REF_SAMPLE;
-    if (!(tone & (1u << 18)))
-        return BASELINE;
-    q = radio_power16() - det.offset;
-    e = q >= 0 ? q / 48 : -((-q + 47) / 48);
-    sum = (uint64_t)(2 * REF_SAMPLE) * pow2_48((unsigned)(q - 48 * e));
-    sum = e >= 0 ? sum << e : sum >> -e;
-    sum >>= 16;
-    if (sum > 2 * 3900)
-        sum = 2 * 3900;
-    return BASELINE + (uint32_t)(sum / 2);
-}
-
-static uint32_t detector(uint32_t addr, uint32_t value)
-{
-    unsigned i;
-    uint32_t sample;
-
-    /* busy only once a conversion has been started */
-    if (addr == REG_PD && det.busy && (value & 2u)) {
-        det.busy--;
-        return value | 1u << 25;
-    }
-    if (addr < REG_SD0 || addr > REG_SD0 + 28)
-        return value;
-    i = (addr - REG_SD0) / 4;
-    if (det.supply)
-        sample = (uint32_t)det.supply;
-    else if (i >= 6)
-        sample = BASELINE;
-    else if (i >= 4)
-        sample = BASELINE + REF_SAMPLE;
-    else if (i >= 2)
-        sample = signal_sample();
-    else
-        sample = 0x123;
-    /* the results are stored inverted */
-    return ~sample & 0xfffu;
-}
-
 static void fresh(void)
 {
     fake_reset();
     cedar_phy_reset(&phy);
     fake_set_i2c(0x62, 7, 0x80);
-    memset(&det, 0, sizeof(det));
-    fake_set_read_hook(detector);
+    radio_model_install();
 }
 
 /* A flat detector that reads "power" in 1/16 dBm everywhere. */
@@ -160,12 +69,7 @@ static void flat(int power16)
 static void radio(int knee16)
 {
     fresh();
-    det.top16 = 16 * 21 + 4 * 43;      /* 21 dBm at attenuation 43 */
-    det.knee16 = knee16;
-    det.opt[0] = 9;
-    det.opt[1] = 5;
-    det.opt[2] = 2;
-    det.offset = 288;
+    radio_model_typical(knee16);
     phy.pwdet_offset = 288;
     fake_set_i2c(0x6b, 1, 9);
     fake_set_i2c(0x6b, 2, 2 << 4 | 5);
@@ -180,11 +84,17 @@ static void radio(int knee16)
 static int radio_quarter_dbm(int att)
 {
     uint32_t saved = fake_reg(REG_TONE1);
+    uint16_t saved_bb = det.pbus[1][2];
     int p;
+
+    /* with the transmit chain at the gain in use, not as the end of a
+     * calibration leaves the bus */
+    det.pbus[1][2] = phy.cur_bb_gain;
 
     fake_set_reg(REG_TONE1, (uint32_t)(uint8_t)(0 - att) << 10 | 1u << 18);
     p = radio_power16();
     fake_set_reg(REG_TONE1, saved);
+    det.pbus[1][2] = saved_bb;
     return (p + 2) >> 2;
 }
 
@@ -222,6 +132,7 @@ static void test_conversion(void)
 
     fresh();
     fake_set_read_hook(NULL);
+    fake_set_write_hook(NULL);
     for (unsigned i = 0; i < 8; i++)
         fake_set_reg(REG_SD0 + 4 * i, ~(uint32_t)d[i]);
     fake_set_reg(REG_PD, 0x00f00002);
@@ -255,8 +166,8 @@ static void test_conversion(void)
     det.busy = 3;
     (void)cedar_rom76_get_fm_sar_dout(&sig, &ref);
     CHECK_EQ(fake_count(), 2 + 2 + 1 + 4 + 8);
-    CHECK_EQ(sig, 2 * REF_SAMPLE);
-    CHECK_EQ(ref, 2 * REF_SAMPLE);
+    CHECK_EQ(sig, 2 * RM_REF_SAMPLE);
+    CHECK_EQ(ref, 2 * RM_REF_SAMPLE);
 }
 
 static void test_tone_power(void)
@@ -501,7 +412,7 @@ static void test_cap_tune(void)
 
     /* already done: nothing at all */
     fake_reset();
-    fake_set_read_hook(detector);
+    radio_model_reinstall();
     cedar_tx_cap_tune(&phy);
     CHECK_EQ(fake_count(), 0);
 
@@ -578,6 +489,7 @@ static void test_supply(void)
     /* the mean of all eight, rounded */
     fresh();
     fake_set_read_hook(NULL);
+    fake_set_write_hook(NULL);
     for (unsigned i = 0; i < 8; i++)
         fake_set_reg(REG_SD0 + 4 * i, ~(3000u + i));
     CHECK_EQ(cedar_rom102_phy_get_vdd33(), (8 * 3000 + 28 + 4) >> 3);
@@ -870,8 +782,8 @@ static void test_in_sequence(void)
     CHECK_EQ(count_hook(18), 0);
     CHECK_EQ(count_hook(22), 0);
     CHECK_EQ(count_hook(20), 0);
-    CHECK_EQ(count_hook(19), 1);
-    CHECK_EQ(count_hook(14), 1);
+    CHECK_EQ(count_hook(19), 0);
+    CHECK_EQ(count_hook(14), 0);
     CHECK_EQ(phy.cal.done_flags & (1u << 18 | 1u << 20 | 1u << 22),
              1u << 18 | 1u << 20 | 1u << 22);
     CHECK_EQ(phy.cal.tx_cap[0], 9);
@@ -897,9 +809,11 @@ static void test_in_sequence(void)
                 temp = i;
             if (!bko && c->op == OP_WRITE && c->a[0] == REG_BKO)
                 bko = i;
-            if (c->op == OP_HOOK && c->a[0] == 19)
+            /* the DC comparators, and the I/Q correction register as
+             * the ROM writes it */
+            if (!tx_dc && c->op == OP_WRITE && c->a[0] == 0x3ff4e04cu)
                 tx_dc = i;
-            if (c->op == OP_HOOK && c->a[0] == 14)
+            if (!tx_iq && c->op == OP_WRITE && c->a[0] == 0x600050dcu)
                 tx_iq = i;
         }
         CHECK_EQ(tx_dc < cap, 1);
@@ -911,7 +825,7 @@ static void test_in_sequence(void)
     /* with stored results none of the three touches anything: the
      * analogue gain pair is taken over */
     fake_reset();
-    fake_set_read_hook(detector);
+    radio_model_reinstall();
     phy.cur_pa_code = 0x5f;
     phy.cal.cal_pa_code = 0x69;
     cedar_init_bb_half(&phy);
