@@ -3,9 +3,9 @@
  *
  * The firmware keeps the original library for the calibrations a
  * build leaves to it and for everything not replaced yet, and is
- * linked with --wrap=NAME for
- * each of the functions below (the list is in cedar_wrap_list.h).  A
- * call to NAME then arrives at __wrap_NAME here.  That includes calls
+ * linked with --wrap=NAME for each of the functions below (the list
+ * is in cedar_wrap_list.h).  A call to NAME then arrives at
+ * __wrap_NAME here.  That includes calls
  * the original library makes to these functions itself, but only
  * those that cross from one of its object files to another: the
  * linker redirects undefined references and nothing else, so a call
