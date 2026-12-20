@@ -572,8 +572,10 @@ static uint32_t pack_gains(const int8_t dg[4])
  * accumulated attenuation correction.  The analogue gain is picked for
  * the lowest level plus a margin; whatever it does not provide is
  * left to the digital gains, clamped to their range.
+ *
+ * spec/tx_power.md section 7.
  */
-static void apply_gain_table(struct cedar_phy *phy)
+void cedar_tx_apply_gain_table(struct cedar_phy *phy)
 {
     int base = phy->cal.track_power - phy->cal.track_atten;
     int16_t request = (int16_t)(base + phy->slot_gain[LOWEST_LEVEL]
@@ -672,7 +674,7 @@ int cedar_tx_digital_gain(struct cedar_phy *phy, int8_t channel)
         apply_limits(phy, channel, t, g);
 
     cedar_tx_slot_select_normal(phy);
-    apply_gain_table(phy);
+    cedar_tx_apply_gain_table(phy);
     return 0;
 }
 

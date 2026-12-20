@@ -6,8 +6,8 @@
  *  - registers: ESP-IDF's protected read, plain volatile stores;
  *  - the internal I2C bus and four helper routines: the mask ROM,
  *    through its table of PHY function pointers;
- *  - critical sections, the crystal frequency and logging: the
- *    firmware's PHY support code.
+ *  - critical sections, the crystal frequency, logging and the SAR
+ *    ADC's power: the firmware's PHY support code.
  *
  * In a build that keeps the original PHY library beside this code, the
  * low-level I2C entries of the ROM table have been replaced by the
@@ -23,7 +23,10 @@
  * spec/hybrid_link.md "Hardware layer on the target".
  * Written from the specifications in spec/.
  */
+#include <stdarg.h>
+#include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include "cedar_hal.h"
 
 /* ------------------------------------------------------------------ */
@@ -43,6 +46,10 @@ int phy_printf(const char *format, ...);
  * crystal frequency in MHz; the spec has it declared as int, which
  * has the same size and calling convention on this target. */
 int rtc_get_xtal(void);
+/* SAR ADC power for the TX power detector.  ESP-IDF's esp_phy
+ * component supplies it and counts references, because the
+ * application's ADC driver shares the same power control. */
+void set_xpd_sar(bool en);
 
 /* The ROM function table: 106 function pointers, indexed by entry
  * number (spec/rom_table.md).  ROM code cannot be patched, so its PHY
@@ -194,4 +201,24 @@ void cedar_hal_log(const char *msg)
     /* The format is exactly "%s": the message is data, never a
      * format string. */
     (void)phy_printf("%s", msg);
+}
+
+void cedar_hal_printf(const char *fmt, ...)
+{
+    /* phy_printf has no va_list form, so the line is formatted here
+     * and handed over as data.  The firmware's own buffer is 80
+     * bytes; a diagnostic line may be longer than that and is then
+     * cut there. */
+    char line[160];
+    va_list args;
+
+    va_start(args, fmt);
+    (void)vsnprintf(line, sizeof(line), fmt, args);
+    va_end(args);
+    (void)phy_printf("%s", line);
+}
+
+void cedar_hal_set_xpd_sar(bool on)
+{
+    set_xpd_sar(on);
 }

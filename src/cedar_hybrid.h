@@ -67,6 +67,16 @@ struct cedar_orig_map {
     uint8_t *last_noise_meas;     /* 0x3ffb004c, int16_t */
     uint8_t *alt_noise_mapping;   /* 0x3ffb004e, uint8_t */
     uint8_t *version_str;         /* 0x3ffb0228, 40 bytes */
+
+    uint8_t *synth_track_enabled; /* 0x3ffb0030, uint8_t */
+    uint8_t *pwdet_offset;        /* 0x3ffb0252, uint16_t */
+    uint8_t *pwdet_armed;         /* 0x3ffb0256, uint8_t */
+    uint8_t *track_last_step;     /* 0x3ffb0258, int8_t */
+    uint8_t *track_last_step_err; /* 0x3ffb025a, int16_t */
+    uint8_t *track_err;           /* 0x3ffb025c, int16_t */
+    uint8_t *track_passes;        /* 0x3ffb025f, uint8_t */
+    uint8_t *track_meas_power;    /* 0x3ffb0260, int16_t */
+    uint8_t *ref_temp_code;       /* 0x3ffb02a1, uint8_t */
 };
 
 /* Copy every item of spec/state.md from the original into phy. */
@@ -83,5 +93,10 @@ void cedar_hybrid_export(const struct cedar_phy *phy,
  * spec/runtime.md modify, on the same terms. */
 void cedar_hybrid_export_runtime(const struct cedar_phy *phy,
                                  const struct cedar_orig_map *map);
+
+/* Write back the items the background tracking of spec/tx_tracking.md
+ * modifies, on the same terms. */
+void cedar_hybrid_export_tracking(const struct cedar_phy *phy,
+                                  const struct cedar_orig_map *map);
 
 #endif /* CEDAR_HYBRID_H */

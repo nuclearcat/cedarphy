@@ -153,6 +153,13 @@ struct cedar_cal {
     int16_t  noise_est;                     /* smoothed noise estimate
                                                of the periodic noise
                                                check, 0.25 dBm */
+    int16_t  track_acc;                     /* power tracking: the loop
+                                               filter's accumulator,
+                                               1/16 dB */
+    int8_t   track_power2;                  /* power tracking: a second
+                                               total of the same steps
+                                               as track_power; who reads
+                                               it is not known */
 };
 
 /* The frequency memory holds a calibrated record for every channel;
@@ -265,6 +272,31 @@ struct cedar_phy {
                                                here sets it */
     char     version_str[CEDAR_VERSION_STR_LEN]; /* built by
                                                cedar_get_phy_version_str() */
+
+    /* Background TX power tracking (spec/tx_tracking.md).  Measured
+     * power and errors are in 1/16 dB. */
+    uint8_t  synth_track_enabled;           /* the VCO capacitor may
+                                               follow temperature;
+                                               initially 1 */
+    uint16_t pwdet_offset;                  /* turns the detector's
+                                               ratio into absolute
+                                               power; set at init */
+    uint8_t  pwdet_armed;                   /* 1: a single detector
+                                               measurement was requested
+                                               (raw byte) */
+    int8_t   track_last_step;               /* last correction step
+                                               applied, 0.25 dB */
+    int16_t  track_last_step_err;           /* the error when it was
+                                               applied */
+    int16_t  track_err;                     /* error of the latest
+                                               measurement */
+    uint8_t  track_passes;                  /* measurements taken, up
+                                               to 20 */
+    int16_t  track_meas_power;              /* latest measured power,
+                                               1/16 dBm; 0 when no
+                                               sample was usable */
+    uint8_t  ref_temp_code;                 /* temperature sensor code
+                                               at init */
 };
 
 /*
@@ -356,6 +388,10 @@ void cedar_rom13_write_gain_mem(uint32_t word_a, uint32_t word_b,
                                 uint8_t addr);
 uint8_t cedar_rom67_txbbgain_to_index(uint16_t bb_gain);
 
+/* Split the slot gains into analogue and digital gain and write both
+ * (spec/tx_power.md section 7). */
+void cedar_tx_apply_gain_table(struct cedar_phy *phy);
+
 /* Per-channel rewrite of the top RX gain entries (spec/rx_gain.md). */
 void cedar_rx_gain_rewrite_top(struct cedar_phy *phy);
 
@@ -400,5 +436,33 @@ int8_t cedar_phy_get_most_tpw(struct cedar_phy *phy);
 /* Receiver sensitivity: ignore signals weaker than this many dBm; 0
  * restores normal sensitivity (section 10). */
 void cedar_set_rx_sense(struct cedar_phy *phy, int dbm);
+
+/*
+ * Background TX power tracking (spec/tx_tracking.md).
+ */
+
+/* One step of closed-loop TX power tracking and of VCO capacitor
+ * tracking (tx_pwctrl_background).  apply: non-zero lets the loop
+ * change the gains; print: non-zero adds a diagnostic line.  Only the
+ * low eight bits of each count. */
+void cedar_tx_pwctrl_background(struct cedar_phy *phy, int apply, int print);
+/* Its parts: request one detector measurement, prepare the ADC for
+ * the detector, read the temperature sensor, the expected gain change
+ * between two temperature codes, one step of capacitor tracking
+ * (sections 3, 4, 6, 7, 8). */
+void cedar_pwdet_arm(struct cedar_phy *phy);
+void cedar_pwdet_adc_setup(void);
+uint8_t cedar_temp_read(void);
+int16_t cedar_temp_gain_step(uint8_t ref_code, uint8_t code);
+void cedar_synth_cap_track(struct cedar_phy *phy);
+/* ROM-table entries 75, 93, 103 and 104 (section 9): the detector's
+ * raw conversions, a logarithm in 48 units per factor of two, the
+ * detector reading as a power in 1/16 dB plus an offset, and the loop
+ * filter. */
+void cedar_rom75_read_sar_dout(uint16_t *out);
+int16_t cedar_rom93_linear_to_db(int32_t x, uint8_t frac_bits);
+int16_t cedar_rom103_get_sar_dout(uint16_t offset);
+int8_t cedar_rom104_get_pwctrl_correct(int16_t err, int16_t *acc,
+                                       uint8_t shift, uint8_t step);
 
 #endif /* CEDAR_PHY_H */

@@ -42,8 +42,10 @@
 #define CAL_TX_ATTEN        96   /* i8[4][6] */
 #define CAL_RX_GAIN_MAX     176  /* u8 */
 #define CAL_NOISE_EST       178  /* i16 */
+#define CAL_TRACK_ACC       180  /* i16 */
 #define CAL_TRACK_ATTEN     182  /* i16 */
 #define CAL_TRACK_POWER     184  /* i8 */
+#define CAL_TRACK_POWER2    185  /* i8 */
 #define CAL_ANALOG_GAIN     188  /* u16[2]: PA code, baseband gain */
 
 /* Offsets in the board parameter block (94 bytes): the original's
@@ -126,6 +128,8 @@ static void import_cal(struct cedar_cal *cal, const uint8_t *blk)
     cal->noise_est = s16(blk + CAL_NOISE_EST);
     cal->track_atten = s16(blk + CAL_TRACK_ATTEN);
     cal->track_power = s8(blk[CAL_TRACK_POWER]);
+    cal->track_acc = s16(blk + CAL_TRACK_ACC);
+    cal->track_power2 = s8(blk[CAL_TRACK_POWER2]);
     cal->cal_pa_code = get16(blk + CAL_ANALOG_GAIN);
     cal->cal_bb_gain = get16(blk + CAL_ANALOG_GAIN + 2);
 }
@@ -276,8 +280,33 @@ static void import_runtime_vars(struct cedar_phy *phy,
         memcpy(phy->version_str, map->version_str, CEDAR_VERSION_STR_LEN);
 }
 
-/* Copy every item of spec/state.md and spec/runtime.md from the
- * original into phy.  An item whose pointer in the map is null is
+/* Single variables of the background tracking (spec/tx_tracking.md,
+ * "State"). */
+static void import_tracking_vars(struct cedar_phy *phy,
+                                 const struct cedar_orig_map *map)
+{
+    if (map->synth_track_enabled)
+        phy->synth_track_enabled = *map->synth_track_enabled;
+    if (map->pwdet_offset)
+        phy->pwdet_offset = get16(map->pwdet_offset);
+    if (map->pwdet_armed)
+        phy->pwdet_armed = *map->pwdet_armed;               /* raw byte */
+    if (map->track_last_step)
+        phy->track_last_step = s8(*map->track_last_step);
+    if (map->track_last_step_err)
+        phy->track_last_step_err = s16(map->track_last_step_err);
+    if (map->track_err)
+        phy->track_err = s16(map->track_err);
+    if (map->track_passes)
+        phy->track_passes = *map->track_passes;
+    if (map->track_meas_power)
+        phy->track_meas_power = s16(map->track_meas_power);
+    if (map->ref_temp_code)
+        phy->ref_temp_code = *map->ref_temp_code;
+}
+
+/* Copy every item of spec/state.md, spec/runtime.md and
+ * spec/tx_tracking.md from the original into phy.  An item whose pointer in the map is null is
  * left as it is. */
 void cedar_hybrid_import(struct cedar_phy *phy,
                          const struct cedar_orig_map *map)
@@ -290,13 +319,20 @@ void cedar_hybrid_import(struct cedar_phy *phy,
     import_tx_vars(phy, map);
     import_chan_vars(phy, map);
     import_runtime_vars(phy, map);
+    import_tracking_vars(phy, map);
 }
 
 /*
  * Copy-back.  Only items some entry point can write are exported,
- * in two groups: what the channel-change path writes
- * (cedar_hybrid_export) and what only the run-time entry points write
- * (cedar_hybrid_export_runtime).  The groups are separate because the
+ * in three groups: what the channel-change path writes
+ * (cedar_hybrid_export), what only the run-time entry points write
+ * (cedar_hybrid_export_runtime) and what the background tracking
+ * writes (cedar_hybrid_export_tracking).  The tracking has its own
+ * group because it runs often and from the MAC's TX path, and its
+ * loop state (the correction, the filter, the pass counter) is also
+ * reset by the original's init and calibration code: no other entry
+ * point should write that state back, and the tracking should write
+ * back nothing else.  The groups are separate because the
  * second holds flags that the original's Bluetooth-side entry points
  * set, possibly from an interrupt; a channel change that wrote them
  * back could undo such a change for no benefit.  Each is held in the state exactly as imported until an
@@ -394,6 +430,38 @@ void cedar_hybrid_export_runtime(const struct cedar_phy *phy,
         put16(map->last_noise_meas, (uint16_t)phy->last_noise_meas);
     if (map->version_str)
         memcpy(map->version_str, phy->version_str, CEDAR_VERSION_STR_LEN);
+}
+
+/* What the background tracking writes (spec/tx_tracking.md): in the
+ * saved calibration block the filter's accumulator, the correction
+ * and its second total; the loop's single variables; and the
+ * skip-one-sample flag, which it clears (the channel change sets it,
+ * so that flag is in both groups).  The enable flag, the detector
+ * offset and the reference temperature are only read. */
+void cedar_hybrid_export_tracking(const struct cedar_phy *phy,
+                                  const struct cedar_orig_map *map)
+{
+    if (map->cal_block) {
+        put16(map->cal_block + CAL_TRACK_ACC,
+              (uint16_t)phy->cal.track_acc);
+        map->cal_block[CAL_TRACK_POWER] = (uint8_t)phy->cal.track_power;
+        map->cal_block[CAL_TRACK_POWER2] = (uint8_t)phy->cal.track_power2;
+    }
+    if (map->skip_power_detect)
+        *map->skip_power_detect = phy->skip_power_detect_once;
+    if (map->pwdet_armed)
+        *map->pwdet_armed = phy->pwdet_armed;
+    if (map->track_last_step)
+        *map->track_last_step = (uint8_t)phy->track_last_step;
+    if (map->track_last_step_err)
+        put16(map->track_last_step_err,
+              (uint16_t)phy->track_last_step_err);
+    if (map->track_err)
+        put16(map->track_err, (uint16_t)phy->track_err);
+    if (map->track_passes)
+        *map->track_passes = phy->track_passes;
+    if (map->track_meas_power)
+        put16(map->track_meas_power, (uint16_t)phy->track_meas_power);
 }
 
 /* Write back every item the channel-change path can modify. */
