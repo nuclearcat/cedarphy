@@ -461,6 +461,9 @@ void fake_set_compare_result(int n)
     compare_result = n;
 }
 
+/* A test that links the target's own hooks leaves these out. */
+#ifndef FAKE_NO_HOOKS
+
 static void hook_self_gated(struct cedar_phy *phy, unsigned bit, uint32_t arg)
 {
     bool ran = !(phy->cal.done_flags & (1u << bit));
@@ -548,3 +551,5 @@ void cedar_hook_cal_export(struct cedar_phy *phy, uint8_t *cal_data)
     (void)cal_data;
     record(OP_HOOK, FAKE_HOOK_EXPORT, 0, 0, 0, 0, 0);
 }
+
+#endif /* FAKE_NO_HOOKS */
