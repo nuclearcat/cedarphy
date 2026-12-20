@@ -7,7 +7,7 @@ O       ?= .out
 STRICT  := -std=c11 -Wall -Wextra -Werror -pedantic
 SAN     := -fsanitize=undefined,address -fno-sanitize-recover=all -g
 SRC     := $(wildcard ../src/*.c)
-TESTSRC := fake_hal.c test_channel.c
+TESTS   := test_channel test_runtime
 
 TARGET  := $(wildcard ../target/esp32/*.c)
 
@@ -25,8 +25,11 @@ strict:
 
 test:
 	@mkdir -p $(O)
-	$(CC) $(STRICT) $(SAN) -I../src $(SRC) $(TESTSRC) -o $(O)/test_channel
-	$(O)/test_channel
+	@for t in $(TESTS); do \
+		$(CC) $(STRICT) $(SAN) -I../src $(SRC) fake_hal.c $$t.c \
+			-o $(O)/$$t || exit 1; \
+		$(O)/$$t || exit 1; \
+	done
 
 # The ESP32 target layer cannot be built here; check that it at least
 # parses cleanly with the host compiler.

@@ -25,6 +25,7 @@
 #define REG_FSW 0x3ff4e0c4u
 #define REG_MRD 0x3ff4e0c0u
 #define REG_MWR 0x3ff4e148u
+#define REG_TIMER 0x60033c00u
 
 static struct fake_call calls[MAX_CALLS];
 static size_t n_calls;
@@ -36,6 +37,7 @@ static int xtal_mhz = 40;
 static unsigned crit_depth;
 static unsigned fsw_done_after;
 static unsigned fsw_reads_since_start;
+static uint32_t timer_now, timer_step;
 
 static void record(enum fake_op op, uint32_t a0, uint32_t a1, uint32_t a2,
                    uint32_t a3, uint32_t a4, uint32_t a5)
@@ -64,6 +66,8 @@ void fake_reset(void)
     crit_depth = 0;
     fsw_done_after = 0;
     fsw_reads_since_start = 0;
+    timer_now = 0;
+    timer_step = 0;
 }
 
 size_t fake_count(void)
@@ -139,6 +143,12 @@ void fake_set_xtal(int mhz)
     xtal_mhz = mhz;
 }
 
+void fake_set_timer(uint32_t start, uint32_t step)
+{
+    timer_now = start;
+    timer_step = step;
+}
+
 void fake_set_fsw_done_after(unsigned n_reads)
 {
     fsw_done_after = n_reads;
@@ -150,6 +160,11 @@ static uint32_t model_read(uint32_t addr)
 
     if (addr == REG_MRD)
         return freq_mem[fake_reg(REG_FSW) & 0xffu];
+    if (addr == REG_TIMER) {
+        v = timer_now;
+        timer_now += timer_step;
+        return v;
+    }
     if (addr == REG_FSW && (v & (1u << 8))) {
         fsw_reads_since_start++;
         if (fsw_reads_since_start >= fsw_done_after)
