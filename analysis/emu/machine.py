@@ -15,6 +15,10 @@ Optional model features, all off by default (MODEL_OPTIONS below; the
 reasons are in spec/init_overview.md section 7). They are needed to run
 the initialisation entry points and change the traces of everything
 else, so comparisons that were made without them stay as they were.
+Four of them (dcc, det, pbus, est or estloop; CAL_MODEL) give the
+comparators, the detector, the bus read-back and the estimator of the
+TX and RX calibrations something to measure: Peripherals,
+"Calibration models".
 
 Registers nobody set (xtensa.py, "Register windows"): the functions
 hooked here run in Python, so what the real ones leave in the
@@ -66,7 +70,16 @@ MODEL_OPTIONS = {
     "burst": ("i2c_burst", True),        # hooked accessors, but direct command-word writes land
     "zero": ("defaults", "zero"),        # never-written registers read 0, not seed values
     "volatile": ("volatile_i2c", True),  # four measurement results read differently every time
+    "dcc": ("dc_comparator", True),      # TX DC comparators with a hidden flip point per word
+    "det": ("detector", True),           # detector samples follow tone, capacitors and TX I/Q correction
+    "pbus": ("pbus_readback", True),     # parallel bus read-back registers show the forced words
+    "est": ("estimator", "vary"),        # baseband estimator results differ at every read
+    "estloop": ("estimator", "loop"),    # ... and follow the forced DC words and the RX I/Q correction
 }
+# The options that stand in for the analogue side of the calibrations
+# (Peripherals, "Calibration models"); CAL_MODEL is all of them with
+# the closed-loop estimator.
+CAL_MODEL = "dcc,det,pbus,estloop"
 # Internal I2C registers that hold results of the analogue blocks and
 # are never written: the synthesiser's capacitor code, its second
 # result and its "search finished" bit, and the RC measurement result
@@ -74,6 +87,50 @@ MODEL_OPTIONS = {
 # them gives the next value of a seed-derived sequence.
 VOLATILE_I2C = ((0x62, 1, 5), (0x62, 1, 6), (0x62, 1, 7), (0x6A, 2, 5))
 INIT_MODEL = "forced,fold,i2c"           # what the initialisation entry points need
+
+# Registers of the calibration models (labels of spec/cal_tx_dc_iq.md 0,
+# spec/cal_rx.md 0, spec/cal_tx_power.md 0, spec/init_defaults.md 3).
+PF = 0x3FF46094                          # parallel bus force: [5:2] bus, [14:6] value, [16:15] word, bit 1 strobe
+DCC = 0x3FF4E04C                         # TX DC comparators: bit 31 for bus 2, bit 30 for bus 3
+TONE1, IQC = 0x3FF460B8, 0x3FF450DC      # test tone generator; TX and RX I/Q correction
+SD0 = 0x3FF4E080                         # eight detector samples, stored inverted, 12 bits each
+EST, ESTI, ESTQ, ESTP = 0x3FF4607C, 0x3FF460DC, 0x3FF460E0, 0x3FF460E4
+IQ_WORDS = (0x3FF46080, 0x3FF46084, 0x3FF46088, 0x3FF4608C)   # correlation words of the estimator
+# read-back register -> ((bus, word), shift) of each 9-bit word in it (spec/init_defaults.md 3.5)
+PBUS_READBACK = {
+    0x3FF460A8: (((0, 1), 9), ((1, 1), 0)),
+    0x3FF460AC: (((1, 2), 18), ((2, 1), 9), ((2, 2), 0)),
+    0x3FF460B0: (((3, 1), 18), ((3, 2), 9), ((4, 1), 0)),
+    0x3FF460B4: (((5, 1), 0),),
+}
+DET_OFFSET = 0x138                       # detector offset the library uses by default, 1/16 dB (spec/cal_data.md 3)
+
+
+def _signed(v, bits):
+    v &= (1 << bits) - 1
+    return v - (1 << bits) if v >> (bits - 1) else v
+
+
+class Sequence:
+    """Seed-derived numbers for one model: the n-th draw is the same on
+    every machine with the same seed, whatever the other models did."""
+
+    def __init__(self, seed, name):
+        self.key, self.n = f"{seed}:{name}", 0
+
+    def bits(self, k=32):
+        self.n += 1
+        h = hashlib.sha256(f"{self.key}:{self.n}".encode()).digest()
+        return int.from_bytes(h[:8], "little") & ((1 << k) - 1)
+
+    def randint(self, lo, hi):
+        return lo + self.bits(48) % (hi - lo + 1)
+
+    def choice(self, items):
+        return items[self.bits(32) % len(items)]
+
+    def chance(self, p):
+        return self.bits(32) < p * (1 << 32)
 
 
 # What the functions behind the hooks leave in the registers of their
@@ -243,15 +300,73 @@ class Peripherals:
         that capacitor codes differ from frequency to frequency and
         waits end after different numbers of rounds.
 
+    Calibration models. The stock model answers a comparator, the
+    detector, the estimator and the bus read-back with constants, so
+    every search of a calibration walks one fixed path. These options
+    give them an analogue side that is simple, deterministic per seed
+    and the same on every machine (a hidden value is derived from the
+    seed and what it belongs to; noise is the n-th number of a
+    seed-derived sequence per model, Sequence). They model what the
+    specifications' meaning notes guess, far enough to make searches
+    converge, miss and take their other branches; they are not a
+    radio. The forced parallel bus words are always tracked (self.pbus,
+    from the stores to the force register) for them.
+
+    dc_comparator: bits 31 and 30 of the TX DC comparator register
+        (spec/cal_tx_dc_iq.md 0 and 2) say whether the DC word of bus 2
+        and of bus 3 that was forced last (word index of the last
+        force on bus 2) is above a hidden flip point. There is one
+        flip point per bus, word index and baseband gain word; some
+        lie outside 0..511, so that a search runs into either end. On
+        one seed in four an answer is wrong one time in ten, each bit
+        and each read on its own, so that the reads of one comparison
+        can differ.
+    detector: the eight detector samples (spec/cal_tx_power.md 1.5)
+        follow the test tone: its attenuation, the three TX capacitor
+        codes (a hidden best setting), a hidden saturation level, and
+        noise; with the supply measurement selected they give a hidden
+        supply reading. With the special test signals of the TX I/Q
+        measurement (spec/cal_tx_dc_iq.md 5) the signal also follows
+        the two TX correction fields against a hidden gain and phase
+        error, as the meaning notes of that section read the signals,
+        so that the correction search converges on the hidden pair.
+    pbus_readback: the four read-back registers of the parallel bus
+        (spec/init_defaults.md 3.5) show the words that were forced.
+    estimator: "vary" or "loop" (spec/cal_rx.md 0 and 2). "vary": the
+        three result registers of the baseband estimator and the four
+        correlation words give new values at every read, drawn from
+        mixtures that sit around the thresholds of the RX
+        calibrations. "loop": the two means are a linear function of
+        the forced RX DC words (RF and baseband stage, hidden true
+        values per RF gain setting and channel and per stage count,
+        a hidden loop gain, noise), the power has a hidden floor and
+        spread, and the correlation words follow the RX correction
+        fields against a hidden mismatch, so that the searches of the
+        RX calibrations converge or fail by seed. "loop" is meant to
+        be used with pbus_readback.
+
     The gain memory is recorded (never read back by the code under
     test): gain_mem[address] is the 64-bit entry, updated per byte lane
     on a store to MC with the strobe (bit 16) set.
     """
 
     def __init__(self, seed, forced_bits=False, fold_aliases=False, i2c_master=False, i2c_burst=False,
-                 defaults="seed", volatile_i2c=False):
+                 defaults="seed", volatile_i2c=False, dc_comparator=False, detector=False,
+                 pbus_readback=False, estimator=None):
         if defaults not in ("seed", "zero"):
             raise ValueError("defaults must be 'seed' or 'zero'")
+        if estimator not in (None, "vary", "loop"):
+            raise ValueError("estimator must be 'vary' or 'loop'")
+        self.dc_comparator, self.detector = dc_comparator, detector
+        self.pbus_readback, self.estimator = pbus_readback, estimator
+        self.models = dc_comparator or detector or pbus_readback or bool(estimator)
+        self.pbus = {}        # (bus, word) -> value last forced
+        self.dc_word = 1      # word index of the last force on bus 2
+        self.dc_flip = {}     # (bus, word, baseband gain word) -> hidden flip point
+        self.dc_noise = self.dc_seq = None    # chance of a wrong comparator answer, made at the first use
+        self.hidden = {}      # hidden values of the estimator model
+        self.det = self.est = None            # hidden parameters, made at the first use
+        self.est_pair, self.est_mean, self.iq_words = None, [0, 0], None
         self.seed = seed
         self.fold_aliases = fold_aliases
         self.i2c_master = i2c_master
@@ -345,6 +460,8 @@ class Peripherals:
                 v = (v | 0x80000000) if v & 0x100 else (v & 0x7FFFFFFF)
             elif self.i2c_master and addr in I2C_MASTERS:
                 v &= ~(1 << 25)            # a command completes at once
+            elif self.models:
+                v = self._model_read(addr, v)
         if addr in self.fixed:
             m, val = self.fixed[addr]
             v = (v & ~m) | (val & m)
@@ -357,6 +474,11 @@ class Peripherals:
             self.record("W%d" % size, addr, v)
         else:
             self.record("W", addr, v)
+        if addr == PF and v & 2:
+            bus, word = v >> 2 & 0xF, v >> 15 & 3
+            self.pbus[bus, word] = v >> 6 & 0x1FF
+            if bus == 2:
+                self.dc_word = word
         if addr == FSW:
             old = self.regs.get(FSW, 0)
             if (v & 0x200) and not (old & 0x200):
@@ -376,6 +498,170 @@ class Peripherals:
             elif self.i2c_master:
                 v = (v & 0xFF00FFFF) | (self._i2c_value(key) << 16)
         self.regs[addr] = v
+
+    # calibration models (class docstring)
+    def _peek(self, addr):
+        v = self.regs.get(addr)
+        return self._default("reg", addr) if v is None else v
+
+    def _model_read(self, addr, v):
+        """What a modelled register reads where the plain model reads v."""
+        if addr == DCC and self.dc_comparator:
+            if self.dc_noise is None:
+                self.dc_noise = Sequence(self.seed, "dcc:parameters").choice((0, 0, 0, 0.1))
+                self.dc_seq = Sequence(self.seed, "dcc")
+            high = [self._dc_high(2), self._dc_high(3)]
+            if self.dc_noise:
+                high = [h ^ self.dc_seq.chance(self.dc_noise) for h in high]
+            return (v & 0x3FFFFFFF) | high[0] << 31 | high[1] << 30
+        if addr in PBUS_READBACK and self.pbus_readback:
+            for key, shift in PBUS_READBACK[addr]:
+                if key in self.pbus:
+                    v = (v & ~(0x1FF << shift)) | self.pbus[key] << shift
+            return v
+        if SD0 <= addr < SD0 + 32 and self.detector:
+            return self._detector_sample((addr - SD0) // 4)
+        if self.estimator and addr in (ESTI, ESTQ, ESTP):
+            return self._estimate(addr)
+        if self.estimator and addr in IQ_WORDS:
+            return self._iq_word(IQ_WORDS.index(addr))
+        return v
+
+    def _dc_high(self, bus):
+        """1 when the DC word of this bus that is being searched is
+        above its hidden flip point."""
+        key = (bus, self.dc_word, self.pbus.get((1, 2), 0))
+        if key not in self.dc_flip:
+            s = Sequence(self.seed, f"dcc:{key}")
+            self.dc_flip[key] = s.choice((s.randint(0, 511), s.randint(0, 511), s.randint(0, 511), s.randint(0, 511),
+                                          s.randint(0, 511), s.randint(200, 300), s.randint(200, 300),
+                                          s.randint(200, 300), -3, 600, 0, 511, 2, 509))
+        return int(self.pbus.get((bus, self.dc_word), 0) > self.dc_flip[key])
+
+    def _detector_sample(self, i):
+        """Sample i of a detector conversion: 2 and 3 carry the signal,
+        4 and 5 the reference, 6 and 7 the offset; 0 and 1 are not
+        used by the code. Powers in 1/16 dB, attenuation in 0.25 dB."""
+        if self.det is None:
+            s = Sequence(self.seed, "det:parameters")
+            self.det = dict(top=4 * 78 + 4 * 43 + s.choice((s.randint(-80, 80), s.randint(-200, 60), s.randint(-120, 0))),
+                            sat=s.choice((240, 280, 304, 320, 360, 480)), soft=s.choice((0, 1, 1)),
+                            noise=s.choice((0, 0, 1, 2, 4, 10, 40)), cap=(s.randint(0, 15), s.randint(0, 15), s.randint(0, 7)),
+                            vdd=s.choice((3300, 3370, 3378, 3379, 3385, 3450, 2900, 3600)),
+                            gain=s.randint(-20, 20), phase=s.randint(-40, 40), seq=Sequence(self.seed, "det"))
+        P = self.det
+        s = P["seq"]
+        if self.i2c.get((0x6B, 2, 9), 0) & 0x80:       # the supply measurement is selected
+            d = P["vdd"] + s.randint(-P["noise"], P["noise"])
+        else:
+            tone = self._peek(TONE1)
+            att = -(tone >> 10) & 0xFF
+            c1, c2 = self.i2c.get((0x6B, 2, 1), 0), self.i2c.get((0x6B, 2, 2), 0)
+            loss = 5 * (abs((c1 & 15) - P["cap"][0]) + abs((c2 & 15) - P["cap"][1]) + abs((c2 >> 4 & 7) - P["cap"][2]))
+            p = P["top"] - 4 * att - loss
+            knee = P["sat"] - 48
+            if p > knee:
+                p = min(knee + (p - knee) // 3 if P["soft"] else p, P["sat"])
+            p += s.randint(-P["noise"], P["noise"])
+            ratio = 2.0 ** ((p - DET_OFFSET) / 48.0)
+            if tone & 0x00280000 == 0x00280000:        # the test signals of the TX I/Q measurement
+                c = self._peek(IQC)
+                gain, phase = _signed(c, 5) - P["gain"], _signed(c >> 5, 6) - P["phase"]
+                ratio *= max(0.0, {0: 1 + phase / 128.0, 1: 1 - phase / 128.0, 8: 1 + gain / 64.0}.get(tone >> 24 & 15, 1.0))
+            if not tone >> 18 & 1:                     # tone off
+                ratio = 0.001
+            ref = min(1600.0, 7000.0 / ratio)
+            d = (s.bits(12), s.bits(12), 100 + ref * ratio / 2, 100 + ref * ratio / 2,
+                 100 + ref / 2, 100 + ref / 2, 100, 100)[i]
+        return (~max(0, min(4095, int(d))) & 0xFFF) | s.bits(20) << 12
+
+    def _hidden_pair(self, name, key):
+        if (name, key) not in self.hidden:
+            s = Sequence(self.seed, f"{name}:{key}")
+            self.hidden[name, key] = (s.randint(40, 470), s.randint(40, 470))
+        return self.hidden[name, key]
+
+    def _dc_residual(self):
+        """The two means the estimator sees with the RX DC words as
+        they are forced now: each stage's word against its hidden true
+        value, times the gain behind it."""
+        P, w = self.est, self.pbus
+        stages = bin(w.get((1, 2), 0) & 0x3F).count("1")
+        rf = self._hidden_pair("est:rf", (w.get((0, 1), 0) >> 3 & 0xF, self.regs.get(FSW, 0) & 0xFF))
+        bb = self._hidden_pair("est:bb", stages)
+
+        def one(arm, bus):
+            return int(P["gain"] * (w.get((bus, 1), 0x100) - rf[arm]) * (1 << stages)
+                       + (w.get((bus, 2), 0x100) - bb[arm]) * (1 << stages) / 4.0
+                       + P["seq"].randint(-P["noise"], P["noise"]))
+        return one(0, 2), one(1, 3)
+
+    def _est_parameters(self):
+        if self.est is None:
+            s = Sequence(self.seed, "est:parameters")
+            self.est = dict(noise=s.choice((0, 0, 1, 2, 5, 30)), gain=s.choice((0.5, 1.0, 1.0, 1.7, 3.0)),
+                            floor=s.choice((20, 30, 34, 40, 44, 46, 50)), spread=s.choice((0, 2, 6, 15)),
+                            iq_gain=s.randint(-20, 20), iq_phase=s.randint(-40, 40), iq_noise=s.choice((0, 0, 1, 3, 10)),
+                            level=s.choice((0, 1, 2, 3)), seq=Sequence(self.seed, "est"))
+        return self.est
+
+    def _estimate(self, addr):
+        """A result register of the estimator: the sum of I or of Q
+        with six fraction bits, or the power sum (spec/cal_rx.md 2.3
+        divides them by the number of samples)."""
+        P = self._est_parameters()
+        s, loop = P["seq"], self.estimator == "loop"
+        n = (self._peek(EST) >> 2 & 0x7FFF) + 1
+        if addr != ESTP:
+            arm = int(addr == ESTQ)
+            if loop:
+                if arm == 0 or self.est_pair is None:
+                    self.est_pair = self._dc_residual()
+                e = max(-500000, min(500000, self.est_pair[arm]))
+            else:
+                e = s.choice((0, 0, 1, -1, 2, -2, s.randint(-12, 12), s.randint(-12, 12), s.randint(-60, 60),
+                              s.randint(-600, 600), s.randint(-30000, 30000)))
+            self.est_mean[arm] = e
+            raw = e * n + s.randint(0, n - 1) * (1 if e > 0 else -1 if e < 0 else s.choice((-1, 1)))
+            raw = max(-(1 << 25) + 1, min((1 << 25) - 1, raw))
+            return (raw << 6 | s.bits(6)) & M32
+        if n == 0x400:
+            # the level probe of the RX I/Q calibration (spec/cal_rx.md 4.7): too strong, in range, too weak, an edge
+            edges = (0x20000, 0xFFF, 0x1000, 0x20001, -5)
+            kind = s.choice((P["level"],) * 3 + (0, 1, 2)) if loop else s.choice((0, 1, 1, 2))
+            x = (s.randint(0x20001, 0x200000), s.randint(0x1000, 0x20000), s.randint(0, 0xFFF), s.choice(edges))[kind]
+            if not loop and s.chance(0.15):
+                x = s.choice(edges)
+            return (x << 7 | s.bits(7)) & M32
+        if loop:
+            power = P["floor"] + s.randint(-P["spread"], P["spread"])
+        else:
+            power = s.choice((s.randint(10, 34), 35, 36, s.randint(36, 44), 44, 45, 46, 47, 48, s.randint(46, 70), 99, 100))
+        x = int(2 ** ((power * 16 - 8 + s.randint(0, 15)) / 48.0)) >> 3
+        t = (x + self.est_mean[0] ** 2 + self.est_mean[1] ** 2) // 8
+        raw = max(-(1 << 31) + 1, min((1 << 31) - 1, t * n + s.randint(0, n - 1)))
+        if not loop and s.chance(0.03):
+            raw = -s.randint(1, 1 << 30)
+        return raw & M32
+
+    def _iq_word(self, k):
+        """One of the four correlation words; a new set whenever the
+        first is read (ROM entry 85 reads it first, spec/cal_rx.md 4.3)."""
+        P = self._est_parameters()
+        s, loop = P["seq"], self.estimator == "loop"
+        if k == 0 or self.iq_words is None:
+            if not loop and s.chance(0.5):
+                self.iq_words = ([s.bits(32) if s.chance(0.7) else (s.randint(-5, 5) << 12) & M32 for _ in range(4)]
+                                 if s.chance(0.9) else [0] * 4)
+            else:
+                c = self._peek(IQC)
+                noise = P["iq_noise"] if loop else s.choice((0, 1, 4))
+                gain = P["iq_gain"] - _signed(c >> 16, 5) + s.randint(-noise, noise)
+                phase = _signed(c >> 21, 6) - P["iq_phase"] + s.randint(-noise, noise)
+                power = s.randint(600, 1800)
+                self.iq_words = [(x << 12) & M32 for x in (power * (256 + gain), phase * power + s.randint(-3, 3),
+                                                           phase * power, power * (256 - gain))]
+        return self.iq_words[k]
 
     def delay(self, us):
         self.record("D", None, us)
@@ -413,7 +699,8 @@ def format_trace(trace):
 class Machine:
     def __init__(self, target="esp32", seed=0, rom_rev="0", **model):
         """model: the optional features of Peripherals (forced_bits,
-        fold_aliases, i2c_master, i2c_burst, defaults), e.g. from model_options()."""
+        fold_aliases, i2c_master, i2c_burst, defaults, volatile_i2c and
+        the calibration models), e.g. from model_options()."""
         self.target = target
         ref = env.ref_dir(target)
         self.per = Peripherals(seed, **model)

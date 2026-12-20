@@ -22,7 +22,14 @@ the time axis is available: --timing, --elapsed, --clock. Both are
 described in analysis/README.md, step 8.
 
 Options for the register model (--model, see machine.py) default to
-what the case names; the run-time cases use none.
+what the case names; the run-time cases use none. --model-add LIST
+adds options to that; "cal" stands for the models of the analogue
+side of the calibrations (dcc, det, pbus, estloop), without which the
+comparators, the detector and the estimator read constants and every
+search walks one path:
+
+  compare.py --model-add cal --seeds 8 init_badsum
+  compare.py --hybrid --model-add cal --seeds 8 all
 
 Initialisation cases
 --------------------
@@ -46,9 +53,12 @@ variable init writes that the hybrid map does not carry shows up.
   init_none_opts    Wi-Fi-disabled option and "Wi-Fi channels only" set
   init_again        a second call after a complete one (the wake path)
   init_badsum       stored structure with a bad checksum, up to the
-                    first calibration src/ does not have (see "Hooks");
-                    the synthesiser calibration and the RC measurement
-                    come before it and are compared
+                    first calibration src/ does not have (see "Hooks"):
+                    the Bluetooth TX power calibration. Everything
+                    before it is compared with no code of the original
+                    on our side: synthesiser, RC, TX DC, TX capacitors,
+                    supply reference, TX power, TX IQ, Bluetooth TX DC
+                    and TX IQ
   wakeup, wakeup_closed, wakeup_foff
                     phy_wakeup_init after init / after phy_close_rf /
                     with a forced frequency offset
@@ -82,22 +92,44 @@ M3"), and compares that with the original alone:
   compare.py --hybrid --ours synth init_full
   compare.py --hybrid --ours '' init_full
 
-Seven calibrations exist in src/ and as hooks (src/cedar_hooks.h: the
+Eleven calibrations exist in src/ and as hooks (src/cedar_hooks.h: the
 synthesiser calibration, the RC measurement, the comparison and the
 export of phase 8, spec/cal_synth_rc.md 6; the TX capacitor tuning,
 the supply and temperature reference and the TX power calibration,
-spec/cal_tx_power.md 7). --ours LIST says which of synth, rc,
-compare, export, txcap, supply, txpower run in our code: the library
+spec/cal_tx_power.md 7; the TX DC and TX IQ calibrations of Wi-Fi and
+Bluetooth, spec/cal_tx_dc_iq.md 10). --ours LIST says which of synth,
+rc, compare, export, txcap, supply, txpower, txdc, txiq, bttxdc,
+bttxiq run in our code: the library
 is built with the CEDAR_USE_HOOK_... macro of every other one, under
 a name of its own in build/host/. The default is all of them; '' sends
 all to the original, which is the arrangement before they were
 implemented. A
 calibration of ours exchanges no state: what it wrote reaches the
-original with the export of the next hook.
+original with the export of the next hook. The RX DC calibration
+(with the RX IQ calibration inside it) and the Bluetooth TX power
+calibration have no implementation and always run in the original.
+
+With the original's table (the default) our Wi-Fi TX DC calibration
+is the ROM's driver, entry 69, around the ORIGINAL's search: entry 69
+calls the search through table slot 70. Our own search then runs only
+where our code calls it directly (Bluetooth TX DC, the loopback TX IQ
+calibration). The plain initialisation cases and --table ours have
+our search in slot 70.
+
+--table ours is the arrangement of a build without the original
+library, as far as it can be run today: after the original's install
+every replaced slot src/ has a function for is pointed at ours
+(OURS_IN_TABLE; CEDAR_TABLE_LOG=1 lists them and the slots that stay:
+18, 20, 23, 31, 32, 81, 82, 83, 84, 100). The two calibrations still
+behind hooks run in the original and call our entries through the
+table; a slot whose function takes our state (25, 33, 37, 39, 95)
+imports before and exports after when it is entered from there.
+
+  compare.py --hybrid --table ours --seeds 8 all
 
 - the ROM table is installed by the original's routine when our init
   asks for it, and every slot stays the original's (nothing of
-  OURS_IN_TABLE is routed);
+  OURS_IN_TABLE is routed) unless --table ours is given;
 - the original's variables are the second machine's memory. The
   wrapper is played as specified: reset, import, the two bytes
   "initialised" and "keep hardware switching off" set to 1 for init
@@ -123,27 +155,34 @@ How our side of an initialisation case is put together:
    bytes. State goes in through cedar_hybrid_import and comes back
    through cedar_hybrid_export, the run-time and tracking exports and
    cedar_hybrid_export_init.
-2. The HAL functions for kept ROM entries (11, 24, 30, 47, 49, 51, 53,
-   55, 58, 61, 62, 63, 99) run that entry of the ROM in the interpreter of
+2. The HAL functions for kept ROM entries (10, 11, 17, 19, 24, 30, 47,
+   49, 51, 52, 53, 55, 58, 61, 62, 63, 69, 74, 77, 80, 94, 99) run that
+   entry of the ROM in the interpreter of
    the second machine, against the same register model. With the "i2c"
    model option the I2C functions go through ROM entries 38, 40, 41, 42.
-3. The original's install routine is run on the second machine before
-   the call, because the kept ROM entries are reached through the
-   table. Then the slots of OURS_IN_TABLE (37, 39, 43, 46, 48, 56, 57,
-   59) and slots 60 and 76 are pointed at our functions, so that ROM code
-   calling a replaced entry reaches ours: ROM entry 63 calls our 56,
-   60, 57, 59 and the ROM's 58; the I2C accessors end in our 37 and 39;
-   the parallel bus helpers in our 43 and 46. If any code of the
-   original is still entered on our side the case fails and says which
-   entry it was. cedar_hal_rom_table_install() itself only records the
-   table pointer in the state.
+   Entry 69 gets a copy of the TX DC table in the machine's memory,
+   which is copied back afterwards.
+3. Table slots. The original's install routine is run on the second
+   machine before the call, because the kept ROM entries are reached
+   through the table. Then EVERY replaced slot src/ has a function for
+   is pointed at it (OURS_IN_TABLE: 37 of the 47; the other ten have
+   no function yet and nothing on these paths calls them), so that ROM
+   code calling a replaced entry reaches ours: ROM entry 63 calls our
+   56, 60, 57, 59 and the ROM's 58; the I2C accessors end in our 37
+   and 39; the parallel bus helpers in our 43 and 46; ROM entry 69
+   (the Wi-Fi TX DC driver) calls our 48, 54, 68, 70, 46 and the
+   ROM's 47, 52, 49; ROM entry 10 our 15 and 16; ROM entries 77 and 94
+   our 76. This is the table of a build without the original library.
+   If any code of the original is still entered on our side the case
+   fails and says which entry it was. cedar_hal_rom_table_install()
+   itself only records the table pointer in the state.
 4. Run-time cases ("random" state) are left as they were: there the
    replaced entries ROM code reaches are the original's.
 
 Hooks
 -----
 src/cedar_hooks.h declares the calibrations the implementation does not
-have, and four it has as well (without --hybrid those four always run
+have, and eleven it has as well (without --hybrid those always run
 in our code). The harness defines every hook: it records the call (name,
 number of accesses made so far) and returns. The hooks of
 HOOKS_RETURN_AT_ONCE are called by init whatever the flags are and
@@ -153,7 +192,8 @@ stored data in mode none nothing is calibrated. CEDAR_HOOK_LOG=1 prints
 the calls.
 
 A case with a "stop" (init_badsum) is compared up to the first
-calibration without an implementation (FIRST_CAL): the original is
+calibration without an implementation (FIRST_CAL, the Bluetooth TX
+power calibration of step B10): the original is
 stopped when it calls the given address or ROM-table entry,
 ours is abandoned (longjmp out of the entry point) when it calls the
 given hook, and traces, variables, buffers and model state at that
@@ -170,14 +210,15 @@ import hashlib
 import os
 import random
 import re
+import struct
 import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from cedar import env  # noqa: E402
 from emu import buffers, xt  # noqa: E402
-from emu.machine import (CLOCK, INIT_MODEL, MODEL_OPTIONS, Machine, format_trace, model_options,  # noqa: E402
-                         set_clock, set_stale)
+from emu.machine import (CAL_MODEL, CLOCK, INIT_MODEL, MODEL_OPTIONS, Machine, format_trace,  # noqa: E402
+                         model_options, set_clock, set_stale)
 from emu.xtensa import M32, STALE_MODES  # noqa: E402
 
 SRC = os.environ.get("CEDAR_SRC") or os.path.join(env.REPO, "src")
@@ -221,24 +262,66 @@ HAL = [  # name, result type, argument types
     ("rom77_txtone_linear_pwr", ct.c_int16, [ct.c_bool]),
     ("rom94_get_power_db", ct.c_int16, [ct.c_uint16]),
     ("temp_sens_read", ct.c_uint32, []),
+    # kept ROM entries of the TX DC and TX IQ calibrations (spec/cal_tx_dc_iq.md 1 and 3)
+    ("rom10_loopback_mode_en", None, [ct.c_bool]),
+    ("rom69_txdc_cal_init", None, [ct.POINTER(ct.c_uint16), ct.c_uint16, ct.c_uint16, ct.c_bool]),
+    ("rom74_txiq_set_reg", ct.c_int8, [ct.c_int8, ct.c_bool]),
+    ("rom80_abs_temp", ct.c_int32, [ct.c_int32]),
     ("rom_table_install", None, []),
 ]
-# Replaced ROM-table entries that ROM code reaches when our side calls a
-# kept entry (38, 40, 41, 42 end in 37 and 39; 47, 49, 51, 53, 55 in 43
-# and 46; 63 in 56, 60, 57, 59). For the initialisation cases these
-# slots of the second machine's table lead to our functions, as they
-# will in a standalone build, so no code of the original runs on our
-# side. entry -> (our function, takes state first, argument types, result)
+# The replaced ROM-table entries src/ has (spec/rom_table.md, column
+# "Replaced"; the function is cedar_rom<N>_...). Where our side has the
+# table (module docstring, "Table slots") each of these slots leads to
+# our function, as it will in a build without the original library, so
+# that ROM code calling a replaced entry reaches ours: 38, 40, 41, 42
+# end in 37 and 39; 47, 49, 51, 52, 53, 55 in 43 and 46; 63 in 56, 60,
+# 57, 59; 69 in 48, 54, 46, 68, 70; 10 in 15 and 16; 77 and 94 in 76;
+# 73 and 71 are called by ours directly and by nothing in the ROM.
+# entry -> (our function, takes the state first, argument types, result).
+# PTR(n): a pointer; the n bytes behind it are handed to our function
+# and copied back (the host build only: as Xtensa code ours takes the
+# machine's address as it is).
+PTR = collections.namedtuple("PTR", "size")
+_U8, _U16, _U32, _I8, _I16, _B = ct.c_uint8, ct.c_uint16, ct.c_uint32, ct.c_int8, ct.c_int16, ct.c_bool
 OURS_IN_TABLE = {
-    37: ("cedar_rom37_chip_i2c_read_reg", True, [ct.c_uint8] * 3, ct.c_uint8),
-    39: ("cedar_rom39_chip_i2c_write_reg", True, [ct.c_uint8] * 4, None),
-    43: ("cedar_rom43_pbus_force_mode", False, [ct.c_bool], None),
-    46: ("cedar_rom46_pbus_force_test", False, [ct.c_uint8, ct.c_uint8, ct.c_uint16], None),
+    0: ("cedar_rom0_phy_disable_agc", False, [], None),
+    1: ("cedar_rom1_phy_enable_agc", False, [], None),
+    2: ("cedar_rom2_disable_agc", False, [], None),
+    3: ("cedar_rom3_enable_agc", False, [], None),
+    12: ("cedar_rom12_set_pbus_mem", False, [], None),
+    13: ("cedar_rom13_write_gain_mem", False, [_U32, _U32, _U8], None),
+    15: ("cedar_rom15_set_txclk_en", False, [_B], None),
+    16: ("cedar_rom16_set_rxclk_en", False, [_B], None),
+    25: ("cedar_rom25_spur_coef_cfg", True, [_I8, _U16, _I8], ct.c_int),
+    28: ("cedar_rom28_bss_cbw40_dig", False, [ct.c_int], None),
+    29: ("cedar_rom29_cbw2040_cfg", False, [_B], None),
+    33: ("cedar_rom33_set_noise_floor", True, [_I16], None),
+    37: ("cedar_rom37_chip_i2c_read_reg", True, [_U8] * 3, _U8),
+    39: ("cedar_rom39_chip_i2c_write_reg", True, [_U8] * 4, None),
+    43: ("cedar_rom43_pbus_force_mode", False, [_B], None),
+    46: ("cedar_rom46_pbus_force_test", False, [_U8, _U8, _U16], None),
     48: ("cedar_rom48_pbus_debugmode", False, [], None),
+    54: ("cedar_rom54_pbus_xpd_tx_on", False, [_U16, _U16], None),
     56: ("cedar_rom56_rfpll_reset", False, [], None),
     57: ("cedar_rom57_restart_cal", False, [], None),
     59: ("cedar_rom59_wait_rfpll_cal_end", False, [], None),
-    # 60 writes three bytes through its last argument: handled in Ours
+    60: ("cedar_rom60_rfpll_set_freq", False, [_U32, _U8, _I16, PTR(3)], None),
+    67: ("cedar_rom67_txbbgain_to_index", False, [_U16], _U8),
+    68: ("cedar_rom68_index_to_txbbgain", False, [_U8], _U16),
+    70: ("cedar_rom70_txdc_cal_v70", False, [PTR(8)], None),
+    71: ("cedar_rom71_en_pwdet", False, [], None),
+    73: ("cedar_rom73_txcal_work_mode", False, [], None),
+    75: ("cedar_rom75_read_sar_dout", False, [PTR(16)], None),
+    76: ("cedar_rom76_get_fm_sar_dout", False, [PTR(2), PTR(2)], _I16),
+    78: ("cedar_rom78_txiq_get_mis_pwr", False, [_U8, _U8, _I16, PTR(2), PTR(2), _B], None),
+    90: ("cedar_rom90_chan_interp", False, [PTR(4), _U8], _I8),
+    91: ("cedar_rom91_set_txcap_reg", False, [PTR(12), _U8], None),
+    92: ("cedar_rom92_rfcal_txcap", False, [_U8, _U8, _B, PTR(3)], None),
+    95: ("cedar_rom95_meas_tone_pwr_db", True, [_I8], _I16),
+    # eight arguments, the last two on the stack; the two buffers hold as many bytes as the third says, 6 at most
+    97: ("cedar_rom97_rfcal_pwrctrl", False, [_U8, PTR(6), _U8, _U8, PTR(6), _U16, _I8, _B], None),
+    102: ("cedar_rom102_phy_get_vdd33", False, [], _U16),
+    105: ("cedar_rom105_tx_pwctrl_bg_init", False, [], None),
 }
 HOOK_BASE = 0x0E000000    # fake code addresses for those table slots
 LIB_TEXT = (0x40080000, 0x400E0000)   # where the reference ELF has its code
@@ -248,6 +331,8 @@ LIB_TEXT = (0x40080000, 0x400E0000)   # where the reference ELF has its code
 # they do here. Any other hook means our side wanted a calibration.
 HOOKS_RETURN_AT_ONCE = ("cedar_hook_tx_cap_tune", "cedar_hook_supply_temp_ref",
                         "cedar_hook_tx_iq_cal", "cedar_hook_bt_tx_power_cal")
+TABLE_OURS = False   # --table ours: hybrid runs with the slots of OURS_IN_TABLE ours
+MODEL_ADD = ""       # --model-add: model options on top of the case's own
 
 # --hybrid (module docstring, "Hybrid runs"). What the wrapper of each
 # entry point does around the call: whether it sets the two bytes the
@@ -366,11 +451,13 @@ class Ours:
     """The reimplementation, driven against a Machine's peripheral model."""
 
     def __init__(self, lib_path, machine, table_ours=False, stop_hook=None, hybrid=False):
-        """table_ours: route the table slots of OURS_IN_TABLE (and 60) of
-        this machine to our functions. stop_hook: name of the hook at
+        """table_ours: route the table slots of OURS_IN_TABLE of this
+        machine to our functions. stop_hook: name of the hook at
         which the entry point is abandoned."""
         self.lib = ct.CDLL(lib_path)
         self.m = machine
+        self.table_ours = table_ours
+        self.in_body = False      # the original's routine behind a hook is running
         per, cpu = machine.per, machine.cpu
         self.keep = []
         self.hook_log = []        # (hook name, accesses made before it)
@@ -413,10 +500,21 @@ class Ours:
             machine.mem.load(SCRATCH, b"".join(words[i].to_bytes(2, "little") for i in range(4)))
             rom_entry(55, SCRATCH)
 
+        def rom69(table, pa, bb, flag):
+            # the ROM's driver writes through the pointer (itself, or in the
+            # search it calls through the table): a copy in the machine
+            at = SCRATCH + 64
+            machine.mem.load(at, struct.pack("<20H", *(table[i] for i in range(20))))
+            rom_entry(69, at, pa, bb, flag)
+            for i, w in enumerate(struct.unpack("<20H", machine.mem.raw(at, 40))):
+                table[i] = w
+
         def table_install():
             if self.hybrid:
                 # cedar_shim_rom_table_install(): the original's routine
                 machine.install_rom_table()
+                if self.table_ours:
+                    self.route_table()
                 return
             # The table of this machine was installed before the call
             # (module docstring, 4). What the install leaves in the
@@ -471,6 +569,10 @@ class Ours:
             "rom94_get_power_db": lambda offset: ct.c_int16(rom_entry(94, offset)).value,
             # the same answer as the hook of the original's import (machine.py)
             "temp_sens_read": lambda: 128,
+            "rom10_loopback_mode_en": lambda en: rom_entry(10, en) and None,
+            "rom69_txdc_cal_init": rom69,
+            "rom74_txiq_set_reg": lambda v, gain: ct.c_int8(rom_entry(74, v & 0xFF, gain)).value,
+            "rom80_abs_temp": lambda v: ct.c_int32(rom_entry(80, v & M32)).value,
             "rom_table_install": table_install,
         }
         for name, res, args in HAL:
@@ -485,7 +587,11 @@ class Ours:
                 self.hook_log.append((name, len(per.trace)))
                 if self.hybrid:
                     self.push(HYBRID_HOOK_EXPORTS)
-                    result[0] = self.hybrid_body(name, a) or 0
+                    self.in_body = True
+                    try:
+                        result[0] = self.hybrid_body(name, a) or 0
+                    finally:
+                        self.in_body = False
                     self.pull()
                     return 0
                 return 1 if name == stop_hook else 0
@@ -494,7 +600,7 @@ class Ours:
             ct.c_void_p.in_dll(self.lib, "glue_hook").value = ct.cast(cb, ct.c_void_p).value
         if hybrid:
             self.watch_wrapped()
-        elif table_ours:
+        if table_ours and machine.mem.read(machine.addr["g_phyFuns"], 4):
             self.route_table()
 
     def hybrid_body(self, name, a):
@@ -550,9 +656,24 @@ class Ours:
                 self.orig_code_run.add(f"{target:#x}")
         cpu.on_call = on_call
 
+    def table_report(self, ours):
+        """CEDAR_TABLE_LOG=1: which replaced slots are ours now and which
+        stay the original's because src/ has no function for them."""
+        m = self.m
+        table = m.mem.read(m.addr["g_phyFuns"], 4)
+        kept = [n for n in range(106) if LIB_TEXT[0] <= m.mem.read(table + 4 * n, 4) < LIB_TEXT[1]]
+        if os.environ.get("CEDAR_TABLE_LOG") and not getattr(m, "table_logged", False):
+            m.table_logged = True
+            print(f"table: {len(ours)} replaced slots ours: {', '.join(map(str, sorted(ours)))}; "
+                  f"{len(kept)} still the original's: {', '.join(map(str, kept)) or 'none'}")
+
     def route_table(self):
-        """Point the replaced table slots that ROM code calls at our
-        functions, and notice any code of the original that still runs."""
+        """Point the replaced table slots src/ has a function for at
+        those functions and, where the original has no business on our
+        side, notice any code of it that still runs. In a hybrid run
+        (--table ours) a slot that takes our state is entered through
+        an exchange when the original's routine behind a hook calls it:
+        import before, the hook's exports after."""
         m, cpu, L = self.m, self.m.cpu, self.lib
         table = m.mem.read(m.addr["g_phyFuns"], 4)
         entry_of = {m.mem.read(table + 4 * n, 4): n for n in range(106)}
@@ -561,36 +682,40 @@ class Ours:
             cpu.func_hooks[HOOK_BASE + 4 * n] = fn
             m.mem.write(table + 4 * n, 4, HOOK_BASE + 4 * n)
 
-        def plain(name, takes_phy, argtypes, restype):
+        def slot(name, takes_phy, argtypes, restype):
             f = getattr(L, name)
             f.restype = restype
-            f.argtypes = ([ct.c_void_p] if takes_phy else []) + argtypes
+            f.argtypes = ([ct.c_void_p] if takes_phy else []) + [ct.c_void_p if isinstance(t, PTR) else t
+                                                                  for t in argtypes]
 
             def call(cpu_, a):
-                args = [t(v).value for t, v in zip(argtypes, a)]
-                return f(*(([ct.addressof(self.phy)] if takes_phy else []) + args))
+                # arguments beyond the sixth are in the caller's frame
+                a = list(a) + [m.mem.read(cpu_.r[1] + 4 * k, 4) for k in range(len(argtypes) - 6)]
+                args, copies = [], []
+                for t, v in zip(argtypes, a):
+                    if isinstance(t, PTR) and v:
+                        buf = ct.create_string_buffer(m.mem.raw(v, t.size), t.size)
+                        copies.append((v, buf))
+                        args.append(ct.addressof(buf))
+                    else:
+                        args.append(None if isinstance(t, PTR) else t(v).value)
+                exchange = takes_phy and self.in_body
+                if exchange:
+                    self.pull()
+                res = f(*(([ct.addressof(self.phy)] if takes_phy else []) + args))
+                if exchange:
+                    self.push(HYBRID_HOOK_EXPORTS)
+                for v, buf in copies:
+                    m.mem.load(v, buf.raw)
+                return None if restype is None else int(res) & M32
             return call
 
-        for n, row in OURS_IN_TABLE.items():
-            bind(n, plain(*row))
-
-        def rom60(cpu_, a):
-            out = (ct.c_uint8 * 3)()
-            L.cedar_rom60_rfpll_set_freq(ct.c_uint32(a[0]), ct.c_uint8(a[1]), ct.c_int16(a[2]), out)
-            m.mem.load(a[3], bytes(out))
-        bind(60, rom60)
-
-        def rom76(cpu_, a):
-            # ROM entries 77 and 94 (kept) take their detector conversion
-            # from entry 76; two levels come back through the pointers
-            sig, ref = ct.c_int16(), ct.c_int16()
-            L.cedar_rom76_get_fm_sar_dout.restype = ct.c_int16
-            mean = L.cedar_rom76_get_fm_sar_dout(ct.byref(sig), ct.byref(ref))
-            m.mem.write(a[0], 2, sig.value & 0xFFFF)
-            m.mem.write(a[1], 2, ref.value & 0xFFFF)
-            return mean & 0xFFFF
-        if hasattr(L, "cedar_rom76_get_fm_sar_dout"):
-            bind(76, rom76)
+        ours = [n for n, row in OURS_IN_TABLE.items() if hasattr(L, row[0])]
+        for n in ours:
+            bind(n, slot(*OURS_IN_TABLE[n]))
+        self.table_report(ours)
+        if self.hybrid:
+            return
 
         def on_call(target, depth):
             if LIB_TEXT[0] <= target < LIB_TEXT[1] and target not in cpu.func_hooks:
@@ -685,8 +810,10 @@ class OursXt(Ours):
       the table by our code, the firmware imports are the same Python
       functions the original's imports are;
     - the table slots of OURS_IN_TABLE hold the addresses of our
-      functions (xt_slot37 and xt_slot39 for the two that take the
-      state);
+      functions (xt_slot<N> of xt_hal.c for those that take the
+      state; in a hybrid run with --table ours those go through a
+      Python function that adds the state exchange when the
+      original's routine behind a hook is the caller);
     - a hook of src/cedar_hooks.h is a Python function at the address
       the link gave it. In a hybrid run it calls our exports, the
       original's routine and our import, all as code on this machine;
@@ -705,6 +832,8 @@ class OursXt(Ours):
         self.rc_mark = None
         self.wrapped_calls = set()
         self.stop_hook = stop_hook
+        self.table_ours = table_ours
+        self.in_body = False
         image.load(machine, flash=XT_FLASH)
         cpu, mem, sym = machine.cpu, machine.mem, image.syms
         self.phy, self.map = sym["xt_phy"], sym["xt_map"]
@@ -713,13 +842,17 @@ class OursXt(Ours):
         for rt, name, _ in hook_protos():
             if name in image.stubs:
                 cpu.func_hooks[image.stubs[name]] = self.hook(name, rt != "void")
-        cpu.func_hooks[image.stubs["xt_rom_table_install"]] = \
-            lambda cpu_, a: machine.install_rom_table() if self.hybrid else None
+        def table_install(cpu_, a):
+            if self.hybrid:
+                machine.install_rom_table()
+                if self.table_ours:
+                    self.route_table()
+        cpu.func_hooks[image.stubs["xt_rom_table_install"]] = table_install
         for label, fn in OURS_FUNCS.items():
             cpu.watch[sym[fn]] = label
         if hybrid:
             self.watch_wrapped()
-        elif table_ours:
+        if table_ours and mem.read(machine.addr["g_phyFuns"], 4):
             self.route_table()
 
     def ours(self, name, *args):
@@ -740,7 +873,11 @@ class OursXt(Ours):
             for e in HYBRID_HOOK_EXPORTS:
                 self.ours(e, self.phy, self.map)
             s1 = m.snapshot()
-            result = self.hybrid_body(name, a)
+            self.in_body = True
+            try:
+                result = self.hybrid_body(name, a)
+            finally:
+                self.in_body = False
             s2 = m.snapshot()
             self.ours("cedar_hybrid_import", self.phy, self.map)
             s3 = m.snapshot()
@@ -776,11 +913,28 @@ class OursXt(Ours):
         m, cpu, sym = self.m, self.m.cpu, self.image.syms
         table = m.mem.read(m.addr["g_phyFuns"], 4)
         entry_of = {m.mem.read(table + 4 * n, 4): n for n in range(106)}
-        for n, (name, takes_phy, _, _) in OURS_IN_TABLE.items():
-            m.mem.write(table + 4 * n, 4, sym[f"xt_slot{n}"] if takes_phy else sym[name])
-        m.mem.write(table + 4 * 60, 4, sym["cedar_rom60_rfpll_set_freq"])
-        if "cedar_rom76_get_fm_sar_dout" in sym:
-            m.mem.write(table + 4 * 76, 4, sym["cedar_rom76_get_fm_sar_dout"])
+        def exchanged(n):
+            def call(cpu_, a):
+                if self.in_body:
+                    self.ours("cedar_hybrid_import", self.phy, self.map)
+                res = self.ours(f"xt_slot{n}", *a)
+                if self.in_body:
+                    for e in HYBRID_HOOK_EXPORTS:
+                        self.ours(e, self.phy, self.map)
+                return res
+            return call
+
+        ours = [n for n, row in OURS_IN_TABLE.items() if row[0] in sym]
+        for n in ours:
+            name, takes_phy = OURS_IN_TABLE[n][:2]
+            if takes_phy and self.hybrid:
+                cpu.func_hooks[HOOK_BASE + 4 * n] = exchanged(n)
+                m.mem.write(table + 4 * n, 4, HOOK_BASE + 4 * n)
+            else:
+                m.mem.write(table + 4 * n, 4, sym[f"xt_slot{n}"] if takes_phy else sym[name])
+        self.table_report(ours)
+        if self.hybrid:
+            return
 
         def on_call(target, depth):
             if LIB_TEXT[0] <= target < LIB_TEXT[1] and target not in cpu.func_hooks:
@@ -1022,20 +1176,24 @@ def after_close(m, seed, model):
 
 
 # The first calibration src/ does not have that a run without usable
-# stored data reaches, and the hook that stands for it: the TX DC
-# calibration (step B3 of spec/init_overview.md 3), which the original
-# calls through ROM-table entry 69 when flag bit 19 is clear. A number
-# below 256 is a table entry, anything else an address in the reference
-# ELF. Before it come the synthesiser calibration (A6) and the RC
-# measurement (B2), which src/ has (spec/cal_synth_rc.md 3 and 4).
-FIRST_CAL = (69, "cedar_hook_tx_dc_cal")
+# stored data reaches, and the hook that stands for it: the Bluetooth
+# TX power calibration (third calibration of step B10,
+# spec/init_overview.md 3, spec/cal_bt_tx.md 2), which the original
+# always calls and which returns at once when flag bit 15 is set. A
+# number below 256 is a table entry, anything else an address in the
+# reference ELF. Before it come the calibrations src/ has: synthesiser
+# (A6), RC (B2), TX DC (B3), TX capacitors (B4), supply reference (B5),
+# TX power (B6), TX IQ (B7), Bluetooth TX DC and TX IQ (B10).
+FIRST_CAL = (0x400D87E0, "cedar_hook_bt_tx_power_cal")
 
 # The calibrations src/ has both ways (src/cedar_hooks.h): short name
 # for --ours -> the macro that sends it back to its hook.
 OURS_CALS = {"synth": "CEDAR_USE_HOOK_SYNTH_CAL", "rc": "CEDAR_USE_HOOK_RC_FILTER",
              "compare": "CEDAR_USE_HOOK_CAL_COMPARE", "export": "CEDAR_USE_HOOK_CAL_EXPORT",
              "txcap": "CEDAR_USE_HOOK_TX_CAP", "supply": "CEDAR_USE_HOOK_SUPPLY_REF",
-             "txpower": "CEDAR_USE_HOOK_TX_POWER"}
+             "txpower": "CEDAR_USE_HOOK_TX_POWER", "txdc": "CEDAR_USE_HOOK_TX_DC",
+             "txiq": "CEDAR_USE_HOOK_TX_IQ", "bttxdc": "CEDAR_USE_HOOK_BT_TX_DC",
+             "bttxiq": "CEDAR_USE_HOOK_BT_TX_IQ"}
 REG = "cedar_register_chipv7_phy"
 IGNORE_INIT = ()
 # Labels of the parts that the time axis reports separately (--timing):
@@ -1044,16 +1202,18 @@ IGNORE_INIT = ()
 # parts are found on our side; the original's time for a part is the
 # time between the same accesses in its trace (xt.timing_report).
 HOOK_LABELS = {"cedar_hook_synth_calibrate_all": "synth", "cedar_hook_rc_filter_measure": "rc",
-               "cedar_hook_tx_dc_cal": "tx_dc", "cedar_hook_tx_cap_tune": "txcap",
-               "cedar_hook_supply_temp_ref": "supply", "cedar_hook_tx_iq_cal": "tx_iq",
-               "cedar_hook_tx_power_cal": "txpower", "cedar_hook_bt_tx_dc_cal": "bt_tx_dc",
-               "cedar_hook_bt_tx_iq_cal": "bt_tx_iq", "cedar_hook_bt_tx_power_cal": "bt_tx_power",
+               "cedar_hook_tx_dc_cal": "txdc", "cedar_hook_tx_cap_tune": "txcap",
+               "cedar_hook_supply_temp_ref": "supply", "cedar_hook_tx_iq_cal": "txiq",
+               "cedar_hook_tx_power_cal": "txpower", "cedar_hook_bt_tx_dc_cal": "bttxdc",
+               "cedar_hook_bt_tx_iq_cal": "bttxiq", "cedar_hook_bt_tx_power_cal": "bt_tx_power",
                "cedar_hook_rx_dc_cal": "rx_dc", "cedar_hook_cal_compare": "compare",
                "cedar_hook_cal_export": "export"}
 OURS_FUNCS = {"synth": "cedar_synth_calibrate_all", "rc": "cedar_rc_filter_measure",
               "compare": "cedar_cal_data_compare", "export": "cedar_cal_data_export",
               "txcap": "cedar_tx_cap_tune", "supply": "cedar_supply_temp_ref",
-              "txpower": "cedar_tx_power_calibrate"}
+              "txpower": "cedar_tx_power_calibrate", "txdc": "cedar_tx_dc_calibrate",
+              "txiq": "cedar_tx_iq_calibrate", "bttxdc": "cedar_bt_tx_dc_calibrate",
+              "bttxiq": "cedar_bt_tx_iq_calibrate"}
 # One row of CASES. model: model options the case needs. state: "random"
 # (seed-derived variables inside the ranges of spec/state.md, ROM table
 # installed) or "boot" (variables as linked). setup(machine, seed, model)
@@ -1300,6 +1460,7 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
     flags_addr = 0x3FFB0058  # calibration-done flags (spec/state.md)
     c = CASES[case]
     model = c.model if model is None else model
+    model = ",".join(filter(None, [model, MODEL_ADD]))
     bufs = [t for t in c.argtypes if isinstance(t, Buf)]
     content = [t.fill(seed, model) for t in bufs]
 
@@ -1377,8 +1538,8 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
         vals = iter(args)
         full = [None if isinstance(t, Buf) else next(vals) for t in c.argtypes]
         interpreted = isinstance(lib, xt.Image)
-        ours = (OursXt if interpreted else Ours)(lib, b, table_ours=c.init, stop_hook=c.stop and c.stop[1],
-                                                 hybrid=hybrid)
+        ours = (OursXt if interpreted else Ours)(lib, b, table_ours=TABLE_OURS if hybrid else c.init,
+                                                 stop_hook=c.stop and c.stop[1], hybrid=hybrid)
         if TIMING:
             b.track_time()
         if STALE_LOG and interpreted:
@@ -1419,17 +1580,20 @@ def hybrid_notes(seed, ours, trace):
     removed, cut = 0, None
     n = ours.rc_mark
     if n is not None:
-        # ours runs from the routine's return to the next hook; the
-        # original's copy is the same number of accesses before that.
-        # Same accesses in the same order and the same values written;
-        # values read may differ (a field already holds its new value).
-        end = next(at for name, at in ours.hook_log if at >= n and name != "cedar_hook_rc_filter_measure")
-        k = end - n
-        first, second = trace[n - k:n], trace[n:end]
-        if [(e[0], e[1], e[2] if e[0] != "R" else None) for e in first] \
-                != [(e[0], e[1], e[2] if e[0] != "R" else None) for e in second]:
+        # Ours follows the routine's return; the original's copy is the
+        # same number of accesses before it. Same accesses in the same
+        # order and the same values written; values read may differ (a
+        # field already holds its new value). How many: the longest
+        # stretch after the return that repeats the stretch before it,
+        # looked for up to the next hook (what follows the set-up is
+        # the TX DC calibration, a hook or ours).
+        key = [(e[0], e[1], e[2] if e[0] != "R" else None) for e in trace]
+        stop = next(at for name, at in ours.hook_log if at >= n and name != "cedar_hook_rc_filter_measure")
+        k = next((k for k in range(min(stop - n, n, 2000), 0, -1) if key[n - k:n] == key[n:n + k]), 0)
+        if not k:
             print(f"seed {seed}: the filter set-up after the RC hook is not a repetition of the original's")
         else:
+            end = n + k
             trace = trace[:n] + trace[end:]
             removed, cut = k, (n, end)
     if os.environ.get("CEDAR_HYBRID_LOG"):
@@ -1476,6 +1640,14 @@ def main():
     ap.add_argument("--model", metavar="LIST",
                     help="model features instead of the case's own: comma-separated from "
                     + ", ".join(MODEL_OPTIONS) + "; '' for none")
+    ap.add_argument("--model-add", metavar="LIST", default="",
+                    help="model features in addition to the case's own (or to --model); 'cal' stands for "
+                    f"{CAL_MODEL}, the models of the analogue side of the calibrations (machine.py)")
+    ap.add_argument("--table", choices=("orig", "ours"), default="orig",
+                    help="with --hybrid: whose functions the replaced ROM-table slots hold. orig (default): the "
+                    "original's, as in the hybrid firmware. ours: every replaced slot src/ has a function for is "
+                    "ours, as in a build without the original library; the calibrations still behind hooks run "
+                    "in the original and call ours through the table")
     ap.add_argument("--self", dest="self_check", action="store_true",
                     help="run the original on both sides (two machines); needs no implementation")
     ap.add_argument("--hybrid", action="store_true",
@@ -1520,8 +1692,13 @@ def main():
     args = ap.parse_args()
     set_stale(args.stale, args.residue)
     set_clock(args.clock)
-    global STALE_LOG, XT_FLASH, TIMING
+    global STALE_LOG, XT_FLASH, TIMING, TABLE_OURS, MODEL_ADD
     STALE_LOG = args.stale_log
+    MODEL_ADD = ",".join(CAL_MODEL if name == "cal" else name for name in args.model_add.split(",") if name)
+    model_options(MODEL_ADD)             # unknown names end the run here
+    if args.table == "ours" and not args.hybrid:
+        ap.error("--table ours needs --hybrid (without it the initialisation cases have our table anyway)")
+    TABLE_OURS = args.table == "ours"
     XT_FLASH = args.xt_place == "flash"
     if args.timing is not None or args.elapsed:
         if not (args.xt or args.self_check):

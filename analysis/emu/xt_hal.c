@@ -102,6 +102,11 @@ void cedar_hal_i2c_write_mask(uint8_t block, uint8_t host, uint8_t reg,
 
 /* Kept ROM entries, by number. */
 
+void cedar_hal_rom10_loopback_mode_en(bool en)
+{
+    ROM(void (*)(bool), 10)(en);
+}
+
 int32_t cedar_hal_rom11_get_data_sat(int32_t value, int32_t upper,
                                      int32_t lower)
 {
@@ -185,9 +190,26 @@ void cedar_hal_rom63_set_rf_freq_offset(uint8_t xtal_sel, uint16_t freq_mhz,
     ROM(void (*)(uint8_t, uint16_t, int16_t), 63)(xtal_sel, freq_mhz, offset);
 }
 
+void cedar_hal_rom69_txdc_cal_init(uint16_t *table, uint16_t pa, uint16_t bb,
+                                   bool flag)
+{
+    ROM(void (*)(uint16_t *, uint16_t, uint16_t, bool), 69)(table, pa, bb,
+                                                            flag);
+}
+
+int8_t cedar_hal_rom74_txiq_set_reg(int8_t value, bool gain)
+{
+    return ROM(int8_t (*)(int8_t, bool), 74)(value, gain);
+}
+
 int16_t cedar_hal_rom77_txtone_linear_pwr(bool mean)
 {
     return ROM(int16_t (*)(bool), 77)(mean);
+}
+
+int32_t cedar_hal_rom80_abs_temp(int32_t value)
+{
+    return ROM(int32_t (*)(int32_t), 80)(value);
 }
 
 int16_t cedar_hal_rom94_get_power_db(uint16_t offset)
@@ -249,9 +271,25 @@ uint32_t cedar_hal_temp_sens_read(void)
     return temprature_sens_read();
 }
 
-/* Table slots 37 and 39 with the ROM's signatures: the replacements
- * take the state first.  The harness stores these in the table when
- * the arrangement under test has our replacements there. */
+/* Table slots with the ROM's signatures for the replacements that take
+ * the state first (25, 33, 37, 39, 95).  The harness stores these in
+ * the table when the arrangement under test has our replacements
+ * there. */
+
+int xt_slot25(int8_t channel, uint16_t freq_mhz, int8_t bw_cfg)
+{
+    return cedar_rom25_spur_coef_cfg(&xt_phy, channel, freq_mhz, bw_cfg);
+}
+
+void xt_slot33(int16_t noise)
+{
+    cedar_rom33_set_noise_floor(&xt_phy, noise);
+}
+
+int16_t xt_slot95(int8_t atten)
+{
+    return cedar_rom95_meas_tone_pwr_db(&xt_phy, atten);
+}
 
 uint8_t xt_slot37(uint8_t block, uint8_t host, uint8_t reg)
 {

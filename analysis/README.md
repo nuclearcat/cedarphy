@@ -123,6 +123,29 @@ Run from the repository root. Each step reads the previous step's output.
      registers 5, 6, 7 and 0x6a/2 register 5, read differently every
      time, so that codes differ per frequency and waits end after
      different numbers of rounds);
+   - four more options model the analogue side of the TX and RX
+     calibrations (`machine.py`, class `Peripherals`, "Calibration
+     models"). Without them a comparator, the detector, the estimator
+     and the bus read-back answer with seed-derived constants, so
+     every search of a calibration walks one fixed path and the IQ
+     corrections all come out 0. They are deterministic per seed and
+     the same on every machine: `dcc` (the two TX DC comparator bits
+     say whether the forced DC word is above a hidden flip point, one
+     per bus, word index and baseband gain, some outside 0..511),
+     `det` (the detector samples follow the tone attenuation, the TX
+     capacitor codes, a saturation level and noise, give a supply
+     reading when that is selected, and with the test signals of the
+     TX IQ measurement follow the two correction fields against a
+     hidden gain and phase error), `pbus` (the parallel bus
+     read-back registers show the forced words), `est` (the
+     estimator's three results and four correlation words read
+     differently every time, from mixtures around the thresholds of
+     the RX calibrations) or `estloop` (the estimator closed-loop:
+     the means follow the forced RX DC words against hidden true
+     values, the correlation words follow the RX correction fields).
+     They make searches converge on the hidden values, run into the
+     ends of their ranges or fail, by seed; they are not a radio, and
+     say nothing about convergence on a board;
    - the initialisation entry points take buffers: `@init` is ESP-IDF's
      default init data, read from `components/esp_phy/esp32/phy_init_data.c`
      of the checkout at run time; `@cal` is a calibration structure,
@@ -172,7 +195,12 @@ Run from the repository root. Each step reads the previous step's output.
      is resolved by the analyst correcting the spec, never by editing
      `src/` from what the trace shows;
    - `--model LIST` as in step 7, replacing what the case asks for
-     (the run-time cases ask for nothing);
+     (the run-time cases ask for nothing); `--model-add LIST` adds
+     to it instead, and `cal` there stands for
+     `dcc,det,pbus,estloop`, the calibration models:
+
+         analysis/emu/compare.py --model-add cal --seeds 8 all
+         analysis/emu/compare.py --hybrid --model-add cal --seeds 8 all
    - cases can pass buffers and compare them after the run, together
      with what the model holds (registers, frequency memory, gain
      memory, I2C registers). The initialisation cases are defined
@@ -190,20 +218,40 @@ Run from the repository root. Each step reads the previous step's output.
      (`src/cedar_hooks.h`); the harness defines them, records every
      call and fails a case in which a hook runs that should not.
      `init_badsum` compares up to the first calibration that is a
-     hook (the TX DC calibration; the synthesiser calibration and the
-     RC measurement before it are the implementation's).
+     hook: the Bluetooth TX power calibration. Everything before it
+     is the implementation's and runs with no code of the original on
+     our side: synthesiser, RC, TX DC, TX capacitors, supply
+     reference, TX power, TX IQ, Bluetooth TX DC and TX IQ. Which
+     ROM-table slots are ours there: every replaced one `src/` has
+     a function for (37 of 47, `OURS_IN_TABLE` in `compare.py`), so
+     the ROM's TX DC driver (entry 69) reaches our search (70) and
+     the whole of the Wi-Fi DC calibration is compared.
    - `--hybrid` runs our side of an initialisation case as a hybrid
      firmware does (`spec/hybrid_link.md`): the calibrations behind
      hooks run in the original on the second machine, so the
      calibrating cases can be compared to the end. `--ours LIST`
-     chooses which of the seven calibrations that exist both ways
+     chooses which of the eleven calibrations that exist both ways
      (`synth`, `rc`, `compare`, `export`, `txcap`, `supply`,
-     `txpower`) run in our code, the others going to the original
+     `txpower`, `txdc`, `txiq`, `bttxdc`, `bttxiq`) run in our
+     code, the others going to the original
      through their hooks; the default is all of them, `''` none:
 
          analysis/emu/compare.py --hybrid --seeds 8 all
          analysis/emu/compare.py --hybrid --ours rc --seeds 8 init_full
+         analysis/emu/compare.py --hybrid --ours txiq --model-add cal init_full
          analysis/emu/compare.py --hybrid --model forced,fold,i2c,volatile init_full
+
+     In a hybrid run the table is the original's, so our Wi-Fi TX DC
+     calibration is the ROM's entry 69 around the original's search
+     in slot 70. `--table ours` is the arrangement of a build
+     without the original library, as far as it can be run today:
+     every replaced table slot `src/` has a function for is ours
+     (`CEDAR_TABLE_LOG=1` lists them and the ten that stay), and the
+     calibrations still behind hooks (RX DC with RX IQ, Bluetooth TX
+     power) run in the original and call our entries through the
+     table:
+
+         analysis/emu/compare.py --hybrid --table ours --model-add cal --seeds 8 all
    - `--self` runs
      the original on both sides, on two machines, which checks the
      harness; `--perturb ADDR:MASK:VALUE` forces register bits on the

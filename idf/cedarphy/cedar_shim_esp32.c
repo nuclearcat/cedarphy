@@ -161,6 +161,7 @@ void cedar_shim_bt_tx_dc_cal(void);
 void cedar_shim_bt_tx_iq_cal(void);
 void cedar_shim_bt_tx_power_cal(void);
 void cedar_shim_rx_dc_cal(bool bt, const uint8_t *rf, uint8_t n_rf);
+void cedar_shim_rx_iq_cal(void);
 int cedar_shim_cal_compare(const uint8_t *ref);
 void cedar_shim_cal_export(uint8_t *cal_data);
 
@@ -177,6 +178,7 @@ void bt_txiq_cal(void);
 void bt_tx_pwctrl_init(void);
 void set_rx_gain_testchip_70(bool bt, uint32_t *flags, uint8_t *rf,
                              uint8_t n_table, uint32_t *table, uint8_t n_rf);
+void set_rx_gain_cal_iq(bool bt, int16_t tone, uint16_t *out, bool print);
 uint16_t phy_rfcal_data_check_value(uint8_t *cal_data, void *ref, bool compare);
 void rf_cal_data_backup(uint8_t *cal_data);
 
@@ -265,6 +267,16 @@ void cedar_shim_rx_dc_cal(bool bt, const uint8_t *rf, uint8_t n_rf)
 {
     set_rx_gain_testchip_70(bt, (uint32_t *)(void *)chip7_sleep_params,
                             (uint8_t *)rf, 0, NULL, n_rf);
+}
+
+/* The RX IQ calibration inside the Wi-Fi run of step B12
+ * (spec/cal_rx.md 5.3): four words into the original's saved block at
+ * offset 56, Wi-Fi mode, tone step 128, no prints. It neither tests
+ * nor sets flag bit 10; the caller does. */
+void cedar_shim_rx_iq_cal(void)
+{
+    set_rx_gain_cal_iq(false, 128,
+                       (uint16_t *)(void *)(chip7_sleep_params + 56), false);
 }
 
 /* Phase 8: how many results in the original's saved block differ by 5
