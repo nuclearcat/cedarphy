@@ -154,6 +154,8 @@ class Ours:
         L.cedar_hybrid_import(self.phy, ptrs)
         result = fn(self.phy, *call_args) if takes_phy else fn(*call_args)
         L.cedar_hybrid_export(self.phy, ptrs)
+        if hasattr(L, "cedar_hybrid_export_runtime"):
+            L.cedar_hybrid_export_runtime(self.phy, ptrs)
         return result
 
 
