@@ -1,12 +1,21 @@
 /*
  * Hybrid shim for the ESP32: where the original library keeps the state
- * that spec/state.md describes.
+ * that spec/state.md describes, and the routines of the original that
+ * the hybrid build still runs.
  *
- * This is the only file that names the original's variables. The names
- * are link names of the pinned library build (ref/esp32/libphy.a.sha256)
- * and are used for nothing but taking addresses. Everything is declared
- * as a byte array: the layout is in spec/state.md, not here.
+ * This is the only file that names the original's variables and
+ * functions. The names are link names of the pinned library build
+ * (ref/esp32/libphy.a.sha256). Variables are used for nothing but
+ * taking addresses, and are declared as byte arrays: the layout is in
+ * spec/state.md, not here. Functions are called and nothing else: each
+ * cedar_shim_ function below is one call, with the arguments
+ * spec/hybrid_link.md "Entry points taken over in M3" gives.
+ *
+ * Every function named here is a global symbol of the original; the
+ * one file-local symbol is the variable marked below.
  */
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "cedar_hybrid.h"
@@ -61,6 +70,11 @@ ORIG(phy_tx_pwr_error);
 ORIG(tx_pwctrl_track_num);
 ORIG(phy_tx_power_out);
 ORIG(btpwr_tsen_init);
+ORIG(bt_tx_pa_gain);
+ORIG(dreg_1p2_set);
+ORIG(bt_dig_gain_force);
+ORIG(btpwr_atten_offset);
+ORIG(btpwr_tsen_old);
 
 const struct cedar_orig_map *cedar_shim_orig_map(void)
 {
@@ -112,6 +126,152 @@ const struct cedar_orig_map *cedar_shim_orig_map(void)
         .track_passes = tx_pwctrl_track_num,
         .track_meas_power = phy_tx_power_out,
         .ref_temp_code = btpwr_tsen_init,
+        .bt_pa_code = bt_tx_pa_gain,
+        .bias_value = dreg_1p2_set,
+        .bt_gain_forced = bt_dig_gain_force,
+        .bt_atten_offset = btpwr_atten_offset,
+        .temp_code_at_init = btpwr_tsen_old,
     };
     return &map;
+}
+
+/* ------------------------------------------------------------------ */
+/* Routines of the original that the hybrid build runs                 */
+/* (spec/hybrid_link.md "Entry points taken over in M3")               */
+/* ------------------------------------------------------------------ */
+
+/* What the target layer calls. The same declarations belong in the
+ * target layer's own header; they are repeated here so that this file
+ * does not depend on that. */
+void cedar_shim_rom_table_install(void);
+void cedar_shim_synth_calibrate_all(void);
+void cedar_shim_rc_filter(void);
+void cedar_shim_tx_dc_cal(void);
+void cedar_shim_tx_cap_tune(void);
+void cedar_shim_supply_temp_ref(int arg);
+void cedar_shim_tx_iq_cal(void);
+void cedar_shim_tx_power_cal(int arg);
+void cedar_shim_bt_tx_dc_cal(void);
+void cedar_shim_bt_tx_iq_cal(void);
+void cedar_shim_bt_tx_power_cal(void);
+void cedar_shim_rx_dc_cal(bool bt, const uint8_t *rf, uint8_t n_rf);
+int cedar_shim_cal_compare(const uint8_t *ref);
+void cedar_shim_cal_export(uint8_t *cal_data);
+
+/* The original's routines, all global symbols of the library. */
+void phy_get_romfunc_addr(void);
+void get_rf_freq_init(void);
+void rc_cal(void);
+void tx_cap_init(void);
+void txpwr_offset(int16_t arg);
+void txiq_cal_init(void);
+void tx_pwctrl_init(uint8_t arg);
+void bt_txdc_cal(void);
+void bt_txiq_cal(void);
+void bt_tx_pwctrl_init(void);
+void set_rx_gain_testchip_70(bool bt, uint32_t *flags, uint8_t *rf,
+                             uint8_t n_table, uint32_t *table, uint8_t n_rf);
+uint16_t phy_rfcal_data_check_value(uint8_t *cal_data, void *ref, bool compare);
+void rf_cal_data_backup(uint8_t *cal_data);
+
+/* The ROM function table (spec/rom_table.md); a public name. */
+extern void (**g_phyFuns)(void);
+
+/* Fetch the ROM table and put the original's replacements in it. */
+void cedar_shim_rom_table_install(void)
+{
+    phy_get_romfunc_addr();
+}
+
+/* Step A6. Returns at once when flag bit 4 is set. */
+void cedar_shim_synth_calibrate_all(void)
+{
+    get_rf_freq_init();
+}
+
+/* Step B2, the whole of it: the measurement unless flag bit 23 is set,
+ * then the filter set-up from the codes. */
+void cedar_shim_rc_filter(void)
+{
+    rc_cal();
+}
+
+/* Step B3: ROM-table entry 69 on the original's TX DC table (saved
+ * block offset 12) with its current PA code and baseband gain. */
+void cedar_shim_tx_dc_cal(void)
+{
+    typedef void (*entry69_fn)(uint8_t *table, uint16_t pa_code,
+                               uint16_t bb_gain, int zero);
+    uint16_t pa_code = (uint16_t)(tx_rf_ana_gain[0] | tx_rf_ana_gain[1] << 8);
+    uint16_t bb_gain = (uint16_t)(tx_rf_ana_gain[2] | tx_rf_ana_gain[3] << 8);
+
+    ((entry69_fn)g_phyFuns[69])(chip7_sleep_params + 12, pa_code, bb_gain, 0);
+}
+
+/* Step B4. Returns at once when flag bit 18 is set. */
+void cedar_shim_tx_cap_tune(void)
+{
+    tx_cap_init();
+}
+
+/* Step B5. Returns at once when flag bit 22 is set. */
+void cedar_shim_supply_temp_ref(int arg)
+{
+    txpwr_offset((int16_t)arg);
+}
+
+/* Step B7. Returns at once when flag bit 14 is set. */
+void cedar_shim_tx_iq_cal(void)
+{
+    txiq_cal_init();
+}
+
+/* Step B6, the whole of it: the calibration unless flag bit 20 is set,
+ * otherwise the saved gain pair becomes the current one. */
+void cedar_shim_tx_power_cal(int arg)
+{
+    tx_pwctrl_init((uint8_t)arg);
+}
+
+/* Step B10, its three calibrations. Each returns at once when its flag
+ * bit (12, 11, 15) is set. */
+void cedar_shim_bt_tx_dc_cal(void)
+{
+    bt_txdc_cal();
+}
+
+void cedar_shim_bt_tx_iq_cal(void)
+{
+    bt_txiq_cal();
+}
+
+void cedar_shim_bt_tx_power_cal(void)
+{
+    bt_tx_pwctrl_init();
+}
+
+/* Step B12, one RX DC calibration run. The original takes six
+ * arguments and uses three: the mode, the list of RF gain settings and
+ * its length. The second is given as the original's own caller gives
+ * it (the address of the flags word); the table and its length are not
+ * looked at. */
+void cedar_shim_rx_dc_cal(bool bt, const uint8_t *rf, uint8_t n_rf)
+{
+    set_rx_gain_testchip_70(bt, (uint32_t *)(void *)chip7_sleep_params,
+                            (uint8_t *)rf, 0, NULL, n_rf);
+}
+
+/* Phase 8: how many results in the original's saved block differ by 5
+ * or more from the 196-byte reference copy. The calibration data
+ * argument is not used in this form. */
+int cedar_shim_cal_compare(const uint8_t *ref)
+{
+    return phy_rfcal_data_check_value(NULL, (void *)ref, true);
+}
+
+/* Phase 8: write the original's state and the frequency memory into
+ * the calibration data. */
+void cedar_shim_cal_export(uint8_t *cal_data)
+{
+    rf_cal_data_backup(cal_data);
 }

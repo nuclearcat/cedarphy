@@ -12,19 +12,24 @@ entry point taken over. A call to `NAME` then reaches `__wrap_NAME`, which the t
 stays reachable as `__real_NAME`.
 
 This includes the calls the original library makes to these functions
-itself, wherever the call goes through the symbol (calls between its
-object files, and between separately placed functions of one file). So
-the original's initialisation and its other code run the replacements
-too, and a replacement can be entered before initialisation has
-finished.
+itself, but only those that cross from one of its object files to
+another: there the caller refers to an undefined symbol, and that is
+what the linker redirects. A call between two functions of the same
+object file of the original is bound to the original's definition and
+is not redirected, also when the two functions are placed in different
+sections. "Entry points taken over in M3", part (e), lists which calls
+inside the original reach a replacement. Where they do, the original's
+code runs the replacement too, and a replacement can be entered before
+initialisation has finished.
 
 **Meaning (not normative).** `--wrap` is a standard GNU linker feature
 (**Known**). It is used instead of removing objects from the library
 because the five functions share object files with code that must
-stay; wrapping replaces them one symbol at a time (**Likely**). A call
-that the compiler resolved inside one section without going through
-the symbol would not be redirected; the statement above says where
-redirection does apply.
+stay; wrapping replaces them one symbol at a time (**Likely**). `--wrap` acts on undefined references only (**Known**, linker
+documentation; and seen in the linked hybrid test firmware, where the
+original's low-level I2C routines and its `phy_close_rf` call the
+original's frequency-switching, AGC and noise-check functions although
+all of those names are wrapped).
 
 ## Entry points taken over in M1
 
@@ -60,9 +65,11 @@ entry points at once, and none is added.
 **Meaning (not normative).**
 
 - The two frequency-switching functions are in the set because the
-  channel set calls them and because `librtc.a` and the original's
-  I2C path call them too; taking them over exercises ours from many
-  more call sites than CedarMAC alone would (**Likely**).
+  channel set calls them and because `librtc.a` calls them too. The
+  original's I2C path (ROM-table entries 37 and 39 after the install)
+  is in the same object file as the two functions and keeps calling
+  the original's (**Known**, from the linked image; an earlier version
+  of this file said otherwise).
 - The import/run/export pattern keeps the portable code free of the
   original's memory layout: only the shim knows addresses (**Known**
   from the design).
@@ -138,6 +145,452 @@ to the calibrations (M4).
 
 `phy_wakeup_init` leaves every variable as it found it (the two
 flags it raises are lowered again before it returns).
+
+## Entry points taken over in M3
+
+`register_chipv7_phy`, `phy_wakeup_init` and `phy_close_rf` are
+wrapped as well. Our entry points drive the whole sequence; the
+original library supplies the ROM table install and the calibrations,
+which our code reaches through the hooks of `src/cedar_hooks.h`. With
+stored calibration data and mode "none" no calibration of the original
+runs at all.
+
+Everything below was run in the emulator in exactly this arrangement
+(`analysis/emu/compare.py --hybrid`, see "How this was checked" at the
+end of the section).
+
+The original's routines are identified by address range in the
+reference ELF. Their link names are in the shim and nowhere else.
+
+### (a) The three wrappers
+
+Signatures (the ESP-IDF pointer and enumeration types are given as
+plain C types of the same size and calling convention):
+
+    int  __wrap_register_chipv7_phy(const uint8_t *init_data,
+                                    uint8_t *cal_data, int cal_mode);
+    void __wrap_phy_wakeup_init(void);
+    void __wrap_phy_close_rf(void);
+
+All three are added to the wrap list.
+
+Each wrapper also keeps the "in progress" byte of part (e), rule 3;
+the steps below are those of a wrapper that finds it clear.
+
+**State.** The three wrappers use one statically allocated state
+structure of their own, called `I` here. It is not the structure the
+M1 and M2 wrappers share. Reasons:
+
+- every M1 and M2 wrapper that needs state begins by resetting the
+  shared structure and importing into it. Initialisation runs for a
+  long time outside any critical section, with interrupts and other
+  tasks alive, and it hands control to the original's code at every
+  hook. A run-time wrapper entered meanwhile would wipe the state of
+  the init in progress if the two shared a structure;
+- `I` has to keep its content across the hooks of one call: the
+  generated RX gain tables, the image of the saved block and the
+  reference copy belong to the call in progress and are in no variable
+  of the original.
+
+`map` is `cedar_shim_orig_map()`. "Store through the map" means a
+plain one-byte store to the location a map field points to.
+
+**`__wrap_register_chipv7_phy`**
+
+1. `cedar_phy_reset(&I)`, then `cedar_hybrid_import(&I, map)`.
+2. Store 1 through `map->initialised`, then 1 through
+   `map->keep_hw_switch_off` (part (b)). This comes after the import,
+   so `I` still holds the values the two bytes had.
+3. `ret = cedar_register_chipv7_phy(&I, init_data, cal_data, cal_mode)`.
+   Inside it, the ROM table install goes to the shim (part (c)) and
+   each hook exchanges state with the original (part (d)).
+4. `cedar_hybrid_export_init(&I, map)`. No other export: this one
+   covers everything init writes, including the channel and TX power
+   group, and it writes the three flag bytes from `I`. After a
+   complete init they are: initialised 0, keep hardware switching off
+   0, re-entry 1.
+5. Return `ret`.
+
+No critical section is taken by the wrapper. The original takes none
+around its init either, and calibration lasts far too long for one.
+
+On a second call (re-entry byte 1 after the import, or `init_data`
+null) our entry point runs the wake path, and step 4 writes back a
+state that wake has left as it found it. ESP-IDF never makes such a
+call; it calls `phy_wakeup_init` directly.
+
+**`__wrap_phy_wakeup_init`**
+
+1. `key = phy_enter_critical()`.
+2. `cedar_phy_reset(&I)`, then `cedar_hybrid_import(&I, map)`.
+3. Store 1 through `map->initialised`, then 1 through
+   `map->keep_hw_switch_off`.
+4. `cedar_phy_wakeup_init(&I)`.
+5. Store the two bytes back from `I`: `I`'s initialised flag (0 or 1)
+   through `map->initialised`, `I`'s "keep hardware switching off"
+   byte through `map->keep_hw_switch_off`. Both are 0 after a wake.
+6. No export. Wake leaves every variable of the original as it found
+   it.
+7. `phy_exit_critical(key)`.
+
+**`__wrap_phy_close_rf`**
+
+1. `key = phy_enter_critical()`.
+2. `cedar_phy_reset(&I)`, then `cedar_hybrid_import(&I, map)`.
+3. `cedar_phy_close_rf(&I)`. The two bytes of part (b) are not
+   touched: close runs with both at 0, in the original too.
+4. `cedar_hybrid_export_runtime(&I, map)`: the last noise reading and
+   what the noise check inside close writes are all in the run-time
+   group. No other export.
+5. `phy_exit_critical(key)`.
+
+The critical section of the wake and close wrappers is a design
+decision, not behaviour of the original. Our entry points take the
+same critical section again inside; it nests (`phy_enter_critical` is
+a FreeRTOS critical section on a spinlock, and its return value is not
+used by `phy_exit_critical`). It is there so that the import, the two
+byte stores and the export are atomic with the entry point, as the
+original's own accesses to its variables are: both of the original's
+functions do all their work inside this critical section.
+
+**Meaning (not normative).** One structure for the three wrappers is
+enough because the firmware never runs two of them at once: ESP-IDF
+calls all three under its PHY access lock, and wake and close exclude
+each other and every other wrapper through the critical section
+(**Known** for `esp_phy_enable` and `esp_phy_disable` in ESP-IDF's
+`phy_init.c`; its deep-sleep preparation calls `phy_close_rf` without
+the lock, and one more caller of `phy_close_rf` is in `librtc.a`,
+part (e)).
+
+### (b) The "initialised" and "keep hardware switching off" bytes
+
+Two bytes of the original, 0x3ffb0044 ("initialised") and 0x3ffb0043
+("keep hardware switching off"), are read by code of the original that
+keeps running in a hybrid build while our init is in progress:
+
+- the low-level internal-I2C read and write routines, ROM-table
+  entries 37 and 39 after the install (observed at
+  0x400835dc..0x400836bf and 0x400836e8..0x40083795). Every I2C access
+  of ours ends in them (through ROM entries 38, 40, 41, 42). For
+  hosts 0 and 1 they test "initialised" before and after the
+  transfer: when it is 0 they first call `phy_dis_hw_set_freq` and
+  clear `FSW` bit 8 (one read, one write), and afterwards call
+  `phy_en_hw_set_freq`. When it is 1 they do neither;
+- `phy_en_hw_set_freq`, which tests "keep hardware switching off".
+  The calls just named, and those the original's retune makes during
+  the calibrations, reach the original's version of it, not our
+  wrapper (part (e)), so they read the original's byte.
+
+Our entry points keep these two flags in their own state. If the
+original's bytes stayed 0 during our init, every I2C access to hosts
+0 and 1 would be wrapped in a sequencer pause and would end by
+switching hardware frequency control back on in the middle of init.
+
+**Chosen: the wrapper writes the bytes.** Steps 2 and 3 of the init
+and wake wrappers above store 1 in both before the entry point runs;
+the export (init) or the stores of step 5 (wake) leave what our state
+holds, 0 and 0. Entries 37 and 39 stay the original's.
+
+Timing compared with the original:
+
+| | Original | Hybrid |
+|---|----------|--------|
+| set, init | step 3 of `spec/init_entry.md` 1.2, after the load of 0x60033c00 and the re-entry test | before step 1 |
+| cleared, init | step 26, before `phy_en_hw_set_freq`, `enable_wifi_agc` and the option write | after step 30, by the export |
+| set, wake | first thing inside the critical section | inside the wrapper's critical section, before ours |
+| cleared, wake | before `phy_en_hw_set_freq` and the option write, inside the critical section | after our entry point has returned, still inside the wrapper's critical section |
+
+In the windows that differ our code makes no I2C access and enters no
+code of the original: step 1 is one plain load; steps 27 to 29 are
+`phy_en_hw_set_freq` (ours, on our state, where the flags are already
+0), `enable_wifi_agc` (ours) and one register update. So the access
+trace is the same. What the difference could affect is another
+context doing I2C through entries 37 and 39 in a window: it would skip
+the sequencer pause. For wake the wrapper's critical section rules
+that out; for init nothing else uses the radio before the first init
+has returned.
+
+On the null-`init_data` first call, which our entry point answers by
+doing nothing, the export writes the two bytes back as they were
+imported.
+
+**Not chosen: taking entries 37 and 39 over.** After the install the
+two table slots would be pointed at our versions. Rejected because:
+
+- the slots serve every I2C access in the firmware from then on, not
+  only ours: the original's run-time code, its Bluetooth code and
+  `librtc.a`, from tasks and interrupts. Our versions need the two
+  flags, so each call would have to import them or share a live
+  state with whatever entry point is running;
+- they would call our frequency-switching functions, where the
+  original's entries call the original's;
+- the original keeps both routines in IRAM; nothing of ours has had to
+  be placed in RAM so far.
+
+Writing the bytes changes two stores in two wrappers and leaves all
+I2C traffic outside init exactly as it is today.
+
+### (c) The ROM table install
+
+    void cedar_shim_rom_table_install(void);
+
+It calls the original's install routine (observed at
+0x400d309c..0x400d3300, no arguments, no result). The routine makes no
+hardware access, fetches the ROM table, stores the original's 47
+replacements in it and sets `g_phyFuns`.
+
+`cedar_hal_rom_table_install()` in the target layer already calls
+this function when it is linked (a weak reference). The shim defines
+it in the same object file as `cedar_shim_orig_map`, which the
+wrappers refer to, so the reference is always satisfied in a hybrid
+build.
+
+Consequence: in a hybrid build every table slot holds what the
+original puts there. Our code calls its own versions of replaced
+entries directly, as before; ROM code that our code calls, and the
+original's calibrations, reach the original's versions through the
+table. That mix is what the emulator runs compare.
+
+### (d) The hooks
+
+The target layer defines every hook of `src/cedar_hooks.h`. Each one
+does the same three things with the state pointer `phy` it is given
+(which is `&I`):
+
+1. export: `cedar_hybrid_export_init(phy, map)`,
+   `cedar_hybrid_export_runtime(phy, map)`,
+   `cedar_hybrid_export_tracking(phy, map)`, in this order;
+2. call the shim function of the table below;
+3. `cedar_hybrid_import(phy, map)`, without resetting `phy` first.
+
+Why all of it goes across: the calibrations read and write the
+original's own variables. They read the saved block (flags and
+earlier results), the board parameter block, the RX DC words, the
+current gain pair, the detector offset, the frequency-offset and
+channel-data variables, and the three flag bytes; step 1 makes those
+current, and writes the three flag bytes from our state (1, 1 and
+re-entry 0 during init, the same values the wrapper stored). They
+write results into the saved block and into single variables; step 3
+brings every item of the map back, so later steps of ours and the
+final export see them.
+
+Shim functions, declarations for the target layer's header:
+
+    void cedar_shim_rom_table_install(void);
+    void cedar_shim_synth_calibrate_all(void);
+    void cedar_shim_rc_filter(void);
+    void cedar_shim_tx_dc_cal(void);
+    void cedar_shim_tx_cap_tune(void);
+    void cedar_shim_supply_temp_ref(int arg);
+    void cedar_shim_tx_iq_cal(void);
+    void cedar_shim_tx_power_cal(int arg);
+    void cedar_shim_bt_tx_dc_cal(void);
+    void cedar_shim_bt_tx_iq_cal(void);
+    void cedar_shim_bt_tx_power_cal(void);
+    void cedar_shim_rx_dc_cal(bool bt, const uint8_t *rf, uint8_t n_rf);
+    int  cedar_shim_cal_compare(const uint8_t *ref);
+    void cedar_shim_cal_export(uint8_t *cal_data);
+
+| Hook | Shim call | Original routine, observed at | What it writes in the original (changes seen in the emulator, full and partial calibration) |
+|------|-----------|-------------------------------|----------------------------------------|
+| `cedar_hook_synth_calibrate_all(phy)` | `cedar_shim_synth_calibrate_all()` | 0x400d9a78..0x400d9a8a: tests flag bit 4 and calls 0x400d9934 | flag bit 4; frequency memory (hardware) |
+| `cedar_hook_rc_filter_measure(phy)` | `cedar_shim_rc_filter()` | 0x400d7908..0x400d7ba1, the whole of step B2 | `S[80]`, `S[84..89]`, flag bit 23 |
+| `cedar_hook_tx_dc_cal(phy)` | `cedar_shim_tx_dc_cal()` | ROM-table entry 69 with (address of the original's `S[12]`, the original's current PA code, its current baseband gain, 0) | `S[12..51]` |
+| `cedar_hook_tx_cap_tune(phy)` | `cedar_shim_tx_cap_tune()` | 0x400d7dd4..0x400d7f4f | `S[64..75]`, flag bit 18, channel data image |
+| `cedar_hook_supply_temp_ref(phy, arg)` | `cedar_shim_supply_temp_ref(arg)` | 0x400d8ce0..0x400d8d63, argument as a 16-bit value | `S[90..95]`, `S[192..195]`, flag bit 22 |
+| `cedar_hook_tx_iq_cal(phy)` | `cedar_shim_tx_iq_cal()` | 0x400d2870..0x400d294b | flag bit 14; **Likely** the TX IQ words `S[52..55]` (their values did not change in the emulator's model) |
+| `cedar_hook_tx_power_cal(phy, arg)` | `cedar_shim_tx_power_cal(arg)` | 0x400d86f4..0x400d8797, argument as an 8-bit value | `S[4..11]`, `S[81]` (left at 14), `S[96..119]`, `S[188..191]`, flag bit 20, current gain pair, channel data image |
+| `cedar_hook_bt_tx_dc_cal(phy)` | `cedar_shim_bt_tx_dc_cal()` | 0x400d1638..0x400d164a: tests flag bit 12 and calls 0x400d0584 | `S[152..175]`, flag bit 12 |
+| `cedar_hook_bt_tx_iq_cal(phy)` | `cedar_shim_bt_tx_iq_cal()` | 0x400d1654..0x400d1666: tests flag bit 11 and calls 0x400d0650 | flag bit 11; **Likely** the Bluetooth TX IQ words `S[146..151]` (not seen to change in the emulator's model) |
+| `cedar_hook_bt_tx_power_cal(phy)` | `cedar_shim_bt_tx_power_cal()` | 0x400d87e0..0x400d89d5 | `S[138]`, `S[144..145]`, flag bit 15, 0x3ffb0004, channel data image |
+| `cedar_hook_rx_dc_cal(phy, bt, rf, n_total, codes, n_rf)` | `cedar_shim_rx_dc_cal(bt, rf, n_rf)` | 0x400d1330..0x400d155f | RF DC and baseband DC words, channel data image; the Wi-Fi run also the RX IQ words and flag bit 10 |
+| `cedar_hook_cal_compare(phy, ref)` | `return cedar_shim_cal_compare(ref)` | 0x400d37d0..0x400d3ac6 with (null, `ref`, 1) | nothing |
+| `cedar_hook_cal_export(phy, cal_data)` | `cedar_shim_cal_export(cal_data)` | 0x400d33e0..0x400d3554 with (`cal_data`) | `K` only |
+
+Notes on single rows:
+
+- **Guard forms.** For steps A6 and the two Bluetooth calibrations the
+  routine the original's init calls is file-local (0x400d9934,
+  0x400d0584, 0x400d0650). Each has a global companion that tests the
+  same flag bit and then calls it. The hooks are called only while
+  the flag is clear, so the companion does the same thing, and no
+  further symbol of the original has to be made global.
+- **RC filter.** The original has no routine for the measurement
+  alone. The one there is measures when flag bit 23 is clear and then
+  always sets the filters up from the codes (`spec/init_overview.md`
+  3, step B2). Our code sets the filters up again after the hook, as
+  it does when the measurement is skipped. So when the measurement
+  runs, the hybrid repeats the set-up once: 30 accesses in the
+  emulator's I2C model, the same registers in the same order with the
+  same values written. This is the only place where a calibrating
+  hybrid init makes accesses the original does not.
+- **TX power.** The routine also has the "flag set" form (current
+  gain pair from the saved pair); the hook is called only with the
+  flag clear, so that form does not run here.
+- **RX DC.** The original's routine takes six arguments: mode,
+  address of the flags word, list of RF gain settings, number of
+  table entries, the table, number of RF settings. It uses the first,
+  third and sixth. The second, fourth and fifth are overwritten
+  before any use on both paths (the flags are reached by address, the
+  table is not looked at), so `n_total` and `codes` of the hook are
+  not passed on; the shim gives the address of the original's flags
+  word, 0 and a null pointer. `rf` is only read.
+- **Compare.** The original's routine compares the reference copy it
+  is given with its own saved block, which step 1 of the hook has
+  just made equal to ours. Its first argument (the calibration data)
+  is not used in this form and is passed as a null pointer. The
+  result is the count; the hook returns it unchanged.
+- **Export.** The original's routine reads its own saved block, DC
+  words and "Wi-Fi channels only" flag, reads the frequency memory
+  back from the hardware, and writes into the buffer it is given,
+  which is the caller's `cal_data` itself. Our entry point stamps the
+  buffer afterwards.
+
+Besides the map's items the calibrations write one variable of the
+original that is not in the map: 0x3ffb002e (calibration tone
+attenuation start), written by the TX capacitor tuning and the TX
+power calibration and read only by them. It stays in the original.
+
+For the two phase 8 hooks step 3 changes nothing; it is kept so that
+all hooks are alike.
+
+### (e) What `--wrap` redirects, and nested entry
+
+Calls from outside the original:
+
+| Caller | Calls | Redirected |
+|--------|-------|:---:|
+| ESP-IDF `phy_init.c`, `esp_phy_load_cal_and_init` | `register_chipv7_phy` | yes |
+| ESP-IDF `phy_init.c`, `esp_phy_enable` | `phy_wakeup_init` | yes |
+| ESP-IDF `phy_init.c`, `esp_phy_disable` and the deep-sleep preparation | `phy_close_rf` | yes |
+| `librtc.a`, one object (its power management) | `phy_close_rf` | yes |
+| `librftest.a`, `libbttestmode.a` (not linked into normal firmware) | all three / `register_chipv7_phy` | yes |
+
+Calls from inside the original: the only one is from its own
+`register_chipv7_phy` to `phy_wakeup_init`. Both are in one object
+file, so it is not redirected, and it no longer matters because that
+`register_chipv7_phy` is never run. Nothing in the original calls
+`register_chipv7_phy` or `phy_close_rf`.
+
+Of all wrapped names only five are referred to across object files
+inside the original; calls to every other wrapped name from inside
+the original run the original's function.
+
+| Wrapped name | Redirected when called from |
+|--------------|-----------------------------|
+| `chip_v7_set_chan_nomac` | the original's `register_chipv7_phy` (never run now), its noise floor routine 0x400d2274 (not on any init path, `spec/init_overview.md` 2) and the channel-by-frequency routine 0x400d1a30 (not on any init path) |
+| `disable_wifi_agc`, `enable_wifi_agc` | the original's `chip_v7_set_chan_nomac` (wrapped itself) |
+| `phy_dis_hw_set_freq`, `phy_en_hw_set_freq` | the original's `register_chipv7_phy` and `phy_wakeup_init` (never run now) |
+
+Calls back into a wrapped name while a calibration of part (d) runs,
+from full and partial calibration in the emulator (seeds 1 to 10;
+on about half of the seeds the retune takes its other path and there
+is no such call at all):
+
+| Inside the hook for | Calls | From | Runs |
+|---------------------|-------|------|------|
+| TX capacitor tuning, TX power calibration, Bluetooth TX power calibration, RX DC calibration | `phy_dis_hw_set_freq`, `phy_en_hw_set_freq` | the original's software retune (0x400dad14), same object file | the original's functions, on the original's variables |
+
+No calibration calls any of the three entry points, and none reaches
+a wrapper. The same holds for the original's table entries that ROM
+code reaches from our own code in init from stored data, wake and
+close: no call to a wrapped name at all.
+
+So today nothing nests. The wrappers are still written so that
+nesting cannot corrupt an init in progress:
+
+1. The structure `I` of part (a) is separate from the shared one, so
+   an M1 or M2 wrapper entered during a hook (or from an interrupt or
+   another task during init) cannot reset it.
+2. Because every hook exports before and imports after, an M1 or M2
+   wrapper entered from the original's code during a hook imports
+   current state, and what it exports is picked up by the hook's
+   import.
+3. The three M3 wrappers keep a static "in progress" byte. It is set
+   after step 1 of a wrapper (after the import) and cleared before
+   the wrapper returns. A wrapper that finds it set on entry is being
+   entered from inside a hook: it must not reset, import, store the
+   bytes of part (b) or export. It runs its portable entry point on
+   `&I` as it is and returns the result. The hook's import follows
+   and overwrites `I` from the original's variables, which that entry
+   point has not changed, so results are not carried; the case does
+   not occur with the pinned library and the rule only keeps it
+   memory-safe and bounded.
+
+### (f) Calibrating modes
+
+ESP-IDF's default mode is partial (0); it passes full (2) when it has
+no stored calibration data. In both, and in the fallback from a bad
+checksum, the hybrid runs like this: our entry point makes every
+decision of `spec/init_entry.md` 1.2 and runs phases 0 to 12; in
+phase 7 every calibration body runs in the original through its hook,
+on the original's variables; phase 8 compares and exports through the
+original and our code stamps the result.
+
+Expected result, from the emulator (`init_full`, `init_partial`,
+`init_badsum` with `--hybrid`, seeds 1 to 10): the same accesses in
+the same order as the original alone, except the one repeated filter
+set-up of part (d); the same return value; a byte-identical
+calibration structure; every variable of the original equal at the
+end; the same register, I2C, frequency memory and gain memory
+contents. The flags word is 0x00dfff38 after full and 0x00ffff38
+after partial calibration, as with the original.
+
+On a board the calibration results are measurements and will not be
+bit-equal between two boots; what should hold is the return value's
+meaning, flags as above, and results close to those of a build that
+runs the original alone (`CEDARPHY_PASSTHROUGH`).
+
+**First board test: this configuration.** Default sdkconfig (partial).
+On a board whose NVS holds no calibration data ESP-IDF passes full,
+gets 1 back and stores the data; on the next boot it passes partial
+with valid data, every calibration runs again, and the data is stored
+again only if 1 comes back.
+
+**Mode-none test.** Needs calibration data in NVS that passes the
+check: written by an earlier boot of the same board (the checksum
+covers the MAC address) with the same init data, by the hybrid or by
+the original. Then either build with `CONFIG_ESP_PHY_RF_CAL_NONE=y`,
+or wake from deep sleep (ESP-IDF then passes "none" whatever the
+configuration). In this test no calibration of the original runs: of
+the hooks only the four that are always called are reached, and their
+routines return at once because their flag bits are set. If NVS has
+no data ESP-IDF passes full instead; if the data fails the check our
+entry point falls back to full calibration, returns 1, and ESP-IDF
+does not store the result in mode "none".
+
+### How this was checked
+
+`analysis/emu/compare.py --hybrid CASE` runs our entry point on the
+second machine as the firmware will: table installed by the
+original's routine when our init asks for it, every table slot the
+original's, the original's variables in the machine's memory with our
+state exchanged through the map as the wrappers and hooks of parts
+(a), (b) and (d) say (including which exports each wrapper calls),
+and each hook routed to the original's routine of part (d). The
+comparison with the original alone is the usual one: trace, result,
+all of `.data` and `.bss`, output buffers, model state.
+
+| Cases | Seeds | Result |
+|-------|-------|--------|
+| `init_none`, `init_none_filled`, `init_none_foff`, `init_none_x26`, `init_none_opts`, `init_again` | 1..6 | identical |
+| `wakeup`, `wakeup_closed`, `wakeup_foff`, `close_rf` | 1..6 | identical |
+| `init_full`, `init_partial`, `init_badsum` (run to the end) | 1..10 | identical after removing the repeated filter set-up (30 accesses, checked to be a repetition) |
+| `init_none`, `wakeup` with `CEDAR_HYBRID_BYTES=0` (the two bytes of part (b) not written) | 1, 2 | differ, at the first I2C access to host 0 or 1: 288 and 168 extra accesses |
+
+Which calls are redirected was read from the hybrid test firmware
+linked earlier (call targets in the image) and from the symbol tables
+of the original's object files (which wrapped names are undefined in
+which object). The shim was compiled with the ESP32 toolchain and
+partially linked against the pinned library: every symbol it names
+resolves, all functions as global symbols.
+
+Not checkable without a board: the windows of part (b) against real
+interrupt activity, the wrapper's critical section nesting, and the
+time our flash-resident wake takes (the original keeps
+`phy_wakeup_init`, `phy_close_rf` and everything wake calls in IRAM,
+**Likely** for wake-up latency; ESP-IDF calls both with the flash
+cache on).
 
 ## Hardware layer on the target
 

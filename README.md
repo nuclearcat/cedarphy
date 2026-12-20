@@ -52,7 +52,9 @@ that it can carry whatever licence its authors choose.
    and one line of the CMake file beside it. To exchange state with the
    original library the firmware must link against the original's
    variables, and their link names are the only way to do that. The shim
-   takes their addresses and does nothing else; it was written on the
+   takes their addresses and, from M3 on, also forwards to the original's
+   calibration routines and its ROM table install by their link names,
+   one call each; it contains no logic of its own. It was written on the
    analysis side, not by the implementer, and it disappears together
    with the original library when the standalone build is reached.
 5. **Every spec statement is traceable** to an observation (address range
