@@ -170,7 +170,24 @@ struct cedar_cal {
     uint8_t  bt_atten_level[8];             /* digital attenuation per
                                                level, 0..64, 0.25 dB */
     uint8_t  bt_tx_atten;                   /* from the power
-                                               calibration */
+                                               calibration: the tone
+                                               attenuation that gives
+                                               11.5 dBm at 2442 MHz,
+                                               relative to 11; 0.25 dB,
+                                               -11..89 as a signed
+                                               byte */
+    int8_t   bt_atten_diff[5];              /* how much more of it
+                                               other frequencies need:
+                                               [1] 2412, [2] 2422,
+                                               [3] 2462 MHz, [4] a copy
+                                               of [3] standing for
+                                               2480.  [0] is the
+                                               reference frequency's
+                                               own entry, which nothing
+                                               writes.  For
+                                               Bluetooth-side code that
+                                               interpolates over its
+                                               channels */
     uint16_t bt_bb_gain;                    /* baseband gain code */
     uint16_t bt_tx_iq[3];                   /* I/Q corrections, one per
                                                calibrated setting */
@@ -197,9 +214,12 @@ struct cedar_cal {
     uint16_t loopback_iq;                   /* TX I/Q correction found
                                                through the loopback
                                                path, same format as
-                                               tx_iq.  Nothing here uses
-                                               it; it looks meant for
-                                               the RX I/Q calibration */
+                                               tx_iq.  The RX I/Q
+                                               calibration loads it, so
+                                               that the tone it loops
+                                               back is free of the
+                                               transmitter's own
+                                               imbalance */
 };
 
 /* The frequency memory holds a calibrated record for every channel;
@@ -210,6 +230,7 @@ struct cedar_cal {
 #define CEDAR_CAL_FLAG_RX_GAIN_MEM (1u << 5)   /* RX gain memory written */
 #define CEDAR_CAL_FLAG_BT_RX_DC    (1u << 8)
 #define CEDAR_CAL_FLAG_RX_TABLES   (1u << 9)   /* RX gain tables generated */
+#define CEDAR_CAL_FLAG_RX_IQ       (1u << 10)
 #define CEDAR_CAL_FLAG_BT_TX_IQ    (1u << 11)
 #define CEDAR_CAL_FLAG_BT_TX_DC    (1u << 12)
 #define CEDAR_CAL_FLAG_TX_IQ       (1u << 14)
@@ -231,11 +252,17 @@ struct cedar_phy {
     struct cedar_board board;
     struct cedar_cal   cal;
 
-    /* Receive DC-offset corrections (spec/state.md, spec/rx_gain.md).
-     * A word holds two 9-bit corrections. */
-    uint32_t rf_dc[34];                     /* RF stage: entries 9..19
-                                               per RF gain, 20..33 per
-                                               channel 1..14 */
+    /* Receive DC-offset corrections (spec/state.md, spec/rx_gain.md,
+     * spec/cal_rx.md).  A word holds two 9-bit corrections: the one
+     * for the arm the estimator reports first in its high half, the
+     * other in its low half. */
+    uint32_t rf_dc[34];                     /* RF stage: entries 0..8
+                                               per Bluetooth RF gain
+                                               setting, 9..19 per Wi-Fi
+                                               RF gain setting (init
+                                               fills 9..17), 20..33 per
+                                               channel 1..14 at the
+                                               highest RF gain in use */
     uint32_t bb_dc[4];                      /* baseband stage, by stage
                                                count */
     uint8_t  rx_bb_entries;                 /* top-of-table entries at
@@ -394,11 +421,21 @@ struct cedar_phy {
                                                reads and moves it */
     uint16_t bt_pa_code;                    /* Bluetooth PA code the
                                                level ladder is built
-                                               from; initially 0x7a */
+                                               from; initially 0x7a at
+                                               every boot, and replaced
+                                               by the Bluetooth TX power
+                                               calibration when that
+                                               runs and finds the level
+                                               more than 1 dB off */
     int8_t   bt_atten_offset;               /* added to bt_tx_atten */
     uint8_t  bt_gain_forced;                /* freezes the Bluetooth
                                                gain settings; most
                                                likely a test facility */
+    uint8_t  bt_power_track_en;             /* Bluetooth TX power
+                                               tracking enabled (raw
+                                               byte).  Its readers are
+                                               on the Bluetooth side,
+                                               outside this code */
     /* The RX gain tables generated at init, kept for the gain memory
      * write that follows in the same call.  (The reference holds them
      * on its stack; every reachable path generates before it uses
@@ -684,6 +721,40 @@ void cedar_txiq_cal_one(struct cedar_phy *phy, uint16_t bb_gain,
                         uint8_t atten, uint8_t mode);
 void cedar_tx_iq_calibrate(struct cedar_phy *phy);
 void cedar_bt_tx_iq_calibrate(struct cedar_phy *phy);
+
+/* RX calibrations (spec/cal_rx.md): the baseband estimator
+ * (ROM-table entries 81 to 84) with the "quietest of several" helper,
+ * the RX DC calibration with its parts, and the RX I/Q calibration. */
+void cedar_rom81_iq_est_enable(bool unused, uint16_t n);
+void cedar_rom82_iq_est_disable(void);
+void cedar_rom83_dc_iq_est(bool unused, uint16_t n, int32_t *out);
+void cedar_est_quietest(uint16_t n, int32_t *out);
+void cedar_rom84_pbus_rx_dco_cal(uint16_t n, int16_t *c, uint16_t delay_us,
+                                 bool print, bool print2);
+void cedar_rx_dc_retune(struct cedar_phy *phy, int8_t channel);
+uint8_t cedar_rx_dc_step(uint8_t mode, uint16_t n, int16_t *c);
+void cedar_rx_dc_order(uint32_t *chdc, const uint8_t *flag);
+void cedar_rx_dc_sweep(struct cedar_phy *phy, bool bt, uint8_t first,
+                       uint8_t end, const uint8_t *rf, uint8_t n_rf);
+void cedar_rx_dc_calibrate(struct cedar_phy *phy, bool bt, const uint8_t *rf,
+                           uint8_t n_rf);
+void cedar_rx_iq_calibrate(struct cedar_phy *phy, bool bt, int16_t tone,
+                           uint16_t *out, bool print);
+
+/* Bluetooth TX power calibration (spec/cal_bt_tx.md section 2), and
+ * three functions outside the init path (section 3): rerun the RX
+ * gain set-up with a number of top RF gain settings left out, the
+ * same as a choice of two (rx_gain_level: non-zero is what init does,
+ * zero the full RF gain range), and the switch of Bluetooth TX power
+ * tracking (phy_bt_power_track).  The reruns cost a Wi-Fi RX DC
+ * calibration and leave the synthesiser at 2437 MHz; gating the
+ * receiver and returning to the channel are the caller's business. */
+uint16_t cedar_bt_bb_gain(uint16_t index);
+void cedar_bt_tx_power_calibrate(struct cedar_phy *phy);
+void cedar_rx_gain_rerun(struct cedar_phy *phy, uint8_t drop);
+void cedar_rx_gain_level(struct cedar_phy *phy, bool level);
+void cedar_phy_bt_power_track(struct cedar_phy *phy, uint8_t enable);
+void cedar_temp_sensor_setup(void);
 
 /* Baseband half (spec/init_baseband.md): steps B1..B16, the RX gain
  * tables, the register init; ROM-table entries 71 and 105. */

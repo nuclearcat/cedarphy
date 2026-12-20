@@ -14,7 +14,10 @@
  * 94 follow spec/cal_tx_power.md section 1; the two detector ones
  * reach entry 76 as the table would, in the portable code.  Entries
  * 10, 69, 74 and 80 follow spec/cal_tx_dc_iq.md; 69 reaches entries 68
- * and 70 in the portable code likewise.  A peripheral register is one
+ * and 70 in the portable code likewise.  Entries 8, 50 and 85 to 89
+ * follow spec/init_defaults.md 3.8 and spec/cal_rx.md section 4; 89
+ * reaches the estimator, entries 81 and 82, in the portable code.  A
+ * peripheral register is one
  * register under its 0x3ff4xxxx and its 0x6000xxxx address.
  */
 #include <stdarg.h>
@@ -430,6 +433,30 @@ void cedar_hal_rom55_pbus_set_dco(uint16_t *words)
     cedar_rom46_pbus_force_test(3, 2, words[3]);
 }
 
+void cedar_hal_rom50_pbus_set_rxgain(uint32_t code)
+{
+    uint16_t r = cedar_hal_rom47_pbus_rd(0, 1);
+    uint32_t w2 = (code & 7u) << 6;
+
+    for (unsigned bit = 3; bit <= 8; bit++)
+        w2 |= ((code >> bit) & 1u) << (8 - bit);
+    cedar_rom46_pbus_force_test(1, 2, (uint16_t)w2);
+    cedar_rom46_pbus_force_test(0, 1,
+                                (uint16_t)((r & 0x185u)
+                                           | ((code >> 10) & 1u) << 1
+                                           | ((code >> 11) & 15u) << 3));
+}
+
+void cedar_hal_rom8_set_loopback_gain(uint16_t pa, uint16_t chain_en,
+                                      uint16_t bb)
+{
+    cedar_rom46_pbus_force_test(4, 1, 127);
+    cedar_rom46_pbus_force_test(5, 1, pa);
+    cedar_rom46_pbus_force_test(0, 1, chain_en);
+    cedar_rom46_pbus_force_test(1, 1, 0x1f9);
+    cedar_rom46_pbus_force_test(1, 2, bb);
+}
+
 /* ------------------------------------------------------------------ */
 /* ROM routines of the baseband init, modelled step by step as         */
 /* spec/init_baseband.md section 8 and spec/init_entry.md 4.3 give     */
@@ -532,6 +559,147 @@ int8_t cedar_hal_rom74_txiq_set_reg(int8_t value, bool gain)
 int32_t cedar_hal_rom80_abs_temp(int32_t value)
 {
     return value < 0 ? -value : value;
+}
+
+/* ROM entries 85 to 89, spec/cal_rx.md sections 4.2 to 4.6.  They
+ * reach the estimator (entries 81 and 82) and the tone as the table
+ * would. */
+#define REG_IQC 0x600050dcu
+
+static int8_t rom86_rxiq_set_reg(int8_t value, bool gain)
+{
+    int lim = gain ? 15 : 31;
+    uint8_t r = value > lim ? (uint8_t)lim
+                : value < -lim ? (uint8_t)-lim : (uint8_t)value;
+    uint32_t v = cedar_hal_reg_read_raw(REG_IQC);
+
+    if (gain)
+        v = (v & ~(0x1fu << 16)) | (uint32_t)(r & 0x1fu) << 16;
+    else
+        v = (v & ~(0x3fu << 21)) | (uint32_t)(r & 0x3fu) << 21;
+    cedar_hal_reg_write(REG_IQC, v);
+    return (int8_t)r;
+}
+
+static int64_t wrap64(uint64_t v)
+{
+    return (int64_t)v;
+}
+
+static void rom85_rxiq_get_mis(uint8_t shift, int8_t *out, bool print)
+{
+    static const uint32_t addr[4] = {
+        0x60006080u, 0x6000608cu, 0x60006088u, 0x60006084u
+    };
+    unsigned sh = (unsigned)(shift - 2) & 31u;
+    int32_t w[4];
+    int32_t sm, df, cs, ad;
+    int64_t den, n1, n2, q1, q2;
+
+    for (unsigned i = 0; i < 4; i++) {
+        int32_t v = (int32_t)cedar_hal_reg_read_raw(addr[i]);
+
+        w[i] = v >= 0 ? v >> sh : ~(~v >> sh);
+    }
+    /* A, D, X, B */
+    sm = (int32_t)((uint32_t)w[0] + (uint32_t)w[1]);
+    df = (int32_t)((uint32_t)w[3] - (uint32_t)w[2]);
+    cs = (int32_t)((uint32_t)w[2] + (uint32_t)w[3]);
+    ad = (int32_t)((uint32_t)w[0] - (uint32_t)w[1]);
+    den = wrap64((uint64_t)((int64_t)sm * sm) + (uint64_t)((int64_t)df * df));
+    n1 = wrap64((uint64_t)((int64_t)sm * ad) - (uint64_t)((int64_t)df * cs));
+    n2 = wrap64((uint64_t)((int64_t)sm * cs) + (uint64_t)((int64_t)df * ad));
+    if (den == 0)
+        den = 1;
+    q1 = wrap64((uint64_t)n1 << 9) / den;
+    q2 = wrap64((uint64_t)n2 << 9) / den;
+    out[0] = (int8_t)(((int8_t)(uint8_t)(uint64_t)q1 + 1) >> 1);
+    out[1] = (int8_t)(((int8_t)(uint8_t)(uint64_t)q2 + 1) >> 1);
+    if (print) {
+        (void)cedar_hal_reg_read_raw(0x600060e4u);
+        cedar_hal_printf("%d %d\n", out[0], out[1]);
+    }
+}
+
+static void rom87_rxiq_cover_mg_mp(uint8_t shift, int8_t *g_out,
+                                   int8_t *p_out, bool print)
+{
+    uint16_t len = (uint16_t)(1u << shift);
+    uint8_t g = 0, p = 0;
+    int v;
+
+    for (int round = 0; round < 2; round++) {
+        int8_t mis[2];
+        uint8_t k = (uint8_t)((((int8_t)p * (int8_t)p + 128) >> 8) & 0xff);
+
+        g = (uint8_t)rom86_rxiq_set_reg((int8_t)(uint8_t)(g - k), true);
+        p = (uint8_t)rom86_rxiq_set_reg((int8_t)p, false);
+        cedar_rom81_iq_est_enable(true, len);
+        rom85_rxiq_get_mis(shift, mis, print);
+        g = (uint8_t)(k + mis[0] + g);
+        p = (uint8_t)(p - mis[1]);
+        cedar_rom82_iq_est_disable();
+    }
+    v = (int8_t)g;
+    v = v > 15 ? 15 : v < -15 ? -15 : v;
+    g = (uint8_t)v;
+    (void)rom86_rxiq_set_reg((int8_t)g, true);
+    v = (int8_t)p;
+    v = v > 31 ? 31 : v < -31 ? -31 : v;
+    p = (uint8_t)v;
+    (void)rom86_rxiq_set_reg((int8_t)p, false);
+    *g_out = (int8_t)g;
+    *p_out = (int8_t)p;
+}
+
+static void rom88_rfcal_rxiq(uint8_t shift, int16_t tone, uint8_t att,
+                             int8_t *out, bool print)
+{
+    int8_t g, p;
+
+    cedar_hal_reg_write(REG_IQC, cedar_hal_reg_read_raw(REG_IQC) | 1u << 27);
+    cedar_hal_reg_write(REG_IQC,
+                        cedar_hal_reg_read_raw(REG_IQC) & ~(1u << 28));
+    cedar_hal_rom17_start_tx_tone_step(true, tone, att, false, 0, 0);
+    rom87_rxiq_cover_mg_mp(shift, &g, &p, print);
+    cedar_hal_rom19_stop_tx_tone(1);
+    out[0] = g;
+    out[1] = p;
+}
+
+uint16_t cedar_hal_rom89_get_rfcal_rxiq_data(int16_t tone, uint8_t atten,
+                                             bool print)
+{
+    int16_t sg = 0, sp = 0;
+    int8_t pg = 0, pp = 0;
+    int rg = 0, rp = 0;
+
+    record(OP_ROM, 89, (uint32_t)tone, atten, print, 0, 0);
+    for (int n = 1; n <= 4; n++) {
+        int8_t m[2];
+
+        rom88_rfcal_rxiq(14, tone, atten, m, print);
+        if (print)
+            cedar_hal_printf("%d %d %d\n", n, m[0], m[1]);
+        if (n >= 2 && abs(pg - m[0]) < 2 && abs(pp - m[1]) < 2) {
+            rg = ((m[0] + pg + 1) >> 1) & 0xff;
+            rp = ((m[1] + pp + 1) >> 1) & 0xff;
+            break;
+        }
+        sg = (int16_t)(sg + m[0]);
+        sp = (int16_t)(sp + m[1]);
+        pg = m[0];
+        pp = m[1];
+        if (n == 4) {
+            rg = ((sg + 2) >> 2) & 0xff;
+            rp = ((sp + 2) >> 2) & 0xff;
+        }
+    }
+    rg = (int8_t)rg;
+    rp = (int8_t)rp;
+    rg = rg > 15 ? 15 : rg < -15 ? -15 : rg;
+    rp = rp > 31 ? 31 : rp < -31 ? -31 : rp;
+    return (uint16_t)(((unsigned)rg & 0x1fu) << 6 | ((unsigned)rp & 0x3fu));
 }
 
 int16_t cedar_hal_rom77_txtone_linear_pwr(bool mean)
@@ -719,6 +887,12 @@ void cedar_hook_rx_dc_cal(struct cedar_phy *phy, bool bt, const uint8_t *rf,
            n_rf, 0);
     if (!bt)
         phy->cal.done_flags |= 1u << 10;
+}
+
+void cedar_hook_rx_iq_cal(struct cedar_phy *phy)
+{
+    (void)phy;
+    record(OP_HOOK, 10, 0, 0, 0, 0, 0);
 }
 
 int cedar_hook_cal_compare(struct cedar_phy *phy, const uint8_t *ref)
