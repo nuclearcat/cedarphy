@@ -13,7 +13,7 @@ Those live in the original's global variables.
 So for hybrid builds the layout of that state is an interface between
 two binaries, and is recorded here as offsets. A standalone build (M3
 onwards) owns its state and is free to lay it out differently; only the
-calibration data format (`spec/cal_data.md`, pending) stays fixed.
+calibration data format (`spec/cal_data.md`) stays fixed.
 
 The original's variable names are needed to link against it in a
 hybrid build. They appear only in the hybrid shim source, not in specs

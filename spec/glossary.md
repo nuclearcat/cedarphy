@@ -130,6 +130,7 @@ column are the ones the specs use.
 | 0x3ff5c02c | [7:0] | **Likely** RX gain offset (RSSI calibration) for the OFDM path, signed | channel_change 7.2 |
 | | bit 23, [31:24] | **Likely** force the RX gain table index: enable and index (written by ROM-table entry 14) | not used in M1 |
 | 0x3ff5c030 (`AGC_B`) | [5:4] | **Likely** AGC run mode: 1 = running, 0 = stopped | channel_change 2 |
+| | bit 8 | **Guess** receiver hold, set and cleared by ROM-table entries 0..3 around MAC protection | init_entry |
 | 0x3ff5c038 (`AGC_C`) | bit 26 | **Guess** AGC restart or "reload settings" request. It is set on both disable and enable and never cleared by this code, so it is either self-clearing or a level that only matters the first time. | channel_change 2 |
 | 0x3ff5c050 | [9:0] | **Likely** measured noise floor, same format as 0x3ff5c018[14:5] | not used in M1 |
 | 0x3ff5c07c (`AGC_E`) | [23:16] | **Guess** a signed level, 0x9c = -100. Same bit position as the detection threshold in `AGC_A`; restored whenever hardware switching is re-enabled, so probably something a Bluetooth-side step changes. | channel_change 6 |

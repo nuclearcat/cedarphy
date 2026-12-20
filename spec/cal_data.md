@@ -210,7 +210,7 @@ record; the entry point passes `K + 12`.
 ### 3.3 Store one frequency memory record
 
 Observed at 0x400d97b4..0x400d9822. Arguments: record number `c` (low
-8 bits) and three words. `a = (3c) & 0xff`. For `k` = 0, 1, 2:
+8 bits) and a pointer to three words. `a = (3c) & 0xff`. For `k` = 0, 1, 2:
 
 1. Read `FSW` through `esp_dport_access_reg_read`; write
    `FSW <- (value & 0xffffff00) | a`.

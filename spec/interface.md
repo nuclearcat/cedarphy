@@ -58,8 +58,7 @@ Data that crosses this boundary:
 - `esp_phy_calibration_mode_t`: partial (0), none (1), full (2).
 
 The layout inside the opaque parts is defined by the library and is
-specified separately (`spec/init_data.md`, `spec/cal_data.md`, to be
-written).
+specified separately (`spec/init_data.md`, `spec/cal_data.md`).
 
 **Meaning (not normative).**
 
@@ -70,8 +69,10 @@ written).
   **Guess** the vendor's internal generation name of the ESP32 radio.
   The return value reports whether the stored calibration data passed
   the library's check: `phy_init.c` compares it with
-  `ESP_CAL_DATA_CHECK_FAIL` and, on that value, repeats the call with
-  full calibration (**Known**).
+  `ESP_CAL_DATA_CHECK_FAIL` and, on that value, stores the block the
+  library has just filled; it does not call again, because the library
+  has already fallen back to a full calibration by itself (**Known**,
+  `spec/cal_data.md` 6).
 - `phy_wakeup_init`: re-initialise registers that lost their contents
   while the modem was powered down, from the saved calibration block,
   without calibrating (**Likely**).

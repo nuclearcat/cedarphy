@@ -23,7 +23,7 @@ from each step.
 |-------|---------|------------------|
 | `BBRST` | 0x3ff00024 (`DPORT_WIFI_BB_CFG_REG`) | bit 0: baseband reset |
 | `AGC_A` | 0x3ff5c01c | [23:16] |
-| `AGC_B` | 0x3ff5c030 | [5:4] |
+| `AGC_B` | 0x3ff5c030 | [5:4]; bit 8 (ROM-table entries 0..3 only) |
 | `AGC_C` | 0x3ff5c038 | bit 26 |
 | `AGC_D` | 0x3ff5c080 | bit 0 |
 | `AGC_E` | 0x3ff5c07c | [23:16] |
@@ -161,8 +161,11 @@ does that itself around the call).
 3. `AGC_A[23:16] <- 0x0c`
 4. `AGC_C` bit 26 <- 1
 
-The same two functions are installed in ROM-table entries 0 and 2
-(disable) and 1 and 3 (enable).
+Neither function is in the ROM table; both are only called directly.
+After the install, ROM-table entries 0 and 2 hold one routine and
+entries 1 and 3 another, each a single read-modify-write of bit 8 of
+`AGC_B` (`spec/init_entry.md`). (An earlier version of this section
+said the two AGC functions were installed there; that was wrong.)
 
 **Meaning (not normative).**
 
@@ -177,10 +180,11 @@ The same two functions are installed in ROM-table entries 0 and 2
   raised first, so nothing new is detected while the loop is being
   stopped; on enable the hold is released first and the threshold is
   restored after the loop runs again.
-- Two names per function in the ROM table: **Likely** historical. ROM
-  has a short and a long variant of each (`rom_disable_agc` and
-  `rom_phy_disable_agc`); the library replaces all four with the same
-  two routines so every caller gets the same behaviour.
+- ROM-table entries 0..3: the ROM has a short pair acting on bit 29 of
+  `AGC_B` and a long pair that also touches bit 29 of 0x3ff5c038; the
+  library replaces all four with one pair acting on bit 8 of `AGC_B`
+  (**Known**). What bit 8 does is a **Guess**: a receiver hold used
+  while the MAC is being protected (`spec/init_entry.md`).
 
 ## 3. Bandwidth configuration
 

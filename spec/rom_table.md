@@ -180,9 +180,9 @@ name for this radio; `qdb` quarter dB.
 
 | # | ROM function | What it does | Confidence |
 |--:|--------------|--------------|------------|
-| 0 | `rom_phy_disable_agc` | Stop the receiver gain control and block detection (`spec/channel_change.md` 2). Same routine as entry 2 after replacement. | **Likely** |
-| 1 | `rom_phy_enable_agc` | Restart it. Same routine as entry 3 after replacement. | **Likely** |
-| 2 | `rom_disable_agc` | As entry 0; the shorter ROM original touches the run-mode field only. | **Likely** |
+| 0 | `rom_phy_disable_agc` | After replacement: set bit 8 of 0x3ff5c030, one read-modify-write (`spec/init_entry.md`). Same routine as entry 2. Not the four-step AGC stop of `spec/channel_change.md` 2, which is not in the table. | **Known** (what it does), **Guess** (a receiver hold) |
+| 1 | `rom_phy_enable_agc` | After replacement: clear that bit. Same routine as entry 3. | **Known** |
+| 2 | `rom_disable_agc` | As entry 0. The ROM originals act on bit 29 instead. | **Known** |
 | 3 | `rom_enable_agc` | As entry 1. | **Likely** |
 | 4 | `rom_phy_disable_cca` | Force "channel clear" so transmission does not wait for the medium: sets and clears override bits in 0x3ff5c074. For tests and calibration. | **Likely** |
 | 5 | `rom_phy_enable_cca` | Remove that override. | **Likely** |
