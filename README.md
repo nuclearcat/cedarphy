@@ -94,11 +94,6 @@ require the `cedarphy` component.
 - [`idf/cedarphy/`](idf/cedarphy/) is the ESP-IDF component for the
   hybrid build.
 
-Much of the analysis, specification and implementation was done with
-an AI assistant, in separate sessions for the two sides of the clean
-room: the one that writes `src/` is never shown the original library,
-its disassembly or the analysis output.
-
 Side results that may interest radio people:
 [`spec/narrowband.md`](spec/narrowband.md) looks at whether the chip
 can run channels narrower than 20 MHz, and
