@@ -7,7 +7,8 @@
  * of the form CEDAR_WRAP(name); C code defines CEDAR_WRAP and includes
  * the file, which is why it has no include guard.
  *
- * spec/hybrid_link.md "Entry points taken over in M1" and "... in M2".
+ * spec/hybrid_link.md "Entry points taken over in M1", "... in M2" and
+ * "... in M3".
  * Written from the specifications in spec/.
  */
 CEDAR_WRAP(chip_v7_set_chan_nomac)
@@ -33,3 +34,6 @@ CEDAR_WRAP(phy_set_most_tpw)
 CEDAR_WRAP(phy_get_most_tpw)
 CEDAR_WRAP(set_rx_sense)
 CEDAR_WRAP(tx_pwctrl_background)
+CEDAR_WRAP(register_chipv7_phy)
+CEDAR_WRAP(phy_wakeup_init)
+CEDAR_WRAP(phy_close_rf)

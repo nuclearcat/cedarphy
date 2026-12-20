@@ -1,18 +1,23 @@
 /*
  * Entry points taken over from the original PHY library.
  *
- * The firmware keeps the original library for initialisation,
- * the calibrations, and is linked with --wrap=NAME for each of the
- * functions below (the list is in cedar_wrap_list.h).  A call to NAME then arrives at
- * __wrap_NAME here, and that includes the calls the original library
- * makes to these functions itself wherever the call goes through the
- * symbol.  So the original's initialisation runs these replacements
- * too, and one can be entered before initialisation has finished.
+ * The firmware keeps the original library for the calibrations and
+ * for everything not replaced yet, and is linked with --wrap=NAME for
+ * each of the functions below (the list is in cedar_wrap_list.h).  A
+ * call to NAME then arrives at __wrap_NAME here.  That includes calls
+ * the original library makes to these functions itself, but only
+ * those that cross from one of its object files to another: the
+ * linker redirects undefined references and nothing else, so a call
+ * between two functions of one object file of the original still
+ * runs the original's function.  In particular the original's
+ * low-level I2C routines and its software retune keep calling the
+ * original's frequency-switching functions, on the original's
+ * variables.  Where a call is redirected, a replacement can be
+ * entered before initialisation has finished.
  *
- * The two frequency-switching functions are in the set not only
- * because the channel set uses them: the original's I2C path and the
- * RTC library call them to pause the channel sequencer around their
- * own bus traffic.
+ * The two frequency-switching functions are in the set because the
+ * channel set uses them and because the RTC library calls them to
+ * pause the channel sequencer around its own bus traffic.
  *
  * State.  The portable code keeps its own state structure; the
  * original's variables are reached through a map supplied by a
@@ -69,6 +74,10 @@
  *                                                the frequency memory,
  *                                                no state variable
  *
+ *   register_chipv7_phy      yes      init       see "Initialisation"
+ *   phy_wakeup_init          yes      two bytes  below
+ *   phy_close_rf             yes      run-time
+ *
  * get_phy_version_str is deliberately not taken over: it returns the
  * address of a buffer, and callers keep seeing the original's.
  *
@@ -76,14 +85,16 @@
  * inside these entry points at once: the original relies on its
  * callers for that, and so does this.
  *
- * spec/hybrid_link.md "Mechanism", "Entry points taken over in M1" and
- * "Entry points taken over in M2".
+ * spec/hybrid_link.md "Mechanism" and "Entry points taken over in M1",
+ * "... in M2", "... in M3".
  * Written from the specifications in spec/.
  */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "cedar_phy.h"
+#include "cedar_hal.h"
+#include "cedar_hooks.h"
 #include "cedar_hybrid.h"
 #include "cedar_shim.h"
 
@@ -110,6 +121,10 @@ void __wrap_phy_set_most_tpw(int8_t power);
 int8_t __wrap_phy_get_most_tpw(void);
 void __wrap_set_rx_sense(int dbm);
 void __wrap_tx_pwctrl_background(int apply, int print);
+int __wrap_register_chipv7_phy(const uint8_t *init_data, uint8_t *cal_data,
+                               int cal_mode);
+void __wrap_phy_wakeup_init(void);
+void __wrap_phy_close_rf(void);
 
 /* Every name in the list must have its wrapper here: a listed name
  * without one fails to compile on this line.  (The reverse, a wrapper
@@ -341,3 +356,304 @@ void __wrap_tx_pwctrl_background(int apply, int print)
     cedar_tx_pwctrl_background(phy, apply, print);
     cedar_hybrid_export_tracking(phy, map);
 }
+
+/* ------------------------------------------------------------------ */
+/* Initialisation, wake and close (spec/init_entry.md)                 */
+/* ------------------------------------------------------------------ */
+
+/*
+ * These three drive the whole bring-up from the portable code.  The
+ * original library still supplies the ROM table install and every
+ * calibration; the portable code reaches those through the hooks at
+ * the end of this file.  With stored calibration data and mode "none"
+ * no calibration of the original runs at all.
+ *
+ * They have a state structure of their own.  The other wrappers reset
+ * and refill the shared one on every entry, and an init runs for a
+ * long time with interrupts and other tasks alive and hands control
+ * to the original at every hook: sharing would let any of them wipe
+ * the init in progress.  The structure also has to keep, across the
+ * hooks of one call, what exists nowhere in the original: the
+ * generated RX gain tables and the image of the saved block.
+ *
+ * Two bytes of the original are written directly, before the entry
+ * point runs: "initialised" and "keep hardware switching off".  The
+ * original's low-level I2C routines, which every I2C access of ours
+ * ends in, and its own phy_en_hw_set_freq read them.  Left at 0
+ * during our init, every access to I2C hosts 0 and 1 would be wrapped
+ * in a pause of the channel sequencer and would end by switching
+ * hardware frequency control back on in the middle of init.  They are
+ * set a little earlier and cleared a little later than the original
+ * does it; in those windows our code makes no I2C access and enters
+ * no code of the original.
+ */
+static struct cedar_phy init_state;
+
+/* Set while one of the three is running on init_state.  Nothing
+ * nests today; if one of them were ever entered from inside a hook it
+ * must leave the state and the original's variables alone, so it only
+ * runs its entry point on the state as it is. */
+static uint8_t init_in_progress;
+
+static void store_init_bytes(const struct cedar_orig_map *map,
+                             uint8_t initialised, uint8_t keep_off)
+{
+    if (map->initialised)
+        *map->initialised = initialised;
+    if (map->keep_hw_switch_off)
+        *map->keep_hw_switch_off = keep_off;
+}
+
+/*
+ * register_chipv7_phy.  init_data: the 128 bytes of board data;
+ * cal_data: the 1904-byte calibration data block; cal_mode: 0
+ * partial, 1 none, 2 full.  Returns 1 when cal_data holds results
+ * the firmware should store.
+ *
+ * No critical section: the original takes none around its init, and
+ * a calibration lasts far too long for one.  The export at the end
+ * covers everything init writes, the three flag bytes included.
+ */
+int __wrap_register_chipv7_phy(const uint8_t *init_data, uint8_t *cal_data,
+                               int cal_mode)
+{
+    const struct cedar_orig_map *map;
+    int ret;
+
+    if (init_in_progress)
+        return cedar_register_chipv7_phy(&init_state, init_data, cal_data,
+                                         cal_mode);
+
+    map = cedar_shim_orig_map();
+    cedar_phy_reset(&init_state);
+    cedar_hybrid_import(&init_state, map);
+    init_in_progress = 1;
+    store_init_bytes(map, 1, 1);
+    ret = cedar_register_chipv7_phy(&init_state, init_data, cal_data,
+                                    cal_mode);
+    cedar_hybrid_export_init(&init_state, map);
+    init_in_progress = 0;
+    return ret;
+}
+
+/*
+ * phy_wakeup_init.  Wake leaves every variable of the original as it
+ * found it, so nothing is exported; only the two bytes are put back
+ * from our state, where both are 0 again.
+ *
+ * The critical section is ours, not the original's behaviour as
+ * such: the original does all of its wake inside this critical
+ * section, and taking it here makes the import and the byte stores
+ * atomic with the entry point in the same way.  The entry point takes
+ * it again inside; it nests.
+ */
+void __wrap_phy_wakeup_init(void)
+{
+    const struct cedar_orig_map *map;
+    uint32_t key;
+
+    if (init_in_progress) {
+        cedar_phy_wakeup_init(&init_state);
+        return;
+    }
+
+    key = cedar_hal_enter_critical();
+    map = cedar_shim_orig_map();
+    cedar_phy_reset(&init_state);
+    cedar_hybrid_import(&init_state, map);
+    init_in_progress = 1;
+    store_init_bytes(map, 1, 1);
+    cedar_phy_wakeup_init(&init_state);
+    store_init_bytes(map, init_state.initialised ? 1 : 0,
+                     init_state.keep_hw_switch_off);
+    init_in_progress = 0;
+    cedar_hal_exit_critical(key);
+}
+
+/*
+ * phy_close_rf.  Runs with the two bytes at 0, as in the original.
+ * What it writes, the last noise reading and what the noise check
+ * inside it stores, is all in the run-time group.
+ */
+void __wrap_phy_close_rf(void)
+{
+    const struct cedar_orig_map *map;
+    uint32_t key;
+
+    if (init_in_progress) {
+        cedar_phy_close_rf(&init_state);
+        return;
+    }
+
+    key = cedar_hal_enter_critical();
+    map = cedar_shim_orig_map();
+    cedar_phy_reset(&init_state);
+    cedar_hybrid_import(&init_state, map);
+    init_in_progress = 1;
+    cedar_phy_close_rf(&init_state);
+    cedar_hybrid_export_runtime(&init_state, map);
+    init_in_progress = 0;
+    cedar_hal_exit_critical(key);
+}
+
+/* ------------------------------------------------------------------ */
+/* The calibrations, still the original's (src/cedar_hooks.h)          */
+/* ------------------------------------------------------------------ */
+
+/*
+ * A calibration of the original works on the original's own
+ * variables: it reads the saved block, the board parameters, the RX
+ * DC words, the current gain pair and the flag bytes, and leaves its
+ * results in the saved block and in single variables.  So every hook
+ * first writes our whole state across, all three groups, then runs
+ * the original's routine through the shim, then takes every item of
+ * the map back.  The state is not reset in between: what the map
+ * does not cover (the RX gain tables of the call in progress) must
+ * survive.
+ *
+ * An M1 or M2 wrapper entered from the original's code meanwhile
+ * therefore imports current state, and whatever it exports is picked
+ * up by the import here.
+ */
+static const struct cedar_orig_map *hook_enter(const struct cedar_phy *phy)
+{
+    const struct cedar_orig_map *map = cedar_shim_orig_map();
+
+    cedar_hybrid_export_init(phy, map);
+    cedar_hybrid_export_runtime(phy, map);
+    cedar_hybrid_export_tracking(phy, map);
+    return map;
+}
+
+static void hook_leave(struct cedar_phy *phy,
+                       const struct cedar_orig_map *map)
+{
+    cedar_hybrid_import(phy, map);
+}
+
+/* Synthesiser calibration at every frequency; fills the frequency
+ * memory and sets flag bit 4. */
+void cedar_hook_synth_calibrate_all(struct cedar_phy *phy)
+{
+    const struct cedar_orig_map *map = hook_enter(phy);
+
+    cedar_shim_synth_calibrate_all();
+    hook_leave(phy, map);
+}
+
+/* The original has no routine for the RC measurement alone: the one
+ * there measures and then sets the filters up from the codes.  The
+ * portable code sets them up again after the hook, so a calibrating
+ * init writes those filter registers twice, with the same values. */
+void cedar_hook_rc_filter_measure(struct cedar_phy *phy)
+{
+    const struct cedar_orig_map *map = hook_enter(phy);
+
+    cedar_shim_rc_filter();
+    hook_leave(phy, map);
+}
+
+/* ROM-table entry 69 on the original's TX DC table and gain pair. */
+void cedar_hook_tx_dc_cal(struct cedar_phy *phy)
+{
+    const struct cedar_orig_map *map = hook_enter(phy);
+
+    cedar_shim_tx_dc_cal();
+    hook_leave(phy, map);
+}
+
+void cedar_hook_tx_cap_tune(struct cedar_phy *phy)
+{
+    const struct cedar_orig_map *map = hook_enter(phy);
+
+    cedar_shim_tx_cap_tune();
+    hook_leave(phy, map);
+}
+
+void cedar_hook_supply_temp_ref(struct cedar_phy *phy, int arg)
+{
+    const struct cedar_orig_map *map = hook_enter(phy);
+
+    cedar_shim_supply_temp_ref(arg);
+    hook_leave(phy, map);
+}
+
+void cedar_hook_tx_iq_cal(struct cedar_phy *phy)
+{
+    const struct cedar_orig_map *map = hook_enter(phy);
+
+    cedar_shim_tx_iq_cal();
+    hook_leave(phy, map);
+}
+
+/* Leaves the current channel at 14 and the chosen gain pair as the
+ * current one. */
+void cedar_hook_tx_power_cal(struct cedar_phy *phy, int arg)
+{
+    const struct cedar_orig_map *map = hook_enter(phy);
+
+    cedar_shim_tx_power_cal(arg);
+    hook_leave(phy, map);
+}
+
+void cedar_hook_bt_tx_dc_cal(struct cedar_phy *phy)
+{
+    const struct cedar_orig_map *map = hook_enter(phy);
+
+    cedar_shim_bt_tx_dc_cal();
+    hook_leave(phy, map);
+}
+
+void cedar_hook_bt_tx_iq_cal(struct cedar_phy *phy)
+{
+    const struct cedar_orig_map *map = hook_enter(phy);
+
+    cedar_shim_bt_tx_iq_cal();
+    hook_leave(phy, map);
+}
+
+void cedar_hook_bt_tx_power_cal(struct cedar_phy *phy)
+{
+    const struct cedar_orig_map *map = hook_enter(phy);
+
+    cedar_shim_bt_tx_power_cal();
+    hook_leave(phy, map);
+}
+
+/* The original's routine does not look at the table or its length:
+ * it rebuilds what it needs from the list of RF settings.  So only
+ * the mode, the list and its length go across. */
+void cedar_hook_rx_dc_cal(struct cedar_phy *phy, bool bt, const uint8_t *rf,
+                          uint8_t n_total, const uint16_t *codes,
+                          uint8_t n_rf)
+{
+    const struct cedar_orig_map *map = hook_enter(phy);
+
+    (void)n_total;
+    (void)codes;
+    cedar_shim_rx_dc_cal(bt, rf, n_rf);
+    hook_leave(phy, map);
+}
+
+/* The original compares the reference copy with its own saved block,
+ * which the export has just made equal to ours. */
+int cedar_hook_cal_compare(struct cedar_phy *phy, const uint8_t *ref)
+{
+    const struct cedar_orig_map *map = hook_enter(phy);
+    int n = cedar_shim_cal_compare(ref);
+
+    hook_leave(phy, map);
+    return n;
+}
+
+/* The original reads its own saved block and DC words, reads the
+ * frequency memory back from the hardware, and writes into the
+ * caller's buffer. */
+void cedar_hook_cal_export(struct cedar_phy *phy, uint8_t *cal_data)
+{
+    const struct cedar_orig_map *map = hook_enter(phy);
+
+    cedar_shim_cal_export(cal_data);
+    hook_leave(phy, map);
+}
+
