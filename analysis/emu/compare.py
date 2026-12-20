@@ -77,13 +77,16 @@ M3"), and compares that with the original alone:
   compare.py --hybrid --ours synth init_full
   compare.py --hybrid --ours '' init_full
 
-Four calibrations exist in src/ and as hooks (src/cedar_hooks.h: the
+Seven calibrations exist in src/ and as hooks (src/cedar_hooks.h: the
 synthesiser calibration, the RC measurement, the comparison and the
-export of phase 8; spec/cal_synth_rc.md 6). --ours LIST says which of
-synth, rc, compare, export run in our code: the library is built with
-the CEDAR_USE_HOOK_... macro of every other one, under a name of its
-own in build/host/. The default is all four; '' sends all four to the
-original, which is the arrangement before they were implemented. A
+export of phase 8, spec/cal_synth_rc.md 6; the TX capacitor tuning,
+the supply and temperature reference and the TX power calibration,
+spec/cal_tx_power.md 7). --ours LIST says which of synth, rc,
+compare, export, txcap, supply, txpower run in our code: the library
+is built with the CEDAR_USE_HOOK_... macro of every other one, under
+a name of its own in build/host/. The default is all of them; '' sends
+all to the original, which is the arrangement before they were
+implemented. A
 calibration of ours exchanges no state: what it wrote reaches the
 original with the export of the next hook.
 
@@ -122,7 +125,7 @@ How our side of an initialisation case is put together:
 3. The original's install routine is run on the second machine before
    the call, because the kept ROM entries are reached through the
    table. Then the slots of OURS_IN_TABLE (37, 39, 43, 46, 48, 56, 57,
-   59) and slot 60 are pointed at our functions, so that ROM code
+   59) and slots 60 and 76 are pointed at our functions, so that ROM code
    calling a replaced entry reaches ours: ROM entry 63 calls our 56,
    60, 57, 59 and the ROM's 58; the I2C accessors end in our 37 and 39;
    the parallel bus helpers in our 43 and 46. If any code of the
@@ -154,6 +157,7 @@ another one first, the case fails.
 """
 
 import argparse
+import atexit
 import collections
 import ctypes as ct
 import glob
@@ -167,8 +171,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from cedar import env  # noqa: E402
 from emu import buffers  # noqa: E402
-from emu.machine import INIT_MODEL, MODEL_OPTIONS, Machine, format_trace, model_options  # noqa: E402
-from emu.xtensa import M32  # noqa: E402
+from emu.machine import INIT_MODEL, MODEL_OPTIONS, Machine, format_trace, model_options, set_stale  # noqa: E402
+from emu.xtensa import M32, STALE_MODES  # noqa: E402
 
 SRC = os.environ.get("CEDAR_SRC") or os.path.join(env.REPO, "src")
 OUT = os.path.join(env.REPO, "build", "host")
@@ -203,6 +207,14 @@ HAL = [  # name, result type, argument types
     ("rom63_set_rf_freq_offset", None, [ct.c_uint8, ct.c_uint16, ct.c_int16]),
     # kept ROM entry the synthesiser calibration uses (spec/cal_synth_rc.md 2.4)
     ("rom58_write_rfpll_sdm", None, [ct.POINTER(ct.c_uint8)]),
+    # kept ROM entries of the transmitter calibrations (spec/cal_tx_power.md 1), and the
+    # firmware's temperature sensor read
+    ("rom17_start_tx_tone_step", None, [ct.c_bool, ct.c_int16, ct.c_uint8, ct.c_bool, ct.c_int16, ct.c_uint8]),
+    ("rom19_stop_tx_tone", None, [ct.c_int]),
+    ("rom52_pbus_xpd_rx_on", None, [ct.c_uint16]),
+    ("rom77_txtone_linear_pwr", ct.c_int16, [ct.c_bool]),
+    ("rom94_get_power_db", ct.c_int16, [ct.c_uint16]),
+    ("temp_sens_read", ct.c_uint32, []),
     ("rom_table_install", None, []),
 ]
 # Replaced ROM-table entries that ROM code reaches when our side calls a
@@ -280,7 +292,8 @@ def build(defines=()):
         glue.append(f"{rt} cedar_hal_{name}({params}) {{ {'return ' if res else ''}glue_{name}({call}); }}")
     # the diagnostic print is variadic and has no effect on the hardware
     glue.append("void cedar_hal_printf(const char *fmt, ...) { (void)fmt; }")
-    path = os.path.join(OUT, "hal_glue.c")
+    # file names of this process only: several comparisons may build at once
+    path = os.path.join(OUT, f"hal_glue.{os.getpid()}.c")
     with open(path, "w") as f:
         f.write("\n".join(glue) + "\n")
     extra = []
@@ -305,14 +318,20 @@ def build(defines=()):
                  " int mode, int *aborted) {\n    volatile int r = -1;\n    *aborted = 0;\n    glue_armed = 1;\n"
                  "    if (setjmp(glue_jmp) == 0) r = cedar_register_chipv7_phy(phy, init_data, cal_data, mode);\n"
                  "    else *aborted = 1;\n    glue_armed = 0;\n    return r;\n}")
-        extra.append(os.path.join(OUT, "hooks_glue.c"))
+        extra.append(os.path.join(OUT, f"hooks_glue.{os.getpid()}.c"))
         with open(extra[0], "w") as f:
             f.write("\n".join(g) + "\n")
     tag = "".join("-" + d[len("CEDAR_USE_HOOK_"):].lower() for d in defines)
     lib = os.path.join(OUT, f"libcedar{tag}.so")
-    subprocess.run(["gcc", "-std=c11", "-O0", "-g", "-fPIC", "-shared", "-I", SRC, "-o", lib,
-                    *(f"-D{d}" for d in defines),
-                    path, *extra, *sorted(glob.glob(os.path.join(SRC, "*.c")))], check=True)
+    lib = lib[:-3] + f".{os.getpid()}.so"
+    try:
+        subprocess.run(["gcc", "-std=c11", "-O0", "-g", "-fPIC", "-shared", "-I", SRC, "-o", lib,
+                        *(f"-D{d}" for d in defines),
+                        path, *extra, *sorted(glob.glob(os.path.join(SRC, "*.c")))], check=True)
+    finally:
+        for name in (path, *extra):
+            os.remove(name)
+    atexit.register(lambda: os.path.exists(lib) and os.remove(lib))
     return lib
 
 
@@ -439,6 +458,13 @@ class Ours:
             "rom62_phy_freq_correct": lambda en, off: rom_entry(62, en, off) and None,
             "rom63_set_rf_freq_offset": lambda xtal, mhz, off: rom_entry(63, xtal, mhz, off) and None,
             "rom58_write_rfpll_sdm": rom58,
+            "rom17_start_tx_tone_step": lambda *a: rom_entry(17, *a) and None,
+            "rom19_stop_tx_tone": lambda which: rom_entry(19, which) and None,
+            "rom52_pbus_xpd_rx_on": lambda bb: rom_entry(52, bb) and None,
+            "rom77_txtone_linear_pwr": lambda mean: ct.c_int16(rom_entry(77, mean)).value,
+            "rom94_get_power_db": lambda offset: ct.c_int16(rom_entry(94, offset)).value,
+            # the same answer as the hook of the original's import (machine.py)
+            "temp_sens_read": lambda: 128,
             "rom_table_install": table_install,
         }
         for name, res, args in HAL:
@@ -547,6 +573,18 @@ class Ours:
             L.cedar_rom60_rfpll_set_freq(ct.c_uint32(a[0]), ct.c_uint8(a[1]), ct.c_int16(a[2]), out)
             m.mem.load(a[3], bytes(out))
         bind(60, rom60)
+
+        def rom76(cpu_, a):
+            # ROM entries 77 and 94 (kept) take their detector conversion
+            # from entry 76; two levels come back through the pointers
+            sig, ref = ct.c_int16(), ct.c_int16()
+            L.cedar_rom76_get_fm_sar_dout.restype = ct.c_int16
+            mean = L.cedar_rom76_get_fm_sar_dout(ct.byref(sig), ct.byref(ref))
+            m.mem.write(a[0], 2, sig.value & 0xFFFF)
+            m.mem.write(a[1], 2, ref.value & 0xFFFF)
+            return mean & 0xFFFF
+        if hasattr(L, "cedar_rom76_get_fm_sar_dout"):
+            bind(76, rom76)
 
         def on_call(target, depth):
             if LIB_TEXT[0] <= target < LIB_TEXT[1] and target not in cpu.func_hooks:
@@ -682,6 +720,59 @@ def corners_set(m, seed, model):
     m.mem.write(0x3FFB002C, 1, 150)
 
 
+# PA codes the table of spec/tx_power.md 9 does not have: the ones a
+# TX power limit below the lowest level produces from a calibrated
+# high nibble of 5, 6 or 7 (spec/tx_power.md 5 step 3), and others.
+OFF_TABLE = (0x5E, 0x57, 0x56, 0x52, 0x51, 0x50, 0x6E, 0x67, 0x7E, 0x72, 0x3F, 0x9F)
+
+
+def gain_miss(m, seed, model):
+    """Setup on a random state: make the analogue gain selection matter
+    and miss its table. "Gain forced" clear so that the result is
+    written; the accumulated attenuation correction and the tracking
+    correction small, so that the digital gains are not all clamped
+    (with random 16-bit values they are, and the reference of the
+    selection never shows); the current PA code off the table on three
+    seeds of four."""
+    pick = hashlib.sha256(f"{seed}:gain miss".encode()).digest()
+    mem = m.mem
+    mem.write(0x3FFB0255, 1, 0)                                    # gain forced
+    mem.write(CAL + 182, 2, (pick[0] % 41 - 20) & 0xFFFF)          # accumulated attenuation correction
+    mem.write(CAL + 184, 1, (pick[1] % 25 - 12) & 0xFF)            # correction power
+    for k in range(8):                                             # slot gains near their real range
+        mem.write(0x3FFB0274 + k, 1, (pick[2 + k] % 60 - 70) & 0xFF)
+    for k in range(24):                                            # TX attenuation as a calibration leaves it
+        mem.write(CAL + 96 + k, 1, 20 + pick[(10 + k) % 32] % 50)
+    if seed % 4:
+        mem.write(0x3FFB0008, 2, OFF_TABLE[pick[31] % len(OFF_TABLE)])
+    mem.write(0x3FFB000A, 2, (0x20, 0xA0, 0x120, 0x30)[pick[30] % 4])
+
+
+def tracking_miss(m, seed, model):
+    """Setup on a random state: gain_miss(), and the gates of the
+    tracking loop open (spec/tx_tracking.md 2) so that it gets as far as
+    applying the gain table."""
+    gain_miss(m, seed, model)
+    pick = hashlib.sha256(f"{seed}:tracking miss".encode()).digest()
+    mem = m.mem
+    mem.write(0x3FFB0049, 1, 0)                                    # tracking disabled
+    mem.write(0x3FFB0257, 1, 0)
+    mem.write(0x3FFB025F, 1, (0, 0, 10)[pick[0] % 3])
+    for k in range(17):
+        mem.write(0x3FFB0280 + k, 1, (0x4E, 0x30, 0x60)[pick[1] % 3])
+    mem.write(CAL + 180, 2, (0, 300, -300)[pick[2] % 3] & 0xFFFF)
+    m.per.force(0x3FF4E050, 1, 1)
+
+
+def low_limit(m, seed, model):
+    """Setup: the original's initialisation from stored calibration,
+    then a TX power limit of 10 dBm, below the lowest level: the PA
+    code that leaves is not in the table when the calibrated code
+    has high nibble 5 (0x5e) and tracking is disabled."""
+    after_init(m, seed, model)
+    m.call("phy_set_most_tpw", 40)
+
+
 def after_init_foff(m, seed, model):
     after_init(m, seed, model, "foff")
 
@@ -786,7 +877,9 @@ FIRST_CAL = (69, "cedar_hook_tx_dc_cal")
 # The calibrations src/ has both ways (src/cedar_hooks.h): short name
 # for --ours -> the macro that sends it back to its hook.
 OURS_CALS = {"synth": "CEDAR_USE_HOOK_SYNTH_CAL", "rc": "CEDAR_USE_HOOK_RC_FILTER",
-             "compare": "CEDAR_USE_HOOK_CAL_COMPARE", "export": "CEDAR_USE_HOOK_CAL_EXPORT"}
+             "compare": "CEDAR_USE_HOOK_CAL_COMPARE", "export": "CEDAR_USE_HOOK_CAL_EXPORT",
+             "txcap": "CEDAR_USE_HOOK_TX_CAP", "supply": "CEDAR_USE_HOOK_SUPPLY_REF",
+             "txpower": "CEDAR_USE_HOOK_TX_POWER"}
 REG = "cedar_register_chipv7_phy"
 IGNORE_INIT = ()
 
@@ -845,6 +938,23 @@ CASES = {
                              lambda r: [r.randint(0, 1), r.randint(0, 1)]),
     "set_rx_sense": ("set_rx_sense", "cedar_set_rx_sense", True, [INT], None,
                      lambda r: [r.randint(-128, 127)]),
+    # The analogue gain selection with a PA code that is not in its table
+    # (spec/tx_power.md 9 step 1): the original's reference is then a
+    # register nobody set. *_miss: a random state steered so that the
+    # selection matters; the floor level is random there, so "the floor
+    # level" and "5" are told apart. most_tpw_low and set_channel_low:
+    # the way the case arises in a firmware, after an initialisation.
+    "set_channel_miss": ("chip_v7_set_chan_nomac", "cedar_set_channel", True, [U8, U8], None,
+                         lambda r: [r.randint(1, 14), r.choice(BW)], "", "random", gain_miss),
+    "most_tpw_miss": ("phy_set_most_tpw", "cedar_phy_set_most_tpw", True, [I8], None,
+                      lambda r: [r.randint(-20, 100)], "", "random", gain_miss),
+    "tracking_miss": ("tx_pwctrl_background", "cedar_tx_pwctrl_background", True, [INT, INT], None,
+                      lambda r: [1, r.randint(0, 1)], "", "random", tracking_miss),
+    "most_tpw_low": ("phy_set_most_tpw", "cedar_phy_set_most_tpw", True, [I8], None,
+                     lambda r: [r.choice((51, 44, 40, 34, 30, 20, 8, -20))], INIT_MODEL, "boot",
+                     after_init, IGNORE_INIT, True),
+    "set_channel_low": ("chip_v7_set_chan_nomac", "cedar_set_channel", True, [U8, U8], None,
+                        lambda r: [r.randint(1, 14), 0], INIT_MODEL, "boot", low_limit, IGNORE_INIT, True),
     # spec/init_overview.md, spec/init_entry.md. init_full and init_partial
     # calibrate, which src/ leaves to hooks: --self only (module docstring).
     "init_full": ("register_chipv7_phy", None, True, [INIT, CAL_ZERO, INT], INT,
@@ -894,6 +1004,11 @@ CASES = {
 CASES = {name: Case(*row) for name, row in CASES.items()}
 # cases that calibrate to the end: --self, or --hybrid (the calibrations
 # src/ does not have then run in the original)
+# Left out of "all": on the tracking path the original's reference for an
+# off-table PA code is whatever unrelated code left in a register
+# (spec/tx_power.md 9, path C), so there is nothing to be equal to. The
+# case runs by name and shows, with --stale-log, where the value came from.
+NOT_IN_ALL = ("tracking_miss",)
 CALIBRATING = ("init_full", "init_partial", "init_full_opts", "init_full_x26", "init_full_corner",
                "init_full_moved")
 
@@ -943,6 +1058,7 @@ def constrain(m, seed):
 
 
 Run = collections.namedtuple("Run", "result trace state bufs model")
+STALE_LOG = False    # --stale-log
 EXTRA_IGNORE = []    # --ignore: (first, last) address ranges left out of the state comparison
 
 
@@ -1051,6 +1167,8 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
                 if target == at:
                     raise Stopped()
             m.cpu.on_call = on_call
+        if STALE_LOG:
+            m.track_stale()
         try:
             result = m.call(c.orig, *full)
             if c.stop:
@@ -1058,6 +1176,9 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
                                    if c.stop[0] >= 256 else f"the original never called table entry {c.stop[0]}")
         except Stopped:
             result = None
+        if STALE_LOG:
+            for line in m.stale_report():
+                print(f"seed {seed}: stale: {line}")
         return Run(result, list(m.per.trace), m.mem.raw(base, end - base),
                    [m.mem.raw(t.addr, len(d)) for t, d in zip(bufs, content)], m.per.model_state())
 
@@ -1166,10 +1287,23 @@ def main():
                     "their hooks to the original, like every calibration src/ does not have")
     ap.add_argument("--perturb", action="append", default=[], metavar="ADDR:MASK:VALUE",
                     help="with --self: force these register bits on the second machine (repeatable)")
+    ap.add_argument("--stale", default="real", choices=STALE_MODES,
+                    help="registers nobody set, on every machine (xtensa.py): real (default), zero (the "
+                    "earlier model: they read 0), junk (seed-derived values wherever the firmware or an "
+                    "imported function may have written)")
+    ap.add_argument("--residue", action="append", default=[], metavar="NAME=LIST",
+                    help="registers an imported function leaves changed, instead of the list in machine.py "
+                    "(repeatable; see trace_orig.py)")
+    ap.add_argument("--stale-log", action="store_true",
+                    help="list, per seed, the reads the original made of registers that the reading "
+                    "function neither wrote nor was handed")
     ap.add_argument("--ignore", action="append", default=[], metavar="ADDR[-ADDR]",
                     help="leave these variables out of the state comparison (repeatable); for looking "
                     "past a difference that is already known, not for making a case pass")
     args = ap.parse_args()
+    set_stale(args.stale, args.residue)
+    global STALE_LOG
+    STALE_LOG = args.stale_log
     for item in args.ignore:
         lo, _, hi = item.partition("-")
         EXTRA_IGNORE.append((int(lo, 0), int(hi or lo, 0)))
@@ -1190,10 +1324,10 @@ def main():
         for name in CALIBRATING:
             CASES[name] = CASES[name]._replace(ours=REG, ignore=IGNORE_INIT, init=True)
         for name, c in list(CASES.items()):
-            CASES[name] = c._replace(stop=None, ours=c.ours if c.init else None)
+            CASES[name] = c._replace(stop=None, ours=c.ours if c.init and c.ours in HYBRID_WRAPPER else None)
 
     if args.case == "all":
-        cases = [c for c in sorted(CASES) if args.self_check or CASES[c].ours]
+        cases = [c for c in sorted(CASES) if (args.self_check or CASES[c].ours) and c not in NOT_IN_ALL]
     else:
         cases = [args.case]
         if not args.self_check and not CASES[args.case].ours:

@@ -5,11 +5,61 @@ Instead of decoding instruction bytes, it takes the output of
 enough to run the PHY code of the reference ELF and of the ROM on a
 host, with hooks on memory ranges and on function addresses.
 
-Windowed calls are modelled with a Python stack of register frames, so
-there is no window overflow to handle. Only the instructions the PHY
-code uses are implemented; anything else raises.
+Only the instructions the PHY code uses are implemented; anything else
+raises.
+
+Register windows
+----------------
+The sixteen registers a function sees are a window on a ring of 64
+physical registers, as on the chip. CALL4/8/12 moves the window by 4,
+8 or 12, so the callee's a0..a(15-n) are the caller's a(n)..a15 and
+its remaining registers are physical registers nobody has handed it:
+they hold whatever was last written there, by an earlier callee at
+the same depth or by a frame 64 registers further up or down. RETW
+moves the window back, and the caller's a(n)..a15 are then what the
+callee left in its a0..a(15-n). Nothing is zeroed.
+
+Window overflow and underflow are not executed as exceptions and the
+save areas on the stack are not written, but their effect on register
+values is reproduced: the registers a frame owns while it waits for a
+callee (its a0..a(n-1)) are kept aside at the call and put back, into
+the frame and into the ring, at the return, which is what a spill
+followed by a reload does, and equally right when no spill happened.
+A deep callee that reuses the physical registers of a frame 64
+registers up therefore sees that frame's values, as on the chip.
+
+What this cannot know (Cpu.stale chooses what to do about it):
+
+- what the firmware left in the ring before it called an entry point,
+  and in the argument registers beyond the arguments given: the ring
+  starts as zeros and keeps, from one call by the host to the next,
+  what the previous call left ("real"), or is refilled with
+  seed-derived values before every call by the host ("junk");
+- what a function that runs in Python (a hook) leaves in its own
+  window and below. A hook carries a Residue that lists the registers
+  the real function writes; their values are unknown, so they get a
+  recognisable marker 0xbadHHHKK (HHH: number of the hook in
+  Cpu.residue_names, KK: register of its window). "junk" treats every
+  hook as writing everything it may with seed-derived values;
+- interrupts and task switches. On the chip an interrupt handler's
+  calls overwrite the physical registers beyond the running frame's
+  window, and a task switch spills all frames and leaves the ring to
+  another task. Stale values survive only while neither happens.
+
+stale = "zero" is the model this interpreter had before: a callee's
+registers beyond the handed ones read 0, a hook leaves nothing but its
+result, unused argument registers of a call by the host are 0.
+
+With Cpu.stale_log set to a dict, every read of a register that the
+running function has neither written nor been handed as a possible
+argument is recorded there: (address of the reading instruction,
+register) -> [count, last value, who wrote it]. "Handed" follows the
+caller: a callee's a2..a7 count as given only if the caller wrote the
+matching a(n+2).. itself after its last call, so an argument register
+beyond the real arguments shows up when it is read.
 """
 
+import hashlib
 import re
 import struct
 
@@ -17,6 +67,61 @@ M32 = 0xFFFFFFFF
 _LINE = re.compile(r"^([0-9a-f]{8}):\t([0-9a-f ]+?)\s*\t(\S+)(?:\t(.*))?$")
 _ADDR = re.compile(r"^([0-9a-f]{8}) <")
 RETURN_TO_HOST = 0x0FFFFFF0  # fake return address for calls made by the host
+RING = 64                    # physical address registers of the ESP32's LX6
+STALE_MODES = ("real", "zero", "junk")
+
+# Instructions whose register operands are all read. For everything else
+# the first operand, when it is an address register, is written and the
+# other register operands are read. A conditional move writes its
+# destination only when its condition holds.
+_ALL_READ = frozenset((
+    "s32i", "s32i.n", "s8i", "s16i", "ssl", "ssr", "jx", "loop", "loopnez", "loopgtz",
+    "callx4", "callx8", "callx12", "retw", "retw.n",
+    "beqz", "beqz.n", "bnez", "bnez.n", "bltz", "bgez",
+    "beq", "bne", "blt", "bge", "bltu", "bgeu", "bany", "bnone", "ball", "bnall", "bbc", "bbs",
+    "beqi", "bnei", "blti", "bgei", "bltui", "bgeui", "bbci", "bbsi"))
+_COND_MOVE = frozenset(("moveqz", "movnez", "movltz", "movgez"))
+_NO_USE = ([], [])
+CALLS = {"call4": 4, "call8": 8, "call12": 12, "callx4": 4, "callx8": 8, "callx12": 12}
+
+
+def reg_use(op, ops):
+    """(registers read, registers written) by one instruction, as lists
+    of register numbers. A call reads its target register only: what
+    it passes on is the callee's business. retw reads a0."""
+    regs = [(i, o[1]) for i, o in enumerate(ops) if isinstance(o, tuple) and o[0] == "r"]
+    if op in ("retw", "retw.n"):
+        return [0], []
+    if op == "entry":
+        return [], [1]
+    if op in _ALL_READ:
+        return [n for _, n in regs], []
+    if op in _COND_MOVE:      # the destination is written only if the condition holds
+        return [n for _, n in regs[1:]], [regs[0][1]]
+    if regs and regs[0][0] == 0:
+        return [n for _, n in regs[1:]], [regs[0][1]]
+    return [n for _, n in regs], []
+
+
+class Residue:
+    """What a function that runs in Python leaves in the registers, as
+    far as it is known. Its a0 (return address) and a1 (the caller's
+    stack pointer minus 'frame') are always written, a2 (and a3 of a
+    64-bit result) is the result.
+    writes: further registers of its window it writes with values the
+        model does not know; a number above 15 is a register of the
+        frames it calls (16 + k: register k of a callee called with
+        CALL8 is 8 + k).
+    deep: it calls on into code that is not modelled; everything it may
+        write (a2..a15 and two more windows) is taken as written.
+    source: where the list comes from, for the reader."""
+
+    def __init__(self, frame=32, writes=(), deep=False, source=""):
+        self.frame, self.writes, self.deep, self.source = frame, tuple(writes), deep, source
+
+
+UNKNOWN_CALLEE = Residue(deep=True, source="nothing known: taken as writing everything")
+_DEEP = range(2, 40)
 
 
 class EmuError(Exception):
@@ -138,6 +243,18 @@ class Cpu:
         self.func_hooks = {}  # addr -> fn(cpu, args) -> result or None
         self.frames = []
         self.r = [0] * 16
+        self.ring = [0] * RING  # physical registers; the window in use lives in self.r
+        self.wb = 0             # ring index of a0 of the running frame
+        self.stale = "real"     # one of STALE_MODES, see the module docstring
+        self.residue = {}       # addr of a hooked function -> Residue
+        self.residue_names = [] # hooks that have left markers, by number
+        self.junk_seed = 0
+        self.junk_count = 0
+        self.depth = 0          # calls by the host in progress
+        self.stale_log = None   # when a dict: reads of registers not written here, see docstring
+        self.defined = 0xFFFF   # bit k: a(k) was written or handed over in the running frame
+        self.writer = [None] * RING   # with stale_log: who wrote each physical register last
+        self._uses = {}
         self.sar = 0
         self.f = [0] * 16     # float registers, as raw single-precision bits
         self.lbeg = self.lend = None
@@ -162,34 +279,116 @@ class Cpu:
                 self.symbols.setdefault(name, int(a, 16))
                 self.names.setdefault(int(a, 16), name)
 
-    def hook(self, target, fn):
+    def hook(self, target, fn, residue=None):
         addr = self.symbols[target] if isinstance(target, str) else target
         self.func_hooks[addr] = fn
+        if residue is not None:
+            self.residue[addr] = residue
+
+    # -- registers nobody set ------------------------------------------
+
+    def _junk(self):
+        self.junk_count += 1
+        h = hashlib.sha256(f"{self.junk_seed}:junk:{self.junk_count}".encode()).digest()
+        return struct.unpack("<I", h[:4])[0]
+
+    def _after_hook(self, target, r, n, ret, res):
+        """Leave in the registers what the real function behind a hook
+        would: r is the caller's window, n the size of the call."""
+        d = self.residue.get(target, UNKNOWN_CALLEE)
+        junk = self.stale == "junk"
+        name = self.names.get(target) or f"{target:#x}"
+        if name not in self.residue_names:
+            self.residue_names.append(name)
+        tag = self.residue_names.index(name)
+        ring, base = self.ring, self.wb + n
+        track = self.stale_log is not None
+
+        def put(k, v):
+            if n + k < 16:
+                r[n + k] = v & M32
+            else:
+                ring[(base + k) % RING] = v & M32
+            if track:
+                self.writer[(base + k) % RING] = "hook " + name
+
+        put(0, ret)
+        put(1, r[1] - d.frame)
+        results = 0 if res is None else 2 if isinstance(res, tuple) else 1
+        for k in (_DEEP if d.deep or junk else d.writes):
+            if 2 <= k < 2 + results:
+                continue
+            put(k, self._junk() if junk else 0xBAD00000 | (tag & 0xFFF) << 8 | (k & 0xFF))
+        if track:
+            for k in range(results):
+                self.writer[(base + 2 + k) % RING] = "result of " + name
+            # the caller owns a0..a(n-1); of the rest only a result is "set"
+            self.defined = self.defined & ((1 << n) - 1) | ((1 << results) - 1) << (n + 2)
+
+    def _note_stale(self, pc, k, value):
+        e = self.stale_log.setdefault((pc, k), [0, 0, None])
+        e[0] += 1
+        e[1] = value
+        e[2] = self.writer[(self.wb + k) % RING]
 
     # -- running -------------------------------------------------------
 
     def call(self, target, *args, sp=0x3FFE8000):
         """Call a function with up to six arguments and return its result."""
         addr = self.symbols[target] if isinstance(target, str) else target
-        saved = (self.r, self.frames, self.lbeg, self.lend, self.lcount)
+        saved = (self.r, self.frames, self.lbeg, self.lend, self.lcount, self.wb, self.defined)
+        given = len(args)
         args = [a & M32 for a in args] + [0] * (6 - len(args))
         hook = self.func_hooks.get(addr)
         if hook:
             result = hook(self, args)
         else:
             # Start in the callee's own frame, as after a call8.
-            self.r = [RETURN_TO_HOST | (2 << 30), sp] + args + [0] * 8
+            ring = self.ring
+            if self.stale == "zero":
+                self.r = [RETURN_TO_HOST | (2 << 30), sp] + args + [0] * 8
+            else:
+                if self.depth:
+                    # called from host code that a hook runs (the compared
+                    # implementation calling a ROM function): as if that code
+                    # had a CALL8 frame of its own below the interrupted one
+                    for i in range(16):
+                        ring[(self.wb + i) % RING] = self.r[i]
+                    self.wb = (self.wb + 16) % RING
+                    sp = (self.r[1] - 0x100) & ~0xF
+                else:
+                    self.wb = 0
+                    if self.stale == "junk":
+                        ring[:] = [self._junk() for _ in range(RING)]
+                        if self.stale_log is not None:
+                            self.writer = ["the firmware, before the call"] * RING
+                base = self.wb
+                # argument registers the host did not set and a8..a15: what is there
+                self.r = ([RETURN_TO_HOST | (2 << 30), sp] + args[:given]
+                          + [ring[(base + i) % RING] for i in range(2 + given, 16)])
+            self.defined = (1 << (2 + given)) - 1
             self.frames = []
             self.lbeg = self.lend = None
             self.lcount = 0
-            self._run(addr)
+            self.depth += 1
+            try:
+                self._run(addr)
+            finally:
+                self.depth -= 1
             result = self.r[2]
-        self.r, self.frames, self.lbeg, self.lend, self.lcount = saved
+            if self.stale != "zero":
+                for i in range(16):
+                    ring[(self.wb + i) % RING] = self.r[i]
+        self.r, self.frames, self.lbeg, self.lend, self.lcount, self.wb, self.defined = saved
         return (result or 0) & M32
 
     def _run(self, pc):
         r = None
         mem = self.mem
+        ring = self.ring
+        zero = self.stale == "zero"
+        track = self.stale_log is not None
+        uses = self._uses
         while True:
             ins = self.code.get(pc)
             if ins is None:
@@ -205,6 +404,20 @@ class Cpu:
             nxt = pc + length
             r = self.r
             g = lambda k: r[o[k][1]]
+            if track:
+                u = uses.get(pc)
+                if u is None:
+                    u = uses[pc] = reg_use(op, o)
+                for k in u[0]:
+                    if not self.defined >> k & 1:
+                        self._note_stale(pc, k, r[k])
+                if op in _COND_MOVE:
+                    c = r[o[2][1]]
+                    if not {"moveqz": c == 0, "movnez": c != 0, "movltz": c >> 31 == 1, "movgez": c >> 31 == 0}[op]:
+                        u = _NO_USE
+                for k in u[1]:
+                    self.defined |= 1 << k
+                    self.writer[(self.wb + k) % RING] = pc
 
             def setr(k, v):
                 r[o[k][1]] = v & M32
@@ -391,18 +604,32 @@ class Cpu:
                 hook = self.func_hooks.get(target)
                 if self.on_call:
                     self.on_call(target, len(self.frames))
+                ret = (nxt & 0x3FFFFFFF) | ((n // 4) << 30)
                 if hook:
                     res = hook(self, [r[n + 2 + i] for i in range(6)])
                     if isinstance(res, tuple):       # 64-bit result: low, high
                         r[n + 2], r[n + 3] = res[0] & M32, res[1] & M32
                     elif res is not None:
                         r[n + 2] = res & M32
+                    if not zero:
+                        self._after_hook(target, r, n, ret, res)
                 else:
-                    r[n] = (nxt & 0x3FFFFFFF) | ((n // 4) << 30)
-                    self.frames.append((r, n, self.lbeg, self.lend, self.lcount))
+                    r[n] = ret
+                    self.frames.append((r, n, self.lbeg, self.lend, self.lcount, self.defined,
+                                        [self.writer[(self.wb + i) % RING] for i in range(n)] if track else None))
                     self.lbeg = self.lend = None
                     self.lcount = 0
-                    new = r[n:] + [0] * n
+                    if zero:
+                        new = r[n:] + [0] * n
+                    else:
+                        wb = self.wb
+                        for i in range(16):
+                            ring[(wb + i) % RING] = r[i]
+                        wb = self.wb = (wb + n) % RING
+                        new = r[n:] + [ring[(wb + i) % RING] for i in range(16 - n, 16)]
+                    if track:
+                        self.writer[self.wb] = self.writer[(self.wb + 1) % RING] = pc
+                        self.defined = self.defined >> n | 3
                     self.r = new
                     self.pending_sp = r[1]
                     nxt = target
@@ -415,7 +642,20 @@ class Cpu:
                     if (ret & 0x3FFFFFFF) != RETURN_TO_HOST:
                         raise EmuError("return with empty frame stack")
                     return  # back to the host; result is in a2
-                caller, n, self.lbeg, self.lend, self.lcount = self.frames.pop()
+                caller, n, self.lbeg, self.lend, self.lcount, cdef, tags = self.frames.pop()
+                if not zero:
+                    wb = self.wb
+                    for i in range(16):
+                        ring[(wb + i) % RING] = r[i]
+                    wb = self.wb = (wb - n) % RING
+                    for i in range(n):          # what a reload after a spill puts back
+                        ring[(wb + i) % RING] = caller[i]
+                if track:
+                    if tags and not zero:
+                        for i in range(n):
+                            self.writer[(self.wb + i) % RING] = tags[i]
+                    # the caller's own registers, and a result if the callee made one
+                    self.defined = cdef & ((1 << n) - 1) | (self.defined & 0xC) << n
                 caller[n:] = r[:16 - n]
                 self.r = caller
                 nxt = (ret & 0x3FFFFFFF) | (pc & 0xC0000000)

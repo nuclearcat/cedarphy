@@ -22,6 +22,10 @@ Initialisation needs model features that are off by default:
       --then phy_close_rf --then phy_wakeup_init \\
       register_chipv7_phy @init @cal none
 
+--stale, --residue and --stale-log are about registers that are read
+without having been set (xtensa.py, "Register windows"): how they are
+modelled, and a list of the reads that happened.
+
 --then runs further calls on the same machine, one after another (the
 buffers stay where they are, so "@init @cal" may be given again).
 --cal-out saves the calibration structure after the last call; a
@@ -38,8 +42,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from emu import buffers  # noqa: E402
-from emu.machine import Machine, MODEL_OPTIONS, format_trace, model_options  # noqa: E402
-from emu.xtensa import EmuError  # noqa: E402
+from emu.machine import HOOK_RESIDUE, Machine, MODEL_OPTIONS, format_trace, model_options, set_stale  # noqa: E402
+from emu.xtensa import EmuError, STALE_MODES  # noqa: E402
 
 FLAGS = 0x3FFB0058   # calibration-done flags (spec/state.md)
 
@@ -81,6 +85,17 @@ def main():
     ap.add_argument("--origin-summary", action="store_true",
                     help="after the trace, count the accesses per function address range")
     ap.add_argument("--no-trace", action="store_true", help="print only the summaries")
+    ap.add_argument("--stale", default="real", choices=STALE_MODES,
+                    help="registers nobody set (xtensa.py): real (default) keeps what earlier code left; "
+                    "zero is the earlier model, they read 0; junk fills what the firmware and the "
+                    "imported functions may have written with seed-derived values")
+    ap.add_argument("--residue", action="append", default=[], metavar="NAME=LIST",
+                    help="registers of its own window that an imported function leaves changed, instead of "
+                    "the list in machine.py: numbers, 'none' or 'deep' (repeatable); functions: "
+                    + ", ".join(HOOK_RESIDUE))
+    ap.add_argument("--stale-log", action="store_true",
+                    help="after each call, list the reads of registers that the reading function neither "
+                    "wrote nor was handed, with who wrote them last")
     ap.add_argument("--max-steps", type=int, default=50_000_000, help="instruction limit over all calls")
     args = ap.parse_args()
 
@@ -92,8 +107,11 @@ def main():
         calls.append((words[0], words[1:]))
     calls = [(fn, [parse_arg(a) for a in a_list]) for fn, a_list in calls]
 
+    set_stale(args.stale, args.residue)
     m = Machine(seed=args.seed, **model_options(args.model))
     m.cpu.max_steps = args.max_steps
+    if args.stale_log:
+        m.track_stale()
     if args.random_state:
         m.randomise_state(args.seed)
     if calls[0][0] != "register_chipv7_phy":
@@ -132,6 +150,9 @@ def main():
             print("\n".join(lines))
         print(f"# {fn}: {note}, {len(m.per.trace) - start} accesses, {m.cpu.steps - steps} instructions, "
               f"calibration-done flags {m.mem.read(FLAGS, 4):#010x}", file=sys.stderr)
+        if args.stale_log:
+            for line in m.stale_report():
+                print(f"# stale: {line}")
         if failed:
             break
     if args.origin_summary:

@@ -90,8 +90,8 @@ Run from the repository root. Each step reads the previous step's output.
      internal-I2C reads and writes, delays;
    - `analysis/emu/xtensa.py` is a small Xtensa interpreter that
      executes the objdump text of the reference ELF and of the PHY part
-     of the ROM (no instruction decoder; windowed calls are modelled
-     with a stack of register frames; the few single-precision
+     of the ROM (no instruction decoder; windowed calls move a window over a ring of 64
+     registers; the few single-precision
      floating-point instructions the code uses are implemented);
    - `analysis/emu/machine.py` supplies the surroundings: stubs for the
      functions the library imports, the ROM's soft-float helpers, the
@@ -137,6 +137,20 @@ Run from the repository root. Each step reads the previous step's output.
              --then 'register_chipv7_phy @init @cal none' \
              register_chipv7_phy @init @cal none
 
+   - registers that are read without having been set: the
+     interpreter keeps a ring of 64 physical registers and moves a
+     window over it at every call and return, as the chip does, so a
+     routine that reads a register nobody handed it gets what earlier
+     code left there (`xtensa.py`, "Register windows", says what is
+     reproduced and what is not: spills by value only, no interrupts).
+     What the imported functions, which run in Python, leave behind is
+     declared per function in `machine.py` (`HOOK_RESIDUE`, each with
+     its source); `--residue NAME=LIST` replaces a list. `--stale
+     zero` is the earlier model (such registers read 0), `--stale
+     junk` fills everything the firmware or an imported function may
+     have written with seed-derived values, to show whether a result
+     depends on it. `--stale-log` lists the reads that happened, with
+     the address range of the routine that left the value;
    - `--origin` appends to every access the address range of the
      function it was made from (for an access made through a hooked
      import, the function that called it); `--origin-summary` counts
@@ -160,7 +174,12 @@ Run from the repository root. Each step reads the previous step's output.
      memory, I2C registers). The initialisation cases are defined
      this way: `init_none` and its variants, `init_again`,
      `init_badsum`, `wakeup`, `wakeup_closed`, `wakeup_foff` and
-     `close_rf` compare the implementation; `init_full`,
+     `close_rf` compare the implementation; `most_tpw_low`,
+     `set_channel_low`, `set_channel_miss`, `most_tpw_miss` reach the
+     analogue gain selection with a PA code outside its table
+     (`spec/tx_power.md` 9.1), and `tracking_miss` does so on the
+     path where the original's value is not determined (it is left
+     out of `all`); `init_full`,
      `init_partial` and the `init_full_*` variants calibrate to the
      end, which the implementation alone cannot do yet. The
      calibrations the implementation leaves out are hooks
@@ -173,10 +192,10 @@ Run from the repository root. Each step reads the previous step's output.
      firmware does (`spec/hybrid_link.md`): the calibrations behind
      hooks run in the original on the second machine, so the
      calibrating cases can be compared to the end. `--ours LIST`
-     chooses which of the four calibrations that exist both ways
-     (`synth`, `rc`, `compare`, `export`) run in our code, the
-     others going to the original through their hooks; the default is
-     all four, `''` none:
+     chooses which of the seven calibrations that exist both ways
+     (`synth`, `rc`, `compare`, `export`, `txcap`, `supply`,
+     `txpower`) run in our code, the others going to the original
+     through their hooks; the default is all of them, `''` none:
 
          analysis/emu/compare.py --hybrid --seeds 8 all
          analysis/emu/compare.py --hybrid --ours rc --seeds 8 init_full
@@ -193,6 +212,17 @@ Run from the repository root. Each step reads the previous step's output.
      The cases, how our side of them is put together (which ROM-table
      entries are ours, how hooks are handled) and the stop at the first
      calibration are described at the top of `compare.py`.
+
+9. `analysis/uninit.py [--rom] [--all]`
+   - walks every function of the reference disassembly (or of the PHY
+     part of the ROM) and reports registers that are read on some path
+     before anything set them: a8..a15, argument registers beyond the
+     arguments the debug info declares, registers of a finished call
+     other than its result, and calls that hand on an argument register
+     the caller never set. It names the specifications that cite each
+     function. A report can be a path the values make impossible;
+     `--stale-log` of steps 7 and 8 shows the reads that really
+     happen.
 
 Interactive inspection uses the same ELF: `xtensa-esp32-elf-gdb
 build/ref/esp32/libphy.elf` with `info functions`, `ptype /o struct
