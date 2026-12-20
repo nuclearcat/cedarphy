@@ -56,6 +56,35 @@ that a difference is noticed:
   compare.py --self --seeds 3 init_full
   compare.py --self --perturb 0x3ff48844:0xff:0x40 init_full   (must differ)
 
+Hybrid runs
+-----------
+--hybrid runs our side of an initialisation case the way a hybrid
+firmware will run it (spec/hybrid_link.md "Entry points taken over in
+M3"), and compares that with the original alone:
+
+  compare.py --hybrid init_none        (and the other init_*, wakeup*, close_rf)
+  compare.py --hybrid init_full        (also init_partial; init_badsum runs to the end)
+
+- the ROM table is installed by the original's routine when our init
+  asks for it, and every slot stays the original's (nothing of
+  OURS_IN_TABLE is routed);
+- the original's variables are the second machine's memory. The
+  wrapper is played as specified: reset, import, the two bytes
+  "initialised" and "keep hardware switching off" set to 1 for init
+  and wake, the entry point, then the exports of HYBRID_WRAPPER (for
+  wake: the two bytes cleared, no export);
+- every hook exports (HYBRID_HOOK_EXPORTS), runs the original's
+  routine on the second machine (HYBRID_BODIES and Ours.hybrid_body,
+  by address in the reference ELF) and imports;
+- the one known deviation is taken out of our trace after checking it
+  (hybrid_notes): the filter set-up repeated after the RC hook.
+
+CEDAR_HYBRID_LOG=1 prints the hooks reached, the size of that
+repetition, and every call the original's code made to a wrapped link
+name with the address of the calling function. CEDAR_HYBRID_BYTES=0
+leaves the two bytes alone, as a negative control: init and wake must
+then differ.
+
 How our side of an initialisation case is put together:
 
 1. A Buf argument is passed as a pointer to a host copy of the same
@@ -113,6 +142,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from cedar import env  # noqa: E402
 from emu import buffers  # noqa: E402
 from emu.machine import INIT_MODEL, MODEL_OPTIONS, Machine, format_trace, model_options  # noqa: E402
+from emu.xtensa import M32  # noqa: E402
 
 SRC = os.environ.get("CEDAR_SRC") or os.path.join(env.REPO, "src")
 OUT = os.path.join(env.REPO, "build", "host")
@@ -173,6 +203,36 @@ LIB_TEXT = (0x40080000, 0x400E0000)   # where the reference ELF has its code
 HOOKS_RETURN_AT_ONCE = ("cedar_hook_tx_cap_tune", "cedar_hook_supply_temp_ref",
                         "cedar_hook_tx_iq_cal", "cedar_hook_bt_tx_power_cal")
 
+# --hybrid (module docstring, "Hybrid runs"). What the wrapper of each
+# entry point does around the call: whether it sets the two bytes the
+# original's low-level I2C routines and its hardware-switching routines
+# consult ("initialised" 0x3ffb0044, "keep hardware switching off"
+# 0x3ffb0043), and which exports it calls afterwards.
+HYBRID_WRAPPER = {
+    "cedar_register_chipv7_phy": (True, ("cedar_hybrid_export_init",)),
+    "cedar_phy_wakeup_init": (True, ()),
+    "cedar_phy_close_rf": (False, ("cedar_hybrid_export_runtime",)),
+}
+INIT_BYTES = (0x3FFB0044, 0x3FFB0043)
+# Exports before a hook hands over to the original.
+HYBRID_HOOK_EXPORTS = ("cedar_hybrid_export_init", "cedar_hybrid_export_runtime", "cedar_hybrid_export_tracking")
+# hook -> the original's routine, by address in the reference ELF, and
+# which of the hook's arguments (0 is the state) it is called with.
+# Three hooks need more than that and are handled in Ours.hybrid_body.
+HYBRID_BODIES = {
+    "cedar_hook_synth_calibrate_all": (0x400D9A78, ()),
+    "cedar_hook_rc_filter_measure": (0x400D7908, ()),
+    "cedar_hook_tx_cap_tune": (0x400D7DD4, ()),
+    "cedar_hook_supply_temp_ref": (0x400D8CE0, (1,)),
+    "cedar_hook_tx_iq_cal": (0x400D2870, ()),
+    "cedar_hook_tx_power_cal": (0x400D86F4, (1,)),
+    "cedar_hook_bt_tx_dc_cal": (0x400D1638, ()),
+    "cedar_hook_bt_tx_iq_cal": (0x400D1654, ()),
+    "cedar_hook_bt_tx_power_cal": (0x400D87E0, ()),
+}
+RX_DC_CAL, CAL_COMPARE, CAL_EXPORT = 0x400D1330, 0x400D37D0, 0x400D33E0
+HYBRID_SCRATCH = SCRATCH + 0x400
+
 CTYPE_NAMES = {ct.c_uint32: "uint32_t", ct.c_uint8: "uint8_t", ct.c_int32: "int32_t", ct.c_int: "int",
                ct.c_uint16: "uint16_t", ct.c_int8: "int8_t", ct.c_int16: "int16_t", ct.c_bool: "_Bool",
                ct.POINTER(ct.c_uint8): "uint8_t *", ct.POINTER(ct.c_uint16): "uint16_t *", ct.c_char_p: "const char *", None: "void"}
@@ -199,11 +259,18 @@ def build():
         # Each hook reports its number to the harness. A non-zero answer
         # abandons the entry point: the calibration the hook stands for
         # is not implemented, so the run cannot go on meaningfully.
-        g = ["#include <setjmp.h>", '#include "cedar_hooks.h"', "int (*glue_hook)(int);",
+        # The harness also gets the hook's arguments (as integers and
+        # addresses) and can give a result: the --hybrid runs hand the
+        # work to the original with them.
+        g = ["#include <setjmp.h>", "#include <stdint.h>", '#include "cedar_hooks.h"',
+             "int (*glue_hook)(int, uintptr_t *, int *);",
              "static jmp_buf glue_jmp;", "static int glue_armed;"]
         for i, (rt, name, params) in enumerate(hooks):
-            g.append(f"{rt} {name}({params}) {{ if (glue_hook({i}) && glue_armed) longjmp(glue_jmp, 1);"
-                     f"{' return 0;' if rt != 'void' else ''} }}")
+            names = [p.split()[-1].lstrip("*") for p in params.split(",")]
+            g.append(f"{rt} {name}({params}) {{ int r = 0; uintptr_t a[] = {{ "
+                     + ", ".join(f"(uintptr_t){n}" for n in names)
+                     + f" }}; if (glue_hook({i}, a, &r) && glue_armed) longjmp(glue_jmp, 1);"
+                     f"{' return r;' if rt != 'void' else ''} }}")
         g.append("int glue_guarded_register(struct cedar_phy *phy, const uint8_t *init_data, uint8_t *cal_data,"
                  " int mode, int *aborted) {\n    volatile int r = -1;\n    *aborted = 0;\n    glue_armed = 1;\n"
                  "    if (setjmp(glue_jmp) == 0) r = cedar_register_chipv7_phy(phy, init_data, cal_data, mode);\n"
@@ -241,7 +308,7 @@ def orig_map_fields():
 class Ours:
     """The reimplementation, driven against a Machine's peripheral model."""
 
-    def __init__(self, lib_path, machine, table_ours=False, stop_hook=None):
+    def __init__(self, lib_path, machine, table_ours=False, stop_hook=None, hybrid=False):
         """table_ours: route the table slots of OURS_IN_TABLE (and 60) of
         this machine to our functions. stop_hook: name of the hook at
         which the entry point is abandoned."""
@@ -253,6 +320,10 @@ class Ours:
         self.aborted = False
         self.orig_code_run = set()   # table entries / addresses of the original entered on our side
         self.state_ref = None     # (bytearray, base) while run() is active
+        self.hybrid = hybrid      # the original's table and calibrations, as in a hybrid firmware
+        self.push = self.pull = None   # state exchange with the machine's memory while run() is active
+        self.rc_mark = None       # trace length when the original's RC filter routine returned
+        self.wrapped_calls = set()     # (calling function, wrapped link name) seen in the original's code
         self.phy = ct.create_string_buffer(1 << 16)  # larger than the state struct
 
         def i2c_rd_mask(b, h, r, msb, lsb):
@@ -282,6 +353,10 @@ class Ours:
             rom_entry(55, SCRATCH)
 
         def table_install():
+            if self.hybrid:
+                # cedar_shim_rom_table_install(): the original's routine
+                machine.install_rom_table()
+                return
             # The table of this machine was installed before the call
             # (module docstring, 4). What the install leaves in the
             # state is the table pointer.
@@ -336,15 +411,75 @@ class Ours:
 
         hooks = hook_protos()
         if hooks:
-            def on_hook(i):
+            def on_hook(i, a, result):
                 name = hooks[i][1]
                 self.hook_log.append((name, len(per.trace)))
+                if self.hybrid:
+                    self.push(HYBRID_HOOK_EXPORTS)
+                    result[0] = self.hybrid_body(name, a) or 0
+                    self.pull()
+                    return 0
                 return 1 if name == stop_hook else 0
-            cb = ct.CFUNCTYPE(ct.c_int, ct.c_int)(on_hook)
+            cb = ct.CFUNCTYPE(ct.c_int, ct.c_int, ct.POINTER(ct.c_size_t), ct.POINTER(ct.c_int))(on_hook)
             self.keep.append(cb)
             ct.c_void_p.in_dll(self.lib, "glue_hook").value = ct.cast(cb, ct.c_void_p).value
-        if table_ours:
+        if hybrid:
+            self.watch_wrapped()
+        elif table_ours:
             self.route_table()
+
+    def hybrid_body(self, name, a):
+        """Run the original's routine a hook stands for, on this machine.
+        a: the hook's arguments (a[0] is our state). The original works
+        on its own variables, which push() has just brought up to date."""
+        m, cpu, mem = self.m, self.m.cpu, self.m.mem
+        if name in HYBRID_BODIES:
+            addr, picks = HYBRID_BODIES[name]
+            cpu.call(addr, *(a[i] & M32 for i in picks))
+            if name == "cedar_hook_rc_filter_measure":
+                self.rc_mark = len(m.per.trace)
+        elif name == "cedar_hook_tx_dc_cal":
+            # ROM-table entry 69 with the TX DC table of the original's
+            # saved block, its current PA code and baseband gain, and 0
+            table = mem.read(m.addr["g_phyFuns"], 4)
+            cpu.call(mem.read(table + 4 * 69, 4), CAL + 12, mem.read(0x3FFB0008, 2), mem.read(0x3FFB000A, 2), 0)
+        elif name == "cedar_hook_rx_dc_cal":
+            # (bt, rf list, n_total, codes, n_rf): the original uses the
+            # mode, the RF list and its length; its second, fourth and
+            # fifth arguments are overwritten before any use
+            mem.load(HYBRID_SCRATCH, ct.string_at(a[2], a[5] & 0xFF))
+            cpu.call(RX_DC_CAL, a[1] & 1, CAL, HYBRID_SCRATCH, 0, 0, a[5] & 0xFF)
+        elif name == "cedar_hook_cal_compare":
+            mem.load(HYBRID_SCRATCH, ct.string_at(a[1], 196))
+            return cpu.call(CAL_COMPARE, 0, HYBRID_SCRATCH, 1) & 0xFFFF
+        elif name == "cedar_hook_cal_export":
+            mem.load(buffers.CAL_ADDR, ct.string_at(a[1], buffers.CAL_DATA_SIZE))
+            cpu.call(CAL_EXPORT, buffers.CAL_ADDR)
+            ct.memmove(a[1], mem.raw(buffers.CAL_ADDR, buffers.CAL_DATA_SIZE), buffers.CAL_DATA_SIZE)
+        else:
+            raise RuntimeError(f"no original routine known for {name}")
+        return 0
+
+    def watch_wrapped(self):
+        """Hybrid runs: note every call the original's code makes to a
+        link name the firmware wraps (target/esp32/cedar_wrap_list.h and
+        the three entry points), with the function it comes from. In the
+        firmware such a call reaches our wrapper when caller and callee
+        are in different object files of the original, and the original
+        otherwise."""
+        m, cpu = self.m, self.m.cpu
+        with open(os.path.join(env.REPO, "target", "esp32", "cedar_wrap_list.h")) as f:
+            names = re.findall(r"^CEDAR_WRAP\((\w+)\)", f.read(), re.M)
+        names += ["register_chipv7_phy", "phy_wakeup_init", "phy_close_rf"]
+        wrapped = {m.addr[n]: n for n in names if n in m.addr}
+
+        def on_call(target, depth):
+            if target in wrapped:
+                rng = m.function_range(cpu.pc)
+                self.wrapped_calls.add((rng[0] if rng else 0, wrapped[target]))
+            if LIB_TEXT[0] <= target < LIB_TEXT[1] and target not in cpu.func_hooks:
+                self.orig_code_run.add(f"{target:#x}")
+        cpu.on_call = on_call
 
     def route_table(self):
         """Point the replaced table slots that ROM code calls at our
@@ -402,8 +537,31 @@ class Ours:
         fn.restype = restype
         call_args = [t(a) for t, a in zip(argtypes, args)]
         self.state_ref = (state, base)
-        L.cedar_phy_reset(self.phy)
-        L.cedar_hybrid_import(self.phy, ptrs)
+        mem = self.m.mem
+        if self.hybrid:
+            # The original's variables are the machine's memory; 'state'
+            # is a window on them, refreshed before every exchange.
+            def pull():
+                state[:] = mem.raw(base, len(state))
+                L.cedar_hybrid_import(self.phy, ptrs)
+
+            def push(exports):
+                state[:] = mem.raw(base, len(state))
+                for e in exports:
+                    getattr(L, e)(self.phy, ptrs)
+                mem.load(base, bytes(state))
+            self.push, self.pull = push, pull
+            set_bytes, exports = HYBRID_WRAPPER[name]
+            L.cedar_phy_reset(self.phy)
+            pull()
+            if os.environ.get("CEDAR_HYBRID_BYTES") == "0":
+                set_bytes = False     # negative control: must differ
+            if set_bytes:
+                for addr in INIT_BYTES:
+                    mem.write(addr, 1, 1)
+        else:
+            L.cedar_phy_reset(self.phy)
+            L.cedar_hybrid_import(self.phy, ptrs)
         if name == "cedar_register_chipv7_phy" and hasattr(L, "glue_guarded_register"):
             aborted = ct.c_int(0)
             L.glue_guarded_register.restype = restype
@@ -411,6 +569,15 @@ class Ours:
             self.aborted = bool(aborted.value)
         else:
             result = fn(self.phy, *call_args) if takes_phy else fn(*call_args)
+        if self.hybrid:
+            if exports:
+                self.push(exports)
+            elif set_bytes:
+                for addr in INIT_BYTES:
+                    mem.write(addr, 1, 0)
+            state[:] = mem.raw(base, len(state))
+            self.state_ref = None
+            return (None if self.aborted else result), [bytes(h) for h in host]
         L.cedar_hybrid_export(self.phy, ptrs)
         extras = ["cedar_hybrid_export_runtime", "cedar_hybrid_export_tracking"]
         if CASES[case].init:
@@ -733,7 +900,7 @@ def differences(seed, case, args, a, b, base, names, verbose):
     return ok
 
 
-def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, perturb=()):
+def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, perturb=(), hybrid=False):
     flags_addr = 0x3FFB0058  # calibration-done flags (spec/state.md)
     c = CASES[case]
     model = c.model if model is None else model
@@ -755,7 +922,7 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
             m.mem.write(flags_addr, 4, (flags & ~0x10) if seed % 4 == 0 else (flags | 0x10))
         if c.setup:
             c.setup(m, seed, model)
-        if ours and c.state == "boot" and not m.mem.read(m.addr["g_phyFuns"], 4):
+        if ours and not hybrid and c.state == "boot" and not m.mem.read(m.addr["g_phyFuns"], 4):
             # the HAL needs the table (module docstring, 4); the install
             # leaves the library's variables as they are apart from the pointer
             m.install_rom_table()
@@ -798,13 +965,47 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
         b = prepare(ours=True)
         vals = iter(args)
         full = [None if isinstance(t, Buf) else next(vals) for t in c.argtypes]
-        ours = Ours(lib, b, table_ours=c.init, stop_hook=c.stop and c.stop[1])
+        ours = Ours(lib, b, table_ours=c.init, stop_hook=c.stop and c.stop[1], hybrid=hybrid)
         result, out = ours.run(case, full, state, base, content)
-        run_b = Run(result, list(b.per.trace), state, out, b.per.model_state())
-        names = ("original", "ours")
-        if c.init:
+        trace_b = list(b.per.trace)
+        if hybrid:
+            trace_b = hybrid_notes(seed, ours, trace_b)
+        run_b = Run(result, trace_b, state, out, b.per.model_state())
+        names = ("original", "hybrid" if hybrid else "ours")
+        if c.init and not hybrid:
             hooks_ok = check_hooks(seed, c, ours)
     return differences(seed, case, args, run_a, run_b, base, names, verbose) and hooks_ok, len(run_a.trace)
+
+
+def hybrid_notes(seed, ours, trace):
+    """Hybrid runs. The hook for the RC filter measurement can only be
+    given the original's whole routine, which also applies the codes;
+    our code then applies them again. That repetition is taken out of
+    the trace before comparing, after checking that it is one. With
+    CEDAR_HYBRID_LOG=1: what happened on the way."""
+    removed = 0
+    n = ours.rc_mark
+    if n is not None:
+        # ours runs from the routine's return to the next hook; the
+        # original's copy is the same number of accesses before that.
+        # Same accesses in the same order and the same values written;
+        # values read may differ (a field already holds its new value).
+        end = next(at for name, at in ours.hook_log if at >= n and name != "cedar_hook_rc_filter_measure")
+        k = end - n
+        first, second = trace[n - k:n], trace[n:end]
+        if [(e[0], e[1], e[2] if e[0] != "R" else None) for e in first] \
+                != [(e[0], e[1], e[2] if e[0] != "R" else None) for e in second]:
+            print(f"seed {seed}: the filter set-up after the RC hook is not a repetition of the original's")
+        else:
+            trace = trace[:n] + trace[end:]
+            removed = k
+    if os.environ.get("CEDAR_HYBRID_LOG"):
+        print(f"seed {seed}: hooks: " + (", ".join(f"{name}@{at}" for name, at in ours.hook_log) or "none"))
+        print(f"seed {seed}: accesses of the repeated filter set-up removed: {removed}")
+        print(f"seed {seed}: wrapped names called from the original's code (calling function, name): "
+              + (", ".join(f"{a:#x} {w}" for a, w in sorted(ours.wrapped_calls)) or "none"))
+        print(f"seed {seed}: {len(ours.orig_code_run)} functions of the original entered")
+    return trace
 
 
 class Stopped(Exception):
@@ -844,6 +1045,9 @@ def main():
                     + ", ".join(MODEL_OPTIONS) + "; '' for none")
     ap.add_argument("--self", dest="self_check", action="store_true",
                     help="run the original on both sides (two machines); needs no implementation")
+    ap.add_argument("--hybrid", action="store_true",
+                    help="initialisation cases as a hybrid firmware runs them: the original's ROM table "
+                    "install and table entries, its calibrations behind the hooks, the wrapper's state exchange")
     ap.add_argument("--perturb", action="append", default=[], metavar="ADDR:MASK:VALUE",
                     help="with --self: force these register bits on the second machine (repeatable)")
     ap.add_argument("--ignore", action="append", default=[], metavar="ADDR[-ADDR]",
@@ -856,6 +1060,15 @@ def main():
     if args.perturb and not args.self_check:
         ap.error("--perturb needs --self")
     perturb = [tuple(int(x, 0) for x in p.split(":")) for p in args.perturb]
+    if args.hybrid:
+        if args.self_check:
+            ap.error("--hybrid and --self exclude each other")
+        # the calibrating cases get an implementation (ours plus the
+        # original behind the hooks), and nothing stops at a hook
+        for name in ("init_full", "init_partial"):
+            CASES[name] = CASES[name]._replace(ours=REG, ignore=IGNORE_INIT, init=True)
+        for name, c in list(CASES.items()):
+            CASES[name] = c._replace(stop=None, ours=c.ours if c.init or name in ("init_full", "init_partial") else None)
 
     if args.case == "all":
         cases = [c for c in sorted(CASES) if args.self_check or CASES[c].ours]
@@ -869,7 +1082,8 @@ def main():
         passed = 0
         for seed in range(args.first_seed, args.first_seed + args.seeds):
             try:
-                ok, n = one_seed(lib, case, args.args, seed, args.verbose, args.model, args.self_check, perturb)
+                ok, n = one_seed(lib, case, args.args, seed, args.verbose, args.model, args.self_check, perturb,
+                                 args.hybrid)
             except Exception as e:  # interpreter limits, unsupported paths
                 print(f"seed {seed}: not run: {type(e).__name__}: {e}")
                 continue
