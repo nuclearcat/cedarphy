@@ -27,6 +27,8 @@
 
 void chip_v7_set_chan_nomac(uint8_t channel, uint8_t bw_cfg);        /* cedarphy, through --wrap */
 void __real_chip_v7_set_chan_nomac(uint8_t channel, uint8_t bw_cfg); /* the original */
+void phy_set_most_tpw(int8_t power);        /* cedarphy, through --wrap */
+void __real_phy_set_most_tpw(int8_t power); /* the original */
 void disable_wifi_agc(void);
 void enable_wifi_agc(void);
 void phy_dis_hw_set_freq(void);
@@ -150,6 +152,35 @@ void app_main(void)
             vTaskDelay(1);
         }
     }
+    /* The TX power ceiling, on a fixed channel.  Low ceilings push the
+     * PA code off the original's table (spec/tx_power.md 9), which is
+     * where a reimplementation can differ without a channel change
+     * showing it. */
+    int p_aa = 0, p_ab = 0, p_cases = 0;
+    __real_chip_v7_set_chan_nomac(6, 0);
+    for (int power = 80; power >= 0; power -= 4) {
+        __real_phy_set_most_tpw(78);
+        __real_phy_set_most_tpw((int8_t)power);
+        take(&o1);
+        __real_phy_set_most_tpw(78);
+        __real_phy_set_most_tpw((int8_t)power);
+        take(&o2);
+        __real_phy_set_most_tpw(78);
+        phy_set_most_tpw((int8_t)power);
+        take(&c);
+        int n_aa = diff("A/A", 6, &o1, &o2);
+        int n_ab = diff("A/B", 6, &o1, &c);
+        printf("power %2d: A/A %d, A/B %d, gain words %08lx %08lx\n", power, n_aa, n_ab,
+               (unsigned long)o1.reg[11], (unsigned long)o1.reg[12]);
+        p_aa += n_aa;
+        p_ab += n_ab;
+        p_cases++;
+        vTaskDelay(1);
+    }
+    __real_phy_set_most_tpw(78);
+    printf("cedarphy hybrid test: power ceiling, %d cases, A/A differences %d, A/B differences %d\n",
+           p_cases, p_aa, p_ab);
+
     enable_wifi_agc();
     phy_en_hw_set_freq();
     printf("cedarphy hybrid test: done, %d cases, A/A differences %d, A/B differences %d, "

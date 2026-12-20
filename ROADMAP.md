@@ -334,6 +334,17 @@ Further M3 checks on hardware, same day, one board
   original. That the chip really entered light sleep between beacons
   was not checked.
 
+**A defect found afterwards in M1/M2 code** (2026-12-20). When a TX
+power ceiling pushes the PA code off the original's table, the
+original uses a stale register as its reference
+(`spec/cal_tx_power.md`); the emulator zeroed that register, so the
+spec and our code said 0. `tests/idf_app` now sweeps the ceiling on
+the chip: for 7 of 21 values (44, 40, 28, 24, 20, 16, 0 in 0.25 dBm
+steps) cedarphy writes different TX gain words than the original
+(0x3ff46004 and 0x3ff46008, three steps apart). Ceilings of 48 and
+above, which is what the earlier tests used, agree. Being fixed: the
+emulator's register model, `spec/tx_power.md` 9, then the code.
+
 M3 is complete as far as these two boards and no instruments can show.
 Not done: proof that light sleep is entered, and anything about
 output power or sensitivity after our init beyond "the registers and
