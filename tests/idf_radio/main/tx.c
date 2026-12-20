@@ -43,6 +43,25 @@ static void print_tracking(void)
 static void print_tracking(void) {}
 #endif
 
+#if defined(WITH_CEDARPHY) && __has_include("cedar_wrap_stats.h")
+#include "cedar_wrap_stats.h"
+/* How often the init, wake and close entry points and each calibration
+ * hook have been entered: shows whether a boot calibrated or not. */
+static void print_stats(void)
+{
+    const struct cedar_wrap_stats *s = cedar_wrap_stats();
+    printf("tx: stats init %u (mode %u, result %d) wake %u close %u nested %u, hooks",
+           (unsigned)s->init_calls, s->last_init_mode, s->last_init_result,
+           (unsigned)s->wake_calls, (unsigned)s->close_calls, (unsigned)s->nested_calls);
+    for (unsigned i = 0; i < CEDAR_HOOK_COUNT; i++)
+        if (s->hook_calls[i])
+            printf(" %s=%u", cedar_wrap_hook_name(i), (unsigned)s->hook_calls[i]);
+    printf("\n");
+}
+#else
+static void print_stats(void) {}
+#endif
+
 void app_main(void)
 {
     esp_err_t err = nvs_flash_init();
@@ -97,5 +116,12 @@ void app_main(void)
         vTaskDelay(pdMS_TO_TICKS(RT_TX_DWELL_MS));
         printf("tx: channel %u noise floor %d\n", now, read_hw_noisefloor());
         print_tracking();
+        print_stats();
+#ifdef RT_RESTART
+        /* Stop and start Wi-Fi on every dwell, so that the PHY close
+         * and wake paths run between channels. */
+        esp_wifi_stop();
+        esp_wifi_start();
+#endif
     }
 }
