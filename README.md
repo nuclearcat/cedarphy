@@ -1,31 +1,109 @@
 # cedarphy
 
-An independent, open-source reimplementation of Espressif's PHY library
-(`libphy.a`), the binary blob in ESP-IDF that initialises and calibrates
-the radio. Built by reverse engineering, under clean-room rules.
+**An open-source PHY for the original ESP32, in progress.** cedarphy is a
+clean-room reimplementation of `libphy.a`, the precompiled library in
+ESP-IDF that initialises, calibrates and tunes the radio. It is the
+companion of [CedarMAC](https://github.com/nuclearcat/cedarmac), the
+open Wi-Fi MAC: CedarMAC removes the Wi-Fi blob, cedarphy is meant to
+remove the one underneath it.
 
-**Status: early analysis. Nothing here drives a radio yet.**
+> **Work in progress.** cedarphy cannot replace `libphy.a` yet. Today it
+> links *beside* the original library and takes over part of it; the
+> calibration routines are still Espressif's. Interfaces, specifications
+> and file layout will change. Do not build a product on this.
 
-First target is the classic ESP32. See [ROADMAP.md](ROADMAP.md) for the
-survey of the original library and the planned order of work.
+[Status](#status) · [Try it](#try-the-hybrid-build) · [How it is made](#how-it-is-made) · [Clean-room rules](#clean-room-rules) · [Roadmap](ROADMAP.md)
 
-## Layout
+**[ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32/get-started/) · original ESP32 · 2.4 GHz Wi-Fi.**
+The reference is the `libphy.a` of that release (PHY version 4863),
+pinned by hash in `ref/esp32/libphy.a.sha256`. Nothing from that file
+is in this repository.
 
-- `analysis/`: scripts that unpack and examine the original library.
-  Their output goes to `build/` and is never committed.
-- `spec/`: written specifications of what the PHY does: registers,
-  sequences, algorithms, external interfaces. Start with
-  `spec/interface.md`.
-- `src/`: the portable implementation, written from `spec/` only.
-  `target/esp32/`: its hardware layer and entry points for the ESP32,
-  also from `spec/` only.
-- `tests/`: host tests with a fake hardware layer (`make -C tests check`)
-  and `tests/idf_app/`, a small firmware that links the hybrid build.
-- `idf/cedarphy/`: ESP-IDF component for the hybrid build, in which
-  cedarphy runs beside the original library (`spec/hybrid_link.md`).
+## Status
 
-The analysis scripts read the original library from an ESP-IDF checkout;
-set `IDF_PATH` or keep it at `../esp-idf`.
+✅ Works on hardware · 🟡 Partial · ❌ Not started
+
+| Part of the PHY | State | Notes |
+| --- | :---: | --- |
+| Channel change, AGC on/off, bandwidth, spur avoidance, TX power tables | ✅ | No difference from the original in an on-chip A/B check of 42 cases |
+| Run-time entry points: noise floor, RX sensitivity, TX power limit and tracking, antenna, watchdog, low-rate control | ✅ | Same beacon counts, noise floor and tracking behaviour as the original |
+| Initialisation from stored calibration data, wake and close | 🟡 | Boots and beacons on two boards; sleep paths and CedarMAC on top not exercised yet |
+| Calibration (TX DC/IQ, RX DC/IQ, TX power, RC filter, synthesiser) | ❌ | Still runs in the original library, called through hooks |
+| Bluetooth-side entry points | ❌ | |
+| Chips other than the original ESP32 | ❌ | |
+
+How it is checked:
+
+- **Host tests** with a fake hardware layer: `make -C tests check`.
+- **Emulation**: the original library runs in a small Xtensa interpreter
+  against a register model, and the reimplementation runs against the
+  same model. Every register read and write, internal I2C access and
+  delay must match, in order, as must the resulting state. All 34 cases
+  match on every seed tried.
+- **Hardware**: two M5StickC (ESP32-PICO-D4). One transmits beacons
+  with the PHY under test, the other counts them in monitor mode,
+  each run followed by the original on the same board. Results are in
+  [ROADMAP.md](ROADMAP.md).
+
+What these checks do not show: output power, spectral mask, EVM or
+sensitivity. That needs a cabled setup and instruments, which this
+project has not had yet.
+
+## Try the hybrid build
+
+You need ESP-IDF v6.1.1 and an original ESP32 with 4 MB of flash. The
+hybrid build links cedarphy and the original library together
+([how](spec/hybrid_link.md)); the build stops if your `libphy.a` is not
+the pinned one.
+
+```sh
+git clone https://github.com/nuclearcat/cedarphy.git
+cd cedarphy
+make -C tests check                       # host tests, no hardware
+. ../esp-idf/export.sh
+tests/idf_radio/run.sh tx /dev/ttyUSB0 tx -DWITH_CEDARPHY=ON
+```
+
+The last line builds and flashes a transmitter: an open access point
+"cedarphy-rt" that moves over channels 1, 6 and 11. Flashing replaces
+the firmware on that board. A second board built with role `rx`
+(and without `-DWITH_CEDARPHY=ON`) counts the beacons. Add
+`-DCEDARPHY_PASSTHROUGH=ON` to link cedarphy without letting it take
+anything over, for A/B runs, and `-DCEDARMAC_DIR=...` to put CedarMAC
+on top instead of the stock Wi-Fi library.
+
+In your own project, add `idf/cedarphy` to `EXTRA_COMPONENT_DIRS` and
+require the `cedarphy` component.
+
+## How it is made
+
+- [`spec/`](spec/) is the heart of the project: 20 documents that say
+  what the PHY does, as numbered steps, register tables and data
+  layouts, each with a note on what the numbers probably mean
+  (marked *Known*, *Likely* or *Guess*). Start with
+  [`spec/interface.md`](spec/interface.md) and
+  [`spec/glossary.md`](spec/glossary.md).
+- [`src/`](src/) is the portable implementation and
+  [`target/esp32/`](target/esp32/) its hardware layer, both written
+  from `spec/` alone.
+- [`analysis/`](analysis/) holds the scripts that examine the original
+  library and the emulator that compares the two. Their output goes to
+  `build/` and is never committed. [`analysis/README.md`](analysis/README.md)
+  describes the procedure so that it can be repeated.
+- [`tests/`](tests/) has the host tests and two small firmwares.
+- [`idf/cedarphy/`](idf/cedarphy/) is the ESP-IDF component for the
+  hybrid build.
+
+Much of the analysis, specification and implementation was done with
+an AI assistant, in separate sessions for the two sides of the clean
+room: the one that writes `src/` is never shown the original library,
+its disassembly or the analysis output.
+
+Side results that may interest radio people:
+[`spec/narrowband.md`](spec/narrowband.md) looks at whether the chip
+can run channels narrower than 20 MHz, and
+[`spec/cal_data.md`](spec/cal_data.md) documents the calibration data
+ESP-IDF stores in NVS.
 
 ## Clean-room rules
 
@@ -63,11 +141,13 @@ that it can carry whatever licence its authors choose.
 
 ## Warning
 
-A replacement PHY is outside the FCC/CE certification of any module it runs
-on, and wrong calibration can transmit out of band. This is for bench and
-research use.
+A replacement PHY is outside the FCC/CE certification of any module it
+runs on, and a wrong setting can transmit out of band or at the wrong
+power. This is for bench and research use, by people who know what
+their local rules allow.
 
 ## Licence
 
-Not chosen yet. This project is not affiliated with or endorsed by
-Espressif Systems and contains no Espressif code.
+Not chosen yet; until a licence file appears here, no licence is
+granted. This project is not affiliated with or endorsed by Espressif
+Systems and contains no Espressif code.

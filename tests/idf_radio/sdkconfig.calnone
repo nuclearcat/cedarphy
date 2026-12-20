@@ -1,0 +1,2 @@
+# Initialise from the calibration data stored in NVS, without calibrating.
+CONFIG_ESP_PHY_RF_CAL_NONE=y

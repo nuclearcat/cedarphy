@@ -255,12 +255,33 @@ identical to the original on every seed tried: traces, return values,
 calibration buffer, register and memory model, and state. The
 calibration bodies are hooks until M4.
 
-Not done for M3: the hybrid wiring of the init entry points (the
-calibration hooks routed to the original, the ROM table install, the
-"initialised" byte the original's I2C routines consult), and the run
-on a board, which also has to answer whether the MAC protection wait
-clears without a MAC running and whether the frequency memory, gain
-memory and sequencer set-up survive `phy_close_rf`.
+The hybrid wiring of the init entry points is specified
+(`spec/hybrid_link.md`, "Entry points taken over in M3") and
+implemented: our entry point drives the phases, the calibration hooks
+go to the original, and the wrapper raises the two bytes the
+original's I2C routines consult. In the emulator this arrangement is
+identical to the original in mode none, wake and close, and in the
+calibrating modes apart from 30 repeated filter set-up accesses.
+
+M3 on hardware, 2026-12-20, stock Wi-Fi, `tests/idf_radio`, beacons
+per pass (about 150 expected), each cedarphy run followed directly by
+the original on the same board:
+
+| Calibration mode | cedarphy init | original |
+|------------------|---------------|----------|
+| partial (ESP-IDF default; everything recalibrated through the hooks) | 141, 149 | 146, 147 |
+| none (`sdkconfig.calnone`, data from NVS) | 153, 153, 153 | 146, 150, 150 |
+
+Noise floor read-out and TX power tracking state are the same in all
+four. That mode none took the stored-data path, and not the fallback
+to a full calibration, is inferred from the configuration and the
+emulator, not yet shown by a trace on the chip.
+
+Still open for M3: CedarMAC as the MAC on top; wake and close
+exercised on purpose (modem sleep, deep sleep); wake latency (our wake
+and close are in flash, the original's in IRAM); whether the MAC
+protection wait clears without a MAC running; an on-chip A/B check of
+the init path like `tests/idf_app` has for channel change.
 
 Narrower channels: `spec/narrowband.md`; the read-only survey
 (experiment A) is done, the experiments that transmit are not.
