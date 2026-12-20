@@ -250,3 +250,11 @@ comparison harness only generates values inside them.
 | `n_bb` | 0..28, and `n_bb + 2 <=` RX gain maximum `+ 1` |
 | CCA threshold correction | any int8_t (`set_rx_sense` sets it; `spec/runtime.md` 10) |
 | current PA code | any; see `spec/tx_power.md` section 9 |
+
+## Additions from the init work
+
+- Saved block offset 120, `uint8_t[8]`: Bluetooth PA code per level.
+  Offset 129, `uint8_t[8]`: Bluetooth digital attenuation per level.
+  Both are recomputed on every boot (`spec/init_baseband.md` 4).
+- `n_bb` and the RF gain setting for the top entries are 28 and 0x50
+  after init, not their link-time values 22 and 0x5c.

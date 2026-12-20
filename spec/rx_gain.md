@@ -170,3 +170,13 @@ that the stock firmware never called it in its measurements). It
 thresholds; the "CCA threshold correction" then shifts the noise-floor
 based thresholds by the same amount.
 
+## Corrections from the init work
+
+- The "General form" above is a sketch. The complete, checked form of
+  the gain memory writer is `spec/init_baseband.md` 6.4 and takes
+  precedence: the RF DC list index advances by one when the code's RF
+  byte differs from the list element at the current index, not
+  "whenever the RF gain byte changes". The two agree for the tables
+  the original generates.
+- The example values `n_bb` = 22 and RF gain setting 0x5c are the
+  link-time initial values; after init they are 28 and 0x50.

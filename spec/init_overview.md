@@ -1151,3 +1151,27 @@ by name): 0x40083148, 0x400d9934, 0x40080818, 0x400d0584, 0x400d0650.
   exported but not called from inside the library and not imported by
   CedarMAC. If a later consumer needs it, it is a small unit of its
   own on top of `chip_v7_set_chan_nomac` and entries 32 and 33.
+
+## 10. Corrections found while the units were specified
+
+- Section 7, the two I2C paths: the exported calibration structure is
+  byte-identical between the I2C models only if the simple model also
+  lets write commands stored directly into a master command word reach
+  the modelled I2C registers (`analysis/emu` option `burst`). The
+  plain hooked model exports different bytes.
+- Unit 2: `DPORT_CORE_RST_EN_REG` bit 0 is `DPORT_WIFIBB_RST` by the
+  public header (**Known**, not Likely). ROM entry 47 is not called by
+  any unit 2 init step; it is reached through entries 50 and 54 from
+  other units.
+- Unit 4: besides the bit-field write to I2C 0x62/1 register 0 there
+  is a plain read of that register whose value, as
+  `(v AND 0x9f) OR 0x20`, becomes sequencer constant 2
+  (`spec/init_defaults.md` 7).
+- Replaced entry 71 was only partly specified before
+  (`spec/init_baseband.md` 7.7).
+- Two exported functions outside the init path call into these
+  procedures and are in no spec yet: 0x400d2820..0x400d283d (clears
+  flags bits 5, 9, 17 and reruns the RX gain driver at 2437 MHz) and
+  0x400da438..0x400da44b (stores a byte at 0x3ffb02a4 and reruns the
+  temperature sensor set-up). Neither is imported by CedarMAC as far
+  as is known; to be checked against `spec/interface.md`.

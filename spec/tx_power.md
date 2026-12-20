@@ -582,3 +582,9 @@ stands, so it is omitted.
 section and in `spec/glossary.md` 3.4; a transmit test that changes
 one slot's gain and observes which rates change power would confirm
 it.
+
+## Additions from the init work
+
+- Besides the eight Wi-Fi TX gain memory entries at 110..117 there are
+  eight Bluetooth ones at 118..125, and Bluetooth digital attenuation
+  registers at 0x3ff4600c and 0x3ff46010 (`spec/init_baseband.md` 4).

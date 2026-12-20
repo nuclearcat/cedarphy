@@ -643,3 +643,9 @@ Not reached in the emulator:
 - Whether rates 24..31 really reach this code with their own rate
   code, which decides if the "class 0" row of 2.2 matters in practice.
 - Sign convention and physical basis of the temperature step.
+
+## Corrections from the init work
+
+- Section 4 specifies only the tail of replaced ROM-table entry 71
+  (the SAR ADC set-up). Its first five read-modify-writes are in
+  `spec/init_baseband.md` 7.7, which is the complete procedure.

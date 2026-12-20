@@ -394,3 +394,13 @@ analogue filter) has anything to do with LR. Nothing observed connects
 them; mentioned only because both are unexplained corners (**Guess**).
 The LR receive path (detection thresholds, the enable side) is not
 specified yet; it belongs to the init work of M3.
+
+## Additions from the init work
+
+- 0x3ff45034 (`MC`) bit 17 is not "only ever cleared": ROM-table entry
+  12 writes [17:8] as one field holding 0x200 + address and then
+  clears bits 17:16 (`spec/init_defaults.md` 8).
+- 0x3ff4e044 has a public name, `ANA_CONFIG_REG`
+  (`soc/regi2c_defs.h`): [17:8] are per-block internal I2C enables,
+  active low; bit 17 is the baseband PLL, bit 14 the audio PLL
+  (**Known**).
