@@ -103,7 +103,7 @@ ESP-IDF stores in NVS.
 ## Clean-room rules
 
 The goal is code that owes nothing to the original except behaviour, so
-that it can carry whatever licence its authors choose.
+that it can carry a licence of its authors' choosing.
 
 1. **Nothing derived from the blob is committed.** Disassembly, decompiler
    output and declarations dumped from debug info stay in `build/`.
@@ -142,6 +142,15 @@ their local rules allow.
 
 ## Licence
 
-Not chosen yet; until a licence file appears here, no licence is
-granted. This project is not affiliated with or endorsed by Espressif
-Systems and contains no Espressif code.
+Copyright (c) 2026 Denys Fedoryshchenko.
+
+Licensed under either of the [MIT License](LICENSE-MIT) or the
+[Apache License, Version 2.0](LICENSE-APACHE), at your option
+(SPDX: `MIT OR Apache-2.0`). Unless you state otherwise, any
+contribution you submit for inclusion is licensed the same way, with no
+additional terms.
+
+This project is not affiliated with or endorsed by Espressif Systems
+and contains no Espressif code. The original PHY library that the
+hybrid build links against comes from your own ESP-IDF checkout under
+its own terms and is not distributed here.
