@@ -12,7 +12,8 @@ debug info) is other people's work in another form, so it is written to
   pointed to by `IDF_PATH`. The library is
   `components/esp_phy/lib/<target>/libphy.a`; ROM symbol addresses come
   from `components/esp_rom/<target>/ld/*.ld`.
-- Espressif GNU toolchain (binutils and gdb) on `PATH` or under
+- Espressif GNU toolchain (binutils and gdb; the compiler too for
+  `compare.py --xt`) on `PATH` or under
   `~/.espressif/tools`, as installed by ESP-IDF's `install.sh`.
 - Python 3, standard library only.
 
@@ -151,6 +152,9 @@ Run from the repository root. Each step reads the previous step's output.
      have written with seed-derived values, to show whether a result
      depends on it. `--stale-log` lists the reads that happened, with
      the address range of the routine that left the value;
+   - `--time` appends to every access the estimated time since the
+     first call began, in microseconds (the time axis of step 8,
+     `--xt`; `--clock` sets its parameters);
    - `--origin` appends to every access the address range of the
      function it was made from (for an access made through a hooked
      import, the function that called it); `--origin-summary` counts
@@ -200,7 +204,7 @@ Run from the repository root. Each step reads the previous step's output.
          analysis/emu/compare.py --hybrid --seeds 8 all
          analysis/emu/compare.py --hybrid --ours rc --seeds 8 init_full
          analysis/emu/compare.py --hybrid --model forced,fold,i2c,volatile init_full
- `--self` runs
+   - `--self` runs
      the original on both sides, on two machines, which checks the
      harness; `--perturb ADDR:MASK:VALUE` forces register bits on the
      second machine only and must produce a difference:
@@ -212,6 +216,91 @@ Run from the repository root. Each step reads the previous step's output.
      The cases, how our side of them is put together (which ROM-table
      entries are ours, how hooks are handled) and the stop at the first
      calibration are described at the top of `compare.py`.
+   - `--xt` runs our side as the original runs, as Xtensa
+     instructions in the interpreter, instead of as host code. It is an
+     additional mode; the host build stays the default. `emu/xt.py`
+     compiles `src/` with the Xtensa toolchain of ESP-IDF
+     (`xtensa-esp32-elf-gcc`, windowed ABI, `-Os -mlongcalls` and the
+     other code generation flags ESP-IDF gives a component;
+     `--xt-opt Og` is what ESP-IDF's debug configuration uses)
+     together with `emu/xt_hal.c`, a hardware layer for the emulator
+     that maps every `cedar_hal_` function as the target's does:
+     direct register accesses, the firmware functions the original
+     imports too, and calls through the ROM table. The link puts our
+     code at 0x4020xxxx, its data at 0x3ffd8xxx and its constants at
+     0x3f50xxxx, away from the reference image; imports get the
+     addresses they have in the reference image or in the ROM linker
+     scripts, the hooks of `src/cedar_hooks.h` get placeholder
+     addresses. `build/xt/<how it was built>/` keeps `cedar.elf`,
+     `cedar.dis` and `link.ld` of the last build (our own code, but
+     build output all the same). Both images are in one machine, so
+     our entry points run against the same register model, call the
+     ROM as code, and in the hybrid arrangements call the original's
+     routines as code (a hook is a Python function that calls our
+     exports, the original's routine and our import on that machine).
+     What differs from the host mode, besides who executes: the state
+     structure and the map are in the machine's memory and the map
+     points at the original's variables there; the compiler's
+     soft-float helpers, `memcpy` and `memset` are the Python
+     functions the original's side uses; `--stale-log` also lists
+     the reads our compiled code makes of registers nobody set
+     ("stale (ours)"). All cases must give the same verdict in both
+     modes; a case that passes in one and fails in the other points at
+     something compiler- or ABI-dependent in `src/` or at the host
+     glue:
+
+         analysis/emu/compare.py --xt --seeds 8 all
+         analysis/emu/compare.py --xt --hybrid --seeds 8 all
+         analysis/emu/compare.py --xt --hybrid --ours rc init_full
+
+   - the time axis. Every machine keeps an estimated time
+     (`machine.py`, `CLOCK` and `Machine.now()`): instructions executed
+     times `cpi` cycles at `mhz` MHz, with the factor `flash` for
+     instructions that run from flash and, optionally, `miss_us` for
+     every 32-byte line of flash code executed for the first time in
+     the compared call (a cold cache); programmed delays in full;
+     `i2c_us` per internal I2C transaction; and an instruction
+     estimate for each function that runs in Python (`HOOK_COST`).
+     Where code runs from: the original's by the section its
+     functions are in (the reference link keeps the library's RAM
+     sections apart from the rest, which a firmware puts in flash),
+     the ROM as RAM, ours by `--xt-place flash|iram` (default flash,
+     which is where the hybrid firmware has all of it).
+     `--clock cpi=2,i2c_us=5,...` replaces parameters. The defaults
+     (160 MHz, 1.5 cycles per instruction, no flash penalty, no time
+     for an I2C transaction) are nominal, not fitted: the model counts
+     what the code does, it does not know the pipeline, the cache or
+     how long the I2C master takes, and waits that poll a busy bit end
+     at once in the model. Use it to compare the two sides and to see
+     where they differ, not for absolute times.
+     `--timing [N]` (with `--xt` or `--self`) records a time stamp
+     with every traced access on both sides and prints, per seed: the
+     time and instruction count of each part of the call (the
+     calibrations of ours by function, those behind hooks by hook, the
+     state exchange of the hooks), measured on both sides between the
+     same accesses, and of the whole call; then the N largest
+     differences between the two sides in the time from one access to
+     the next. `--elapsed FROM..TO` prints the time between two
+     accesses on both sides. An access is named
+     `KIND:WHERE[:VALUE[/MASK]][#N]`: `R` or `W` and a register
+     address, `IR` or `IW` and block.host.register of the internal
+     I2C (it also matches the access made through a master's command
+     word, which is what the `i2c` model option traces), `D` for
+     a delay; `#N` is the N-th match. The RC measurement from its
+     first write, and from its start pulse, to the read of the result
+     (`spec/cal_synth_rc.md` 4.1):
+
+         analysis/emu/compare.py --xt --hybrid --seeds 1 --timing \
+             --elapsed IW:6a.2.06..IR:6a.2.05 \
+             --elapsed 'IW:6a.2.04:8/8..IR:6a.2.05' init_full
+         analysis/emu/compare.py --xt --xt-opt Og --timing 5 wakeup
+
+     Limits: no interrupts, no second core, no bus or cache timing
+     beyond the two parameters; the functions that run in Python cost
+     a fixed estimate; a hybrid run of the firmware also passes
+     through the wrappers of `target/esp32`, of which the harness
+     plays the state exchange (reset, import, export: the "whole call"
+     row) but not the critical section and the counters.
 
 9. `analysis/uninit.py [--rom] [--all]`
    - walks every function of the reference disassembly (or of the PHY

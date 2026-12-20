@@ -75,7 +75,7 @@ STALE_MODES = ("real", "zero", "junk")
 # other register operands are read. A conditional move writes its
 # destination only when its condition holds.
 _ALL_READ = frozenset((
-    "s32i", "s32i.n", "s8i", "s16i", "ssl", "ssr", "jx", "loop", "loopnez", "loopgtz",
+    "s32i", "s32i.n", "s8i", "s16i", "ssl", "ssr", "ssa8l", "ssa8b", "jx", "loop", "loopnez", "loopgtz",
     "callx4", "callx8", "callx12", "retw", "retw.n",
     "beqz", "beqz.n", "bnez", "bnez.n", "bltz", "bgez",
     "beq", "bne", "blt", "bge", "bltu", "bgeu", "bany", "bnone", "ball", "bnall", "bbc", "bbs",
@@ -237,7 +237,7 @@ def load_elf(mem, path):
 class Cpu:
     def __init__(self, mem):
         self.mem = mem
-        self.code = {}        # addr -> (mnemonic, ops, length)
+        self.code = {}        # addr -> (mnemonic, ops, length, in flash)
         self.symbols = {}     # name -> addr
         self.names = {}       # addr -> name
         self.func_hooks = {}  # addr -> fn(cpu, args) -> result or None
@@ -260,6 +260,12 @@ class Cpu:
         self.lbeg = self.lend = None
         self.lcount = 0
         self.steps = 0
+        self.flash_steps = 0  # of those, instructions marked "in flash" when loaded
+        self.flash_lines = None   # when a set: the 32-byte lines of flash code executed (cache model)
+        self.watch = {}       # addr of a function -> label: time its calls (spans)
+        self.spans = []       # (label, snapshot at the call, snapshot at the return)
+        self.snapshot = None  # fn() -> what a span records at each end
+        self._open = []       # spans in progress: (label, depth of host calls, frames, snapshot)
         self.max_steps = 5_000_000
         self.cover = None     # set of executed addresses, when not None
         self.on_call = None   # fn(target address, depth), for call tracing
@@ -267,16 +273,22 @@ class Cpu:
 
     # -- loading -------------------------------------------------------
 
-    def load_disassembly(self, text):
+    def load_disassembly(self, text, flash=(), symbols=True):
+        """flash: (first, end) address ranges of code that the chip runs
+        from flash through the cache, not from RAM or ROM; such
+        instructions are counted in flash_steps as well. symbols: enter
+        the function names into self.symbols (for call by name)."""
         for line in text.splitlines():
             m = _LINE.match(line)
             if m:
                 addr = int(m.group(1), 16)
                 length = len(m.group(2).replace(" ", "")) // 2
-                self.code[addr] = (m.group(3), _parse_ops(m.group(4)), length)
+                slow = any(lo <= addr < hi for lo, hi in flash)
+                self.code[addr] = (m.group(3), _parse_ops(m.group(4)), length, slow)
             elif line.endswith(">:"):
                 a, name = line[:-2].split(" <")
-                self.symbols.setdefault(name, int(a, 16))
+                if symbols:
+                    self.symbols.setdefault(name, int(a, 16))
                 self.names.setdefault(int(a, 16), name)
 
     def hook(self, target, fn, residue=None):
@@ -340,12 +352,19 @@ class Cpu:
         given = len(args)
         args = [a & M32 for a in args] + [0] * (6 - len(args))
         hook = self.func_hooks.get(addr)
+        if not self.depth:
+            self._open = []      # a call that was abandoned leaves spans open
+        label = self.watch.get(addr) if self.watch else None
+        if label is not None:
+            snap = self.snapshot()
         if hook:
             result = hook(self, args)
         else:
             # Start in the callee's own frame, as after a call8.
             ring = self.ring
             if self.stale == "zero":
+                if self.depth:   # below the interrupted frame, not on top of it
+                    sp = (self.r[1] - 0x100) & ~0xF
                 self.r = [RETURN_TO_HOST | (2 << 30), sp] + args + [0] * 8
             else:
                 if self.depth:
@@ -379,6 +398,8 @@ class Cpu:
             if self.stale != "zero":
                 for i in range(16):
                     ring[(self.wb + i) % RING] = self.r[i]
+        if label is not None:
+            self.spans.append((label, snap, self.snapshot()))
         self.r, self.frames, self.lbeg, self.lend, self.lcount, self.wb, self.defined = saved
         return (result or 0) & M32
 
@@ -389,6 +410,8 @@ class Cpu:
         zero = self.stale == "zero"
         track = self.stale_log is not None
         uses = self._uses
+        watch = self.watch
+        lines = self.flash_lines
         while True:
             ins = self.code.get(pc)
             if ins is None:
@@ -400,7 +423,11 @@ class Cpu:
                 self.cover.add(pc)
             if self.steps > self.max_steps:
                 raise EmuError(f"step limit reached at {pc:#010x} ({self.where(pc)})")
-            op, o, length = ins
+            op, o, length, slow = ins
+            if slow:
+                self.flash_steps += 1
+                if lines is not None:
+                    lines.add(pc >> 5)
             nxt = pc + length
             r = self.r
             g = lambda k: r[o[k][1]]
@@ -483,6 +510,10 @@ class Cpu:
                 self.sar = g(0) & 31
             elif op == "ssai":
                 self.sar = o[0] & 31
+            elif op == "ssa8l":
+                self.sar = (g(0) & 3) * 8
+            elif op == "ssa8b":
+                self.sar = 32 - (g(0) & 3) * 8
             elif op == "sll":
                 setr(0, g(1) << (32 - self.sar))
             elif op == "srl":
@@ -598,6 +629,12 @@ class Cpu:
             elif op == "loop":
                 self.lcount = (g(0) - 1) & M32
                 self.lbeg, self.lend = nxt, o[1]
+            elif op in ("loopnez", "loopgtz"):
+                if g(0) == 0 or (op == "loopgtz" and s32(g(0)) < 0):
+                    nxt = o[1]
+                else:
+                    self.lcount = (g(0) - 1) & M32
+                    self.lbeg, self.lend = nxt, o[1]
             elif op in ("call8", "callx8", "call4", "callx4", "call12", "callx12"):
                 n = int(re.sub(r"\D", "", op))
                 target = g(0) if op.startswith("callx") else o[0]
@@ -605,8 +642,13 @@ class Cpu:
                 if self.on_call:
                     self.on_call(target, len(self.frames))
                 ret = (nxt & 0x3FFFFFFF) | ((n // 4) << 30)
+                label = watch.get(target) if watch else None
                 if hook:
+                    if label is not None:
+                        snap = self.snapshot()
                     res = hook(self, [r[n + 2 + i] for i in range(6)])
+                    if label is not None:
+                        self.spans.append((label, snap, self.snapshot()))
                     if isinstance(res, tuple):       # 64-bit result: low, high
                         r[n + 2], r[n + 3] = res[0] & M32, res[1] & M32
                     elif res is not None:
@@ -615,6 +657,8 @@ class Cpu:
                         self._after_hook(target, r, n, ret, res)
                 else:
                     r[n] = ret
+                    if label is not None:
+                        self._open.append((label, self.depth, len(self.frames), self.snapshot()))
                     self.frames.append((r, n, self.lbeg, self.lend, self.lcount, self.defined,
                                         [self.writer[(self.wb + i) % RING] for i in range(n)] if track else None))
                     self.lbeg = self.lend = None
@@ -643,6 +687,9 @@ class Cpu:
                         raise EmuError("return with empty frame stack")
                     return  # back to the host; result is in a2
                 caller, n, self.lbeg, self.lend, self.lcount, cdef, tags = self.frames.pop()
+                if self._open and self._open[-1][2] == len(self.frames) and self._open[-1][1] == self.depth:
+                    label, _, _, snap = self._open.pop()
+                    self.spans.append((label, snap, self.snapshot()))
                 if not zero:
                     wb = self.wb
                     for i in range(16):

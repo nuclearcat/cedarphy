@@ -42,7 +42,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from emu import buffers  # noqa: E402
-from emu.machine import HOOK_RESIDUE, Machine, MODEL_OPTIONS, format_trace, model_options, set_stale  # noqa: E402
+from emu.machine import (CLOCK, HOOK_RESIDUE, Machine, MODEL_OPTIONS, format_trace, model_options,  # noqa: E402
+                         set_clock, set_stale)
 from emu.xtensa import EmuError, STALE_MODES  # noqa: E402
 
 FLAGS = 0x3FFB0058   # calibration-done flags (spec/state.md)
@@ -84,6 +85,12 @@ def main():
                     help="append to each access the address range of the function it came from")
     ap.add_argument("--origin-summary", action="store_true",
                     help="after the trace, count the accesses per function address range")
+    ap.add_argument("--time", action="store_true",
+                    help="append to each access the estimated time in microseconds since the first call "
+                    "began (machine.py, CLOCK), and to each summary line the time the call took")
+    ap.add_argument("--clock", metavar="LIST",
+                    help="parameters of the time axis, e.g. cpi=1.5,i2c_us=20; known: "
+                    + ", ".join(f"{k} ({v:g})" for k, v in CLOCK.items()))
     ap.add_argument("--no-trace", action="store_true", help="print only the summaries")
     ap.add_argument("--stale", default="real", choices=STALE_MODES,
                     help="registers nobody set (xtensa.py): real (default) keeps what earlier code left; "
@@ -108,6 +115,7 @@ def main():
     calls = [(fn, [parse_arg(a) for a in a_list]) for fn, a_list in calls]
 
     set_stale(args.stale, args.residue)
+    set_clock(args.clock)
     m = Machine(seed=args.seed, **model_options(args.model))
     m.cpu.max_steps = args.max_steps
     if args.stale_log:
@@ -127,12 +135,15 @@ def main():
     m.per.clear_trace()
     if args.origin or args.origin_summary:
         m.track_origins()
+    if args.time:
+        m.track_time()
+    t0 = m.now()
 
     failed = False
     for fn, fn_args in calls:
         if fn not in m.cpu.symbols:
             raise SystemExit(f"no function '{fn}' in the reference ELF or the ROM")
-        start, steps = len(m.per.trace), m.cpu.steps
+        start, steps, began = len(m.per.trace), m.cpu.steps, m.now()
         if len(calls) > 1 and not args.no_trace:
             print(f"# {fn}")
         try:
@@ -146,6 +157,10 @@ def main():
             for i, line in enumerate(lines):
                 r = m.function_range(m.per.origins[start + i])
                 lines[i] = f"{line:<24} ; {r[0]:#x}..{r[1]:#x}" if r else line
+        if args.time:
+            for i, line in enumerate(lines):
+                lines[i] = f"{line:<24} @ {m.per.stamps[start + i][0] - t0:.2f}"
+            note += f", {m.now() - began:.1f} us estimated"
         if lines and not args.no_trace:
             print("\n".join(lines))
         print(f"# {fn}: {note}, {len(m.per.trace) - start} accesses, {m.cpu.steps - steps} instructions, "

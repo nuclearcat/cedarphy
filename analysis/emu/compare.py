@@ -16,6 +16,11 @@ takes arguments gets seed-derived ones.
 Needs gcc. Output is analysis material (it quotes register traffic of
 the original).
 
+--xt runs our side as Xtensa instructions in the interpreter instead
+(xt.py builds src/ for the ESP32; OursXt below), and with it or --self
+the time axis is available: --timing, --elapsed, --clock. Both are
+described in analysis/README.md, step 8.
+
 Options for the register model (--model, see machine.py) default to
 what the case names; the run-time cases use none.
 
@@ -170,8 +175,9 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from cedar import env  # noqa: E402
-from emu import buffers  # noqa: E402
-from emu.machine import INIT_MODEL, MODEL_OPTIONS, Machine, format_trace, model_options, set_stale  # noqa: E402
+from emu import buffers, xt  # noqa: E402
+from emu.machine import (CLOCK, INIT_MODEL, MODEL_OPTIONS, Machine, format_trace, model_options,  # noqa: E402
+                         set_clock, set_stale)
 from emu.xtensa import M32, STALE_MODES  # noqa: E402
 
 SRC = os.environ.get("CEDAR_SRC") or os.path.join(env.REPO, "src")
@@ -664,6 +670,156 @@ class Ours:
         return (None if self.aborted else result), [bytes(h) for h in host]
 
 
+class OursXt(Ours):
+    """The reimplementation as Xtensa code in the machine's own
+    interpreter (--xt; xt.py builds the image). Same arrangements as
+    Ours, with these differences in how they are put together:
+
+    - the state structure and the map of the original's variables are
+      in the machine's memory, and the map points at the original's
+      variables there, also without --hybrid: import and export run as
+      code and exchange with the machine's memory, where the second
+      machine has the same content the first one started from;
+    - buffers are the machine's own copies, passed by address;
+    - the hardware layer is xt_hal.c: ROM entries are called through
+      the table by our code, the firmware imports are the same Python
+      functions the original's imports are;
+    - the table slots of OURS_IN_TABLE hold the addresses of our
+      functions (xt_slot37 and xt_slot39 for the two that take the
+      state);
+    - a hook of src/cedar_hooks.h is a Python function at the address
+      the link gave it. In a hybrid run it calls our exports, the
+      original's routine and our import, all as code on this machine;
+      the stop of a case is an exception raised there.
+
+    Spans for the time axis (Cpu.spans) are recorded under the labels
+    of HOOK_LABELS: for a calibration of ours the call of its
+    function, for one behind a hook the hook with its state exchange."""
+
+    def __init__(self, image, machine, table_ours=False, stop_hook=None, hybrid=False):
+        self.image, self.m = image, machine
+        self.hook_log = []
+        self.aborted = False
+        self.orig_code_run = set()
+        self.hybrid = hybrid
+        self.rc_mark = None
+        self.wrapped_calls = set()
+        self.stop_hook = stop_hook
+        image.load(machine, flash=XT_FLASH)
+        cpu, mem, sym = machine.cpu, machine.mem, image.syms
+        self.phy, self.map = sym["xt_phy"], sym["xt_map"]
+        for i, (_, addr) in enumerate(orig_map_fields()):
+            mem.write(self.map + 4 * i, 4, addr)
+        for rt, name, _ in hook_protos():
+            if name in image.stubs:
+                cpu.func_hooks[image.stubs[name]] = self.hook(name, rt != "void")
+        cpu.func_hooks[image.stubs["xt_rom_table_install"]] = \
+            lambda cpu_, a: machine.install_rom_table() if self.hybrid else None
+        for label, fn in OURS_FUNCS.items():
+            cpu.watch[sym[fn]] = label
+        if hybrid:
+            self.watch_wrapped()
+        elif table_ours:
+            self.route_table()
+
+    def ours(self, name, *args):
+        """Call a function of our image."""
+        return self.m.cpu.call(self.image.syms[name], *args)
+
+    def hook(self, name, has_result):
+        m = self.m
+
+        def run(cpu, a):
+            self.hook_log.append((name, len(m.per.trace)))
+            if not self.hybrid:
+                if name == self.stop_hook:
+                    self.aborted = True
+                    raise Stopped()
+                return 0 if has_result else None
+            s0 = m.snapshot()
+            for e in HYBRID_HOOK_EXPORTS:
+                self.ours(e, self.phy, self.map)
+            s1 = m.snapshot()
+            result = self.hybrid_body(name, a)
+            s2 = m.snapshot()
+            self.ours("cedar_hybrid_import", self.phy, self.map)
+            s3 = m.snapshot()
+            cpu.spans.append((HOOK_LABELS[name], s0, s3))
+            cpu.spans.append(("(state exchange)", s0, s1))
+            cpu.spans.append(("(state exchange)", s2, s3))
+            return result if has_result else None
+        return run
+
+    def hybrid_body(self, name, a):
+        """As Ours.hybrid_body; pointers our code passes are addresses
+        in this machine and go to the original as they are."""
+        m, cpu, mem = self.m, self.m.cpu, self.m.mem
+        if name in HYBRID_BODIES:
+            addr, picks = HYBRID_BODIES[name]
+            cpu.call(addr, *(a[i] for i in picks))
+            if name == "cedar_hook_rc_filter_measure":
+                self.rc_mark = len(m.per.trace)
+        elif name == "cedar_hook_tx_dc_cal":
+            table = mem.read(m.addr["g_phyFuns"], 4)
+            cpu.call(mem.read(table + 4 * 69, 4), CAL + 12, mem.read(0x3FFB0008, 2), mem.read(0x3FFB000A, 2), 0)
+        elif name == "cedar_hook_rx_dc_cal":
+            cpu.call(RX_DC_CAL, a[1] & 1, CAL, a[2], 0, 0, a[5] & 0xFF)
+        elif name == "cedar_hook_cal_compare":
+            return cpu.call(CAL_COMPARE, 0, a[1], 1) & 0xFFFF
+        elif name == "cedar_hook_cal_export":
+            cpu.call(CAL_EXPORT, a[1])
+        else:
+            raise RuntimeError(f"no original routine known for {name}")
+        return 0
+
+    def route_table(self):
+        m, cpu, sym = self.m, self.m.cpu, self.image.syms
+        table = m.mem.read(m.addr["g_phyFuns"], 4)
+        entry_of = {m.mem.read(table + 4 * n, 4): n for n in range(106)}
+        for n, (name, takes_phy, _, _) in OURS_IN_TABLE.items():
+            m.mem.write(table + 4 * n, 4, sym[f"xt_slot{n}"] if takes_phy else sym[name])
+        m.mem.write(table + 4 * 60, 4, sym["cedar_rom60_rfpll_set_freq"])
+        if "cedar_rom76_get_fm_sar_dout" in sym:
+            m.mem.write(table + 4 * 76, 4, sym["cedar_rom76_get_fm_sar_dout"])
+
+        def on_call(target, depth):
+            if LIB_TEXT[0] <= target < LIB_TEXT[1] and target not in cpu.func_hooks:
+                self.orig_code_run.add(f"entry {entry_of[target]}" if target in entry_of else f"{target:#x}")
+        cpu.on_call = on_call
+
+    def run(self, case, args, state, base, bufs=()):
+        c = CASES[case]
+        m, mem = self.m, self.m.mem
+        full = [t.addr if isinstance(t, Buf) else int(t(a).value) & M32 for t, a in zip(c.argtypes, args)]
+        s0 = m.snapshot()
+        self.ours("cedar_phy_reset", self.phy)
+        self.ours("cedar_hybrid_import", self.phy, self.map)
+        set_bytes, exports = False, ("cedar_hybrid_export", "cedar_hybrid_export_runtime",
+                                     "cedar_hybrid_export_tracking") + (("cedar_hybrid_export_init",) if c.init else ())
+        if self.hybrid:
+            set_bytes, exports = HYBRID_WRAPPER[c.ours]
+            if os.environ.get("CEDAR_HYBRID_BYTES") == "0":
+                set_bytes = False     # negative control: must differ
+            if set_bytes:
+                for addr in INIT_BYTES:
+                    mem.write(addr, 1, 1)
+        s1 = m.snapshot()
+        try:
+            result = self.ours(c.ours, *(([self.phy] if c.takes_phy else []) + full))
+        except Stopped:
+            result = None
+        s2 = m.snapshot()
+        for e in exports:
+            self.ours(e, self.phy, self.map)
+        if self.hybrid and not exports and set_bytes:
+            for addr in INIT_BYTES:
+                mem.write(addr, 1, 0)
+        m.cpu.spans.append(("entry point alone", s1, s2))
+        m.cpu.spans.append(("whole call", s0, m.snapshot()))
+        state[:] = mem.raw(base, len(state))
+        return result, [mem.raw(t.addr, len(b)) for t, b in zip((t for t in c.argtypes if isinstance(t, Buf)), bufs)]
+
+
 class Buf:
     """Argument type: pointer to a buffer. fill(seed, model) gives the
     content, 'addr' is where the original's copy lives in the machine,
@@ -882,7 +1038,22 @@ OURS_CALS = {"synth": "CEDAR_USE_HOOK_SYNTH_CAL", "rc": "CEDAR_USE_HOOK_RC_FILTE
              "txpower": "CEDAR_USE_HOOK_TX_POWER"}
 REG = "cedar_register_chipv7_phy"
 IGNORE_INIT = ()
-
+# Labels of the parts that the time axis reports separately (--timing):
+# the calibrations, by the hook that stands for each, and for those src/
+# has, the function of ours that is timed instead when it runs. The
+# parts are found on our side; the original's time for a part is the
+# time between the same accesses in its trace (xt.timing_report).
+HOOK_LABELS = {"cedar_hook_synth_calibrate_all": "synth", "cedar_hook_rc_filter_measure": "rc",
+               "cedar_hook_tx_dc_cal": "tx_dc", "cedar_hook_tx_cap_tune": "txcap",
+               "cedar_hook_supply_temp_ref": "supply", "cedar_hook_tx_iq_cal": "tx_iq",
+               "cedar_hook_tx_power_cal": "txpower", "cedar_hook_bt_tx_dc_cal": "bt_tx_dc",
+               "cedar_hook_bt_tx_iq_cal": "bt_tx_iq", "cedar_hook_bt_tx_power_cal": "bt_tx_power",
+               "cedar_hook_rx_dc_cal": "rx_dc", "cedar_hook_cal_compare": "compare",
+               "cedar_hook_cal_export": "export"}
+OURS_FUNCS = {"synth": "cedar_synth_calibrate_all", "rc": "cedar_rc_filter_measure",
+              "compare": "cedar_cal_data_compare", "export": "cedar_cal_data_export",
+              "txcap": "cedar_tx_cap_tune", "supply": "cedar_supply_temp_ref",
+              "txpower": "cedar_tx_power_calibrate"}
 # One row of CASES. model: model options the case needs. state: "random"
 # (seed-derived variables inside the ranges of spec/state.md, ROM table
 # installed) or "boot" (variables as linked). setup(machine, seed, model)
@@ -1057,8 +1228,10 @@ def constrain(m, seed):
     mem.write(0x3FFB0012, 1, mem.read(0x3FFB0012, 1) % 29)
 
 
-Run = collections.namedtuple("Run", "result trace state bufs model")
+Run = collections.namedtuple("Run", "result trace state bufs model stamps spans", defaults=(None, None))
 STALE_LOG = False    # --stale-log
+XT_FLASH = True      # --xt-place: our code counts as running from flash
+TIMING = None        # --timing, --elapsed: (number of differences to list, [(from, to) patterns])
 EXTRA_IGNORE = []    # --ignore: (first, last) address ranges left out of the state comparison
 
 
@@ -1169,6 +1342,9 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
             m.cpu.on_call = on_call
         if STALE_LOG:
             m.track_stale()
+        if TIMING:
+            m.track_time()
+        snap = m.snapshot()
         try:
             result = m.call(c.orig, *full)
             if c.stop:
@@ -1179,8 +1355,10 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
         if STALE_LOG:
             for line in m.stale_report():
                 print(f"seed {seed}: stale: {line}")
+        spans = m.cpu.spans + [("entry point alone", snap, m.snapshot()), ("whole call", snap, m.snapshot())]
         return Run(result, list(m.per.trace), m.mem.raw(base, end - base),
-                   [m.mem.raw(t.addr, len(d)) for t, d in zip(bufs, content)], m.per.model_state())
+                   [m.mem.raw(t.addr, len(d)) for t, d in zip(bufs, content)], m.per.model_state(),
+                   list(m.per.stamps) if TIMING else None, spans)
 
     hooks_ok = True
     a = prepare()
@@ -1198,16 +1376,38 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
         b = prepare(ours=True)
         vals = iter(args)
         full = [None if isinstance(t, Buf) else next(vals) for t in c.argtypes]
-        ours = Ours(lib, b, table_ours=c.init, stop_hook=c.stop and c.stop[1], hybrid=hybrid)
+        interpreted = isinstance(lib, xt.Image)
+        ours = (OursXt if interpreted else Ours)(lib, b, table_ours=c.init, stop_hook=c.stop and c.stop[1],
+                                                 hybrid=hybrid)
+        if TIMING:
+            b.track_time()
+        if STALE_LOG and interpreted:
+            b.track_stale()
         result, out = ours.run(case, full, state, base, content)
-        trace_b = list(b.per.trace)
+        if STALE_LOG and interpreted:
+            # only the reads our code made: the original's are listed above
+            for key in [k for k in b.cpu.stale_log if not lib.contains(k[0])]:
+                del b.cpu.stale_log[key]
+            for line in b.stale_report():
+                print(f"seed {seed}: stale (ours): {line}")
+        trace_b, stamps_b = list(b.per.trace), list(b.per.stamps) if TIMING else None
         if hybrid:
-            trace_b = hybrid_notes(seed, ours, trace_b)
-        run_b = Run(result, trace_b, state, out, b.per.model_state())
+            trace_b, cut = hybrid_notes(seed, ours, trace_b)
+        spans_b = list(b.cpu.spans)
+        if hybrid and cut and stamps_b:
+            # the accesses taken out: stamps go with them, spans keep counting in what is left
+            n, end = cut
+            stamps_b = stamps_b[:n] + stamps_b[end:]
+            at = lambda s: s[:5] + (s[5] if s[5] <= n else max(n, s[5] - (end - n)),)
+            spans_b = [(label, at(s0), at(s1)) for label, s0, s1 in spans_b]
+        run_b = Run(result, trace_b, state, out, b.per.model_state(), stamps_b, spans_b)
         names = ("original", "hybrid" if hybrid else "ours")
         if c.init and not hybrid:
             hooks_ok = check_hooks(seed, c, ours)
-    return differences(seed, case, args, run_a, run_b, base, names, verbose) and hooks_ok, len(run_a.trace)
+    ok = differences(seed, case, args, run_a, run_b, base, names, verbose) and hooks_ok
+    if TIMING:
+        xt.timing_report(seed, names, run_a, run_b, *TIMING)
+    return ok, len(run_a.trace)
 
 
 def hybrid_notes(seed, ours, trace):
@@ -1216,7 +1416,7 @@ def hybrid_notes(seed, ours, trace):
     our code then applies them again. That repetition is taken out of
     the trace before comparing, after checking that it is one. With
     CEDAR_HYBRID_LOG=1: what happened on the way."""
-    removed = 0
+    removed, cut = 0, None
     n = ours.rc_mark
     if n is not None:
         # ours runs from the routine's return to the next hook; the
@@ -1231,14 +1431,14 @@ def hybrid_notes(seed, ours, trace):
             print(f"seed {seed}: the filter set-up after the RC hook is not a repetition of the original's")
         else:
             trace = trace[:n] + trace[end:]
-            removed = k
+            removed, cut = k, (n, end)
     if os.environ.get("CEDAR_HYBRID_LOG"):
         print(f"seed {seed}: hooks: " + (", ".join(f"{name}@{at}" for name, at in ours.hook_log) or "none"))
         print(f"seed {seed}: accesses of the repeated filter set-up removed: {removed}")
         print(f"seed {seed}: wrapped names called from the original's code (calling function, name): "
               + (", ".join(f"{a:#x} {w}" for a, w in sorted(ours.wrapped_calls)) or "none"))
         print(f"seed {seed}: {len(ours.orig_code_run)} functions of the original entered")
-    return trace
+    return trace, cut
 
 
 class Stopped(Exception):
@@ -1297,13 +1497,38 @@ def main():
     ap.add_argument("--stale-log", action="store_true",
                     help="list, per seed, the reads the original made of registers that the reading "
                     "function neither wrote nor was handed")
+    ap.add_argument("--xt", action="store_true",
+                    help="run our code as Xtensa instructions in the interpreter, built for the ESP32 (xt.py), "
+                    "instead of as host code; the default stays the host build")
+    ap.add_argument("--xt-opt", default="Os", metavar="LEVEL",
+                    help="with --xt: optimisation our code is compiled with, without the dash: Os (default), "
+                    "Og, O2, ...")
+    ap.add_argument("--xt-place", default="flash", choices=("flash", "iram"),
+                    help="with --xt: where our code counts as running from on the time axis (default flash)")
+    ap.add_argument("--timing", nargs="?", type=int, const=10, metavar="N",
+                    help="with --xt or --self: per seed, the time each part took on both sides and the N "
+                    "(default 10) largest differences in the time between consecutive identical accesses")
+    ap.add_argument("--elapsed", action="append", default=[], metavar="FROM..TO",
+                    help="with --xt or --self: time from one access to another on both sides, e.g. "
+                    "IW:6a.2.06..IR:6a.2.05 (repeatable; patterns: xt.py)")
+    ap.add_argument("--clock", metavar="LIST",
+                    help="parameters of the time axis, e.g. cpi=1.5,i2c_us=20; known: "
+                    + ", ".join(f"{k} ({v:g})" for k, v in CLOCK.items()) + " (machine.py)")
     ap.add_argument("--ignore", action="append", default=[], metavar="ADDR[-ADDR]",
                     help="leave these variables out of the state comparison (repeatable); for looking "
                     "past a difference that is already known, not for making a case pass")
     args = ap.parse_args()
     set_stale(args.stale, args.residue)
-    global STALE_LOG
+    set_clock(args.clock)
+    global STALE_LOG, XT_FLASH, TIMING
     STALE_LOG = args.stale_log
+    XT_FLASH = args.xt_place == "flash"
+    if args.timing is not None or args.elapsed:
+        if not (args.xt or args.self_check):
+            ap.error("--timing and --elapsed need --xt or --self: host code has no time")
+        TIMING = (args.timing or 0, [xt.parse_elapsed(e) for e in args.elapsed])
+    if args.xt and args.self_check:
+        ap.error("--xt and --self exclude each other")
     for item in args.ignore:
         lo, _, hi = item.partition("-")
         EXTRA_IGNORE.append((int(lo, 0), int(hi or lo, 0)))
@@ -1332,7 +1557,7 @@ def main():
         cases = [args.case]
         if not args.self_check and not CASES[args.case].ours:
             sys.exit(f"{args.case}: no implementation to compare yet; --self runs the original against itself")
-    lib = None if args.self_check else build(defines)
+    lib = None if args.self_check else xt.build(SRC, defines, "-" + args.xt_opt.lstrip("-")) if args.xt else build(defines)
     failed = 0
     for case in cases:
         passed = 0
