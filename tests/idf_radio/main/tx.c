@@ -99,6 +99,16 @@ void app_main(void)
 #endif
     printf("bssid " MACSTR "\n", MAC2STR(mac));
 
+#ifdef RT_FIXED
+    /* A plain access point on the first test channel, for tests that
+     * need something to associate with. */
+    for (;;) {
+        wifi_sta_list_t sta;
+        esp_wifi_ap_get_sta_list(&sta);
+        printf("tx: fixed channel %u, %d stations\n", rt_channels[0], sta.num);
+        vTaskDelay(pdMS_TO_TICKS(RT_TX_DWELL_MS));
+    }
+#endif
     for (unsigned i = 0;; i = (i + 1) % RT_NCHAN) {
         cfg.ap.channel = rt_channels[i];
         err = esp_wifi_set_config(WIFI_IF_AP, &cfg);

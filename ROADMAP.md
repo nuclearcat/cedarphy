@@ -307,10 +307,19 @@ Further M3 checks on hardware, same day, one board
   pass; the original 157, 155, 156, 159, 156, 156. The noise floor
   read-out moves between -384 and -392 from run to run with either.
 
-Still open for M3: modem sleep with a connected station and deep
-sleep (the stop/start cycles use the same two entry points, but not
-from those callers); the MAC protection wait without a MAC running,
-which no test has provoked.
+- **Modem sleep and deep sleep** (role `sleeper` against the second
+  board as access point, `-DRT_FIXED=ON`): a station in maximum
+  modem sleep stays associated for 20 s with an address from DHCP and
+  no disconnect, while the PHY is closed and woken about 3.4 times a
+  second (68 to 73 wakes per 20 s). After each of two deep sleeps
+  ESP-IDF asks for mode none by itself; our init reports mode 1,
+  result 0 and no calibration, the station associates again and gets
+  its address. The original, run the same way, behaves the same;
+  first start after deep sleep 28.6 ms against 24.1 ms.
+
+Still open for M3: the MAC protection wait without a MAC running,
+which no test has provoked; light sleep; and a measurement of what
+the extra millisecond per wake costs in modem-sleep current.
 
 Narrower channels: `spec/narrowband.md`; the read-only survey
 (experiment A) is done, the experiments that transmit are not.

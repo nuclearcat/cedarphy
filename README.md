@@ -27,7 +27,7 @@ is in this repository.
 | --- | :---: | --- |
 | Channel change, AGC on/off, bandwidth, spur avoidance, TX power tables | ✅ | No difference from the original in an on-chip A/B check of 42 cases |
 | Run-time entry points: noise floor, RX sensitivity, TX power limit and tracking, antenna, watchdog, low-rate control | ✅ | Same beacon counts, noise floor and tracking behaviour as the original |
-| Initialisation from stored calibration data, wake and close | ✅ | Registers and state after init match the original on the chip; works under the stock Wi-Fi library and CedarMAC; sleep modes not exercised yet |
+| Initialisation from stored calibration data, wake and close | ✅ | Registers and state after init match the original on the chip; works under the stock Wi-Fi library and CedarMAC, through modem sleep and deep sleep |
 | Calibration (TX DC/IQ, RX DC/IQ, TX power, RC filter, synthesiser) | ❌ | Still runs in the original library, called through hooks |
 | Bluetooth-side entry points | ❌ | |
 | Chips other than the original ESP32 | ❌ | |
