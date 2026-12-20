@@ -222,7 +222,7 @@ Run from the repository root. Each step reads the previous step's output.
      compiles `src/` with the Xtensa toolchain of ESP-IDF
      (`xtensa-esp32-elf-gcc`, windowed ABI, `-Os -mlongcalls` and the
      other code generation flags ESP-IDF gives a component;
-     `--xt-opt -Og` is what ESP-IDF's debug configuration uses)
+     `--xt-opt Og` is what ESP-IDF's debug configuration uses)
      together with `emu/xt_hal.c`, a hardware layer for the emulator
      that maps every `cedar_hal_` function as the target's does:
      direct register accesses, the firmware functions the original
@@ -293,7 +293,7 @@ Run from the repository root. Each step reads the previous step's output.
          analysis/emu/compare.py --xt --hybrid --seeds 1 --timing \
              --elapsed IW:6a.2.06..IR:6a.2.05 \
              --elapsed 'IW:6a.2.04:8/8..IR:6a.2.05' init_full
-         analysis/emu/compare.py --xt --xt-opt -Og --timing 5 wakeup
+         analysis/emu/compare.py --xt --xt-opt Og --timing 5 wakeup
 
      Limits: no interrupts, no second core, no bus or cache timing
      beyond the two parameters; the functions that run in Python cost

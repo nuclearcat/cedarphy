@@ -1500,8 +1500,9 @@ def main():
     ap.add_argument("--xt", action="store_true",
                     help="run our code as Xtensa instructions in the interpreter, built for the ESP32 (xt.py), "
                     "instead of as host code; the default stays the host build")
-    ap.add_argument("--xt-opt", default="-Os", metavar="FLAG",
-                    help="with --xt: optimisation level our code is compiled with (default -Os)")
+    ap.add_argument("--xt-opt", default="Os", metavar="LEVEL",
+                    help="with --xt: optimisation our code is compiled with, without the dash: Os (default), "
+                    "Og, O2, ...")
     ap.add_argument("--xt-place", default="flash", choices=("flash", "iram"),
                     help="with --xt: where our code counts as running from on the time axis (default flash)")
     ap.add_argument("--timing", nargs="?", type=int, const=10, metavar="N",
@@ -1556,7 +1557,7 @@ def main():
         cases = [args.case]
         if not args.self_check and not CASES[args.case].ours:
             sys.exit(f"{args.case}: no implementation to compare yet; --self runs the original against itself")
-    lib = None if args.self_check else xt.build(SRC, defines, args.xt_opt) if args.xt else build(defines)
+    lib = None if args.self_check else xt.build(SRC, defines, "-" + args.xt_opt.lstrip("-")) if args.xt else build(defines)
     failed = 0
     for case in cases:
         passed = 0

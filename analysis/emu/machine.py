@@ -137,10 +137,11 @@ STALE = {"mode": "real", "residue": {}}   # what a new Machine uses; see set_sta
 #   - programmed delays in full;
 #   - "i2c_us" for every internal I2C transaction (a command stored in
 #     a master's command word, or one access by a hooked accessor).
-# The defaults were chosen so that phy_wakeup_init and phy_close_rf of
-# the original come out near what was measured on a board (see
-# analysis/README.md); --clock of trace_orig.py and compare.py
-# replaces any of them.
+# The defaults are nominal, not fitted to a measurement: the CPU clock
+# of ESP-IDF's default configuration, a typical average for this core,
+# no flash penalty, and no time for an I2C transaction because that
+# time is not known (analysis/README.md, step 8). --clock of
+# trace_orig.py and compare.py replaces any of them.
 CLOCK = {"mhz": 160.0, "cpi": 1.5, "flash": 1.0, "miss_us": 0.0, "i2c_us": 0.0}
 
 # Instructions a function hooked in Python would have cost, roughly.

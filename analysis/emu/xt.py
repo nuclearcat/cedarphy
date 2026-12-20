@@ -38,7 +38,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from cedar import env  # noqa: E402
-from emu.machine import HOOK_COST, I2C_MASTERS, format_trace  # noqa: E402
+from emu.machine import I2C_MASTERS, format_trace  # noqa: E402
 
 OUT = os.path.join(env.REPO, "build", "xt")
 HAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "xt_hal.c")
@@ -335,7 +335,3 @@ def timing_report(seed, names, a, b, top=10, elapsed=(), out=print):
     for i in gaps:
         da, db = gap(sa, i), gap(sb, i)
         out(f"  {i:7d}  {_one(a.trace[i - 1]):<24} -> {_one(a.trace[i]):<24} {da:9.2f} {db:9.2f} {db - da:+9.2f}")
-
-
-def hook_cost_note():
-    return ", ".join(f"{k} {v if not callable(v) else 'by size'}" for k, v in HOOK_COST.items())
