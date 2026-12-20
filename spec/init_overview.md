@@ -597,8 +597,10 @@ the general technique; **Likely** for which register does what).
 - Functions: 0x400d7dd4..0x400d7f4f (380, driver);
   0x400d7bb8..0x400d7da7 (496, replaced entry 92, search on one
   channel).
-- ROM-table entries: ROM 11, 17, 19, 41, 42, 49, 52, 55, 77, 93, 94;
-  replaced 15, 43, 46, 48, 54, 67, 71, 73, 75, 76, 92.
+- ROM-table entries: ROM 17, 19, 41, 42, 49, 52, 55, 77, 93, 94, and
+  47 only when bit 8 of the PA code is set (through entry 54);
+  replaced 15, 43, 46, 48, 54, 67, 71, 73, 75, 76, 92. Entry 11 is not
+  called (`spec/cal_tx_power.md` 3).
 - I2C: 0x6b/2 registers 1 and 2.
 - Registers: detector set, parallel bus set, and a synthesiser retune
   per channel (`spec/channel_change.md` 4).
@@ -632,8 +634,12 @@ detector reading of a test tone (**Likely**).
   0x400d7fc0..0x400d81e1 (546, replaced entry 97, attenuation per
   level); 0x400d6a00..0x400d6a9c (157, replaced entry 76, one
   detector conversion).
-- ROM-table entries: ROM 11, 17, 19, 42, 49, 52, 55, 93, 94, 99;
-  replaced 15, 43, 46, 48, 54, 67, 71, 73, 75, 76, 91, 95, 97, 102.
+- ROM-table entries: ROM 17, 19, 40 (through entry 91), 42, 49, 52,
+  55, 93, 94, 99, and 47 only when bit 8 of the PA code is set
+  (through entry 54); replaced 15, 43, 46, 48, 54, 67, 71, 73, 75, 76,
+  91, 102. The replaced entries 95 and 97 are called directly, not
+  through the table. Entries 11 and 41 are not called
+  (`spec/cal_tx_power.md` 1, 2, 4, 5).
   Imports `temprature_sens_read`, `set_xpd_sar`.
 - I2C: 0x6b/2 registers 1, 2 (through entry 91) and 9 (bit 7, supply
   measurement path).

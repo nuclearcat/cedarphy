@@ -106,7 +106,9 @@ listed so that the table covers all 196 bytes.
 | 185 | int8_t | tracking: second running total | yes |
 | 186 | uint8_t[2] | no reader or writer found | no |
 | 188 | uint16_t[2] | calibrated analogue gain | yes |
-| 192 | uint32_t | supply-voltage reading taken at init | no |
+| 192 | uint8_t | temperature code at calibration (`spec/cal_tx_power.md` 4.1) | no |
+| 193 | int8_t | supply correction, 0.25 dB, 0 or negative | no |
+| 194 | uint16_t | supply reading (mean ADC code) | no |
 
 **Meaning (not normative).** Offsets and types of the rows marked "no"
 are **Known** (layout); their contents are **Likely** for 80, 88, 138,

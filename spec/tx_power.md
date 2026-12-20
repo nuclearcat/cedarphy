@@ -94,9 +94,12 @@ class `TP[0..16]`, slot gains `GT[0..7]`.
   0.25 dB.
 - Offset 188: **Likely** the analogue gain at which calibration was
   done; the default pair is PA code 0x5f, baseband gain 0x120.
-- Supply-voltage offset: **Likely** zero or negative, 0.25 dB,
-  measured once at init: the targets are lowered when the 3.3 V rail
-  is below nominal, because the PA cannot deliver full power then.
+- Supply-voltage offset (0x3ffb025e): **Known**: nothing in the
+  library writes it, so it is 0 and section 1 step 3 adds nothing.
+  The correction measured at init for a low 3.3 V rail goes to the
+  saved block only (offset 193, `spec/cal_tx_power.md` 4) and is
+  applied inside the calibration. **Guess**: the variable is a hook
+  for a firmware that sets it from outside.
 - `Pmax`: the ceiling requested through the public `phy_set_most_tpw`
   (**Likely** the entry point behind section 5), 0.25 dBm.
 - Floor level `M`: the highest-power level that still respects `Pmax`.
@@ -159,7 +162,8 @@ Observed at 0x40082680..0x40082915. Input: `channel`.
 5. `TP[i] <- T[IDX[i]]` for i = 0..16.
 6. If the limit mode is 2 or 3, apply regulatory limits (section 4).
 7. Write the per-rate slot selection (section 6, "normal").
-8. Apply the gain table (section 7).
+8. Apply the gain table (section 7), with the floor level `M` as
+   off-table reference (section 9.1, path B).
 
 Returns 0.
 
@@ -395,7 +399,9 @@ Observed at 0x400825c0..0x40082663.
    (offsets 184 and 182).
 2. `x = base + GT[5] + 20`.
 3. Analogue gain selection (section 9) with `x` and a copy of the
-   current analogue gain pair, Wi-Fi mode. It returns the adjusted `x'`
+   current analogue gain pair, Wi-Fi mode, and the off-table
+   reference of the path this procedure was called on (section 9.1:
+   `M` from section 3, 0 from the tracking loop). It returns the adjusted `x'`
    and a new pair. The new pair is used in step 6.2 only; the stored
    current pair is not changed.
 4. `delta = base - x'`, kept as a 16-bit value; `delta + GT[k]` is
@@ -534,15 +540,10 @@ Fixed table of 17 PA codes with their gain:
 | 8 | 0x74 | -55 | | | |
 
 1. `ref` = gain of the first entry whose PA code equals the current
-   PA code (compared as 16-bit values). If none matches, use 0.
-
-   The original leaves `ref` uninitialised in that case: it uses
-   whatever an unrelated register held. The case is reachable: section
-   5 step 3 produces codes such as 0x5e that are not in the table, for
-   instance on channel 14 with the default limits. What the original
-   then does on real hardware is not determined by its code and needs
-   measurement.
-2. `rel[i] = gain[i] - ref`.
+   PA code (compared as 16-bit values). If none matches, `ref` is
+   the caller's off-table reference (section 9.1), taken as an
+   unsigned 16-bit value.
+2. `rel[i] = gain[i] - ref`, kept as 16-bit values.
 3. Find the first i with `rel[i] < x`. Select `j = i - 1`, or 0 if
    i is 0, or 15 if there is no such i (entry 16 is never selected).
 4. `x' = rel[j]`; PA code <- code[j].
@@ -551,6 +552,90 @@ Fixed table of 17 PA codes with their gain:
 The original has a further branch that would set baseband gain 0x30
 and `x' = rel[0] + 8`; its condition cannot be true as the code
 stands, so it is omitted.
+
+### 9.1 The reference for a PA code that is not in the table
+
+The routine takes four arguments (address of `x`, address of the PA
+code, address of the baseband gain, mode). It keeps `ref` in the
+register that a fifth argument would arrive in and assigns it only
+when a table code matches. Without a match `ref` is the low 16 bits of
+what that register holds on entry, which is the caller's register a14
+at the call: a value no caller puts there on purpose. What it is
+depends on the call path. The case is reachable: section 5 step 3
+produces the codes 0x5e, 0x57, 0x56, 0x52, 0x51, 0x50 (calibrated high
+nibble 5; likewise 0x6e, 0x67, ... for 6 and 7), none of them in the
+table.
+
+A reimplementation passes the reference explicitly. Normative values:
+
+| Path | Caller of the selection | Off-table reference | Status |
+|------|-------------------------|---------------------|--------|
+| A | analogue gain choice of the TX power calibration (`spec/cal_tx_power.md` 5.3 step 5) | 0 | as the original, always |
+| B | apply the gain table (section 7) when it is step 8 of the per-channel digital gain (section 3): channel set, `phy_set_most_tpw` (section 5 step 6), and every other caller of section 3 | the floor level `M` as it is when section 3 step 3 runs | as the original, except in the two situations below |
+| C | apply the gain table (section 7) called by the tracking loop (`spec/tx_tracking.md` 2.5) | 0 | deliberate deviation: the original's value is not determined |
+| D | the Bluetooth TX gain table (`spec/init_baseband.md` 4.2) and the Bluetooth TX power calibration | 0 | deliberate deviation for the first (not determined); the second holds the constant 8 there and is not specified yet |
+
+Why, per path (observed with the register file modelled as on the
+chip, `analysis/emu/xtensa.py` "Register windows"):
+
+- **A.** The attenuation search called just before
+  (`spec/cal_tx_power.md` 2, 0x400d7fc0..0x400d81e1) keeps the
+  constant 0 in the register that the caller sees as a14 and returns
+  with it. The caller's code between that return and the call of the
+  selection does not write it, and the register is inside the caller's
+  own window all that time, so an interrupt does not change it. Always
+  0. The path does not arise from the entry points: the pair is a
+  table code when the calibration runs.
+- **B.** Section 7 neither writes the register nor calls anything
+  before the selection. The physical register was last written by the
+  routine of section 2 (0x400823b0..0x40082425), an earlier callee of
+  section 3 at the same call depth, which holds `M` in it. Of what
+  section 3 does between its steps 3 and 8, the limits (4) and the
+  slot selection (6) do not write it. So `ref = M`. Since an
+  off-table code is only produced by section 5 step 3, which sets
+  `M` to 5 in the same step, the reference is 5 in every case the
+  entry points can produce, and the result is the one a current code
+  of 0x6f (gain 5) would give.
+
+  Two situations in which the original's value can differ, and
+  where `M` is then a deliberate deviation:
+
+  1. "Long range" set: the slot selection calls
+     `esp_dport_access_reg_read` twice (section 6 step 2), and the
+     register is register a6 of that function's window. The function
+     belongs to the firmware. As ESP-IDF v6.1.1 builds it with the
+     DPORT workaround it writes its a2, a8 and a9 (read in the test
+     firmware); without the workaround its source is a single load.
+     Either way a6 is left alone and the value stays `M`. A firmware whose
+     version of the function writes its a6 would change it.
+  2. An interrupt taken while section 3's own instructions run
+     between its steps 3 and 8: the register is then beyond the
+     running routine's window, where the calls of an interrupt
+     handler (and a task switch) put their own values. The channel set
+     runs section 3 inside its critical section
+     (`spec/channel_change.md` 1) and is safe; `phy_set_most_tpw`
+     and the user backoff routine (0x400d2384) take none. While section
+     7 or the selection itself runs the register is inside the running
+     window and an interrupt preserves it.
+- **C.** The tracking loop does not run section 2. The register holds
+  what the last unrelated callee at that depth left: in emulated
+  sequences a left-over of an internal I2C access, of the critical
+  section functions of the firmware, of `phy_printf` when the print
+  argument is set, or a stack address; never one value. The path is
+  not reached with an off-table code from the entry points: the step
+  that produces such a code sets "tracking disabled", and the loop
+  then applies nothing.
+- **D.** The Bluetooth gain table's eight calls see an unrelated value
+  and then values the selection itself left. The Bluetooth PA code is
+  a table code in every run (initially 0x7a; the Bluetooth power
+  calibration leaves table codes).
+
+Measured on the chip (`ROADMAP.md`, TX power ceiling sweep): with
+ceilings that give an off-table code the original's two digital gain
+registers differ from those computed with reference 0 by three units
+in every byte. That is what reference 5 gives there (the selection
+lands one table entry higher, 8 units, less the 5), and it is not
+what 0 gives.
 
 
 **Meaning (not normative).**
@@ -568,12 +653,16 @@ stands, so it is omitted.
 - Wi-Fi always ends with baseband gain 0x120; the unreachable branch
   for 0x30 with +8 (2 dB) looks like an abandoned "extra boost" option
   (**Guess**).
-- The uninitialised `ref`: codes produced by section 5 step 3 keep the
-  calibrated high nibble but replace the low nibble, and several of
-  those combinations (0x5e, 0x57, 0x56, 0x52, 0x51, 0x50) are not in
-  the table. **Guess**: the original authors expected section 5's
-  "tracking disabled" to keep this path quiet, but the per-channel
-  gain procedure still runs through it.
+- The off-table reference (9.1): **Known** that the variable is not
+  initialised and where each value comes from. **Likely** the authors
+  took the current code to be a table code always and expected
+  section 5's "tracking disabled" to keep the path quiet; the
+  per-channel gain procedure still runs through it. The true gain of
+  a code such as 0x5e relative to 0x5f is about -8 units by the table
+  of section 5, so the original, which computes as if it were +5,
+  ends 13 units (3.25 dB) off in its split between analogue and
+  digital gain; the limit is still honoured in the analogue part,
+  which section 5 sets directly (**Known** arithmetic).
 
 ## Open points
 
@@ -582,7 +671,9 @@ stands, so it is omitted.
 - Mapping of rate classes to 802.11 rates.
 - The tracking values at offsets 182 and 184 are produced by the
   background TX power loop (M2).
-- Not yet cross-checked against a register trace.
+- Section 9.1, path B, situation 1: whether the
+  `esp_dport_access_reg_read` of the firmware in use leaves its
+  register a6 alone can be read in that firmware's disassembly.
 
 **Meaning (not normative), on the open points.** Entry 99 is settled
 (section 1). The rate mapping is given as **Likely** in the model

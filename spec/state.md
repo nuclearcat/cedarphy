@@ -80,8 +80,11 @@ the few run-time settings that describe the radio's current state.
 - Offset 176: index of the last RX gain table entry (**Likely**).
 - Gaps in the table are fields no specified procedure reads yet.
   **Likely** contents of some of them: offset
-  178 the smoothed noise estimate of the periodic check, offset 192
-  the supply voltage and temperature readings taken at init.
+  178 the smoothed noise estimate of the periodic check. Offset 192
+  is three fields written by the supply and temperature reference
+  (**Known**, `spec/cal_tx_power.md` 4 and 8): 192 uint8_t
+  temperature code at calibration, 193 int8_t supply correction
+  (0.25 dB, 0 or negative), 194 uint16_t supply reading.
 
 ## Board parameter block
 
@@ -169,6 +172,7 @@ Booleans are one byte, zero or non-zero.
 | 0x3ffb0008 | uint16_t[2] | current analogue gain: PA code, baseband gain | 4 |
 | 0x3ffb002c | uint8_t | transmit filter corner parameter for 40 MHz, `P40` (`spec/init_baseband.md` 2) | 1 |
 | 0x3ffb002d | uint8_t | transmit filter corner parameter for 20 MHz, `P20` | 1 |
+| 0x3ffb002e | uint8_t | calibration tone attenuation start, initially 60 (`spec/cal_tx_power.md` 3 and 5) | 1 |
 | 0x3ffb003e | int8_t | CCA threshold correction | 1 |
 | 0x3ffb0040 | uint8_t | long range flag | 1 |
 | 0x3ffb0041 | uint8_t | channel-14 filter handling enabled | 1 |
@@ -207,8 +211,11 @@ analogue gain pair (PA code 0x5f, baseband gain 0x120), `P40` 195,
   highest entry of the default target table, i.e. "no extra ceiling".
 - PA code 0x5f with baseband gain 0x120 is the reference point of the
   PA gain table, gain 0 (**Known** from `spec/tx_power.md` section 9).
-- Supply-voltage offset: **Likely** 0 or negative, 0.25 dB, applied to
-  all targets when the 3.3 V rail is low.
+- Supply-voltage offset: 0.25 dB, added to all targets
+  (`spec/tx_power.md` 1). **Known**: nothing in the library writes
+  it, so it stays 0; the correction measured at init for a low 3.3 V
+  rail is kept in the saved block at offset 193 instead
+  (`spec/cal_tx_power.md` 4).
 - User backoff: **Likely** 0.25 dB, set through a vendor API that
   lowers all targets.
 - "Applied frequency correction" and "frequency offset": the offset is

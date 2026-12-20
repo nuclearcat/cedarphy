@@ -1144,9 +1144,9 @@ arguments other than 255; the M4 branches that this file only names.
   procedures of steps B1, B13 and B14a are specified by the files
   for units 2 and 3; section 8.1 and section 1 only say what was
   seen of them.
-- Section 4.3 relies on `spec/tx_power.md` 9, including its open case
+- Section 4.3 relies on `spec/tx_power.md` 9, including the case
   of a PA code that is not in the table (the original then uses an
-  uninitialised value). The initial Bluetooth PA code 0x7a is in the
+  uninitialised value; `spec/tx_power.md` 9.1, path D, specifies 0). The initial Bluetooth PA code 0x7a is in the
   table; 0x3ffb0004 is otherwise referenced only by the Bluetooth power
   calibration (M4); 0x3ffb029e also by code at 0x400839fb, 0x40083b9b
   and 0x40083c14, outside the init path and not analysed here.

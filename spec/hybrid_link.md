@@ -140,8 +140,9 @@ with and without a forced frequency offset, and full calibration):
 | 0x3ffb02c0 channel data source map (11 bytes) | init | `spec/init_defaults.md` 7.2 step 3 |
 | 0x3ffb004c last noise reading, and whatever else `noise_check_loop` writes (`spec/runtime.md` 1.2) | close | |
 
-A full calibration also writes 0x3ffb0004 and 0x3ffb002e; they belong
-to the calibrations (M4).
+A full calibration also writes 0x3ffb0004 and 0x3ffb002e, and the TX
+power calibration the front-end register 0x3ff460f8; they belong to
+the calibrations (M4, `spec/cal_tx_power.md` 7).
 
 `phy_wakeup_init` leaves every variable as it found it (the two
 flags it raises are lowered again before it returns).
@@ -448,10 +449,14 @@ Notes on single rows:
   which is the caller's `cal_data` itself. Our entry point stamps the
   buffer afterwards.
 
-Besides the map's items the calibrations write one variable of the
-original that is not in the map: 0x3ffb002e (calibration tone
-attenuation start), written by the TX capacitor tuning and the TX
-power calibration and read only by them. It stays in the original.
+One variable is written by two calibrations and read only by them:
+0x3ffb002e (calibration tone attenuation start; the TX capacitor
+tuning writes it, the TX power calibration reads and writes it). While
+both ran in the original it could stay there. As soon as one of the
+two hooks is replaced without the other it has to cross, so it is an
+item of the map (`tone_atten_start`, uint8_t, initial value 60) and
+is exchanged by every hook like the rest
+(`spec/cal_tx_power.md` 7.4).
 
 For the two phase 8 hooks step 3 changes nothing; it is kept so that
 all hooks are alike.

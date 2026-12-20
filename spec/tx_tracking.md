@@ -303,7 +303,8 @@ If `apply`:
 2. saved block offset 184 <- `cp + c` (8-bit wrap-around)
 3. last applied correction step <- `c`
 4. saved block offset 185 <- its value `+ c` (8-bit wrap-around)
-5. Apply the gain table (`spec/tx_power.md` 7).
+5. Apply the gain table (`spec/tx_power.md` 7), with off-table
+   reference 0 (`spec/tx_power.md` 9.1, path C).
 6. If `print` is non-zero: a second `phy_printf` line with the new
    offset 184, the current PA code and baseband gain, and offset 182.
    No register access.
@@ -631,8 +632,11 @@ Not reached in the emulator:
   list in 2.4 is from reading the code only);
 - entry 93 with `s` other than 3 or negative `x`, and entry 104 with
   other parameters than (4, 1): not used on this path;
-- a current PA code that is not in the table of `spec/tx_power.md` 9
-  (the undefined case noted there): the runs kept to table codes.
+- a current PA code that is not in the table of `spec/tx_power.md` 9:
+  on this path the original's reference is not determined
+  (`spec/tx_power.md` 9.1, path C; 0 is specified). The case
+  `tracking_miss` of `analysis/emu/compare.py` reaches it and
+  shows where the original's value came from in each run.
 
 ## Open points
 

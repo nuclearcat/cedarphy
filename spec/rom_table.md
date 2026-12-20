@@ -259,8 +259,8 @@ name for this radio; `qdb` quarter dB.
 | 73 | `rom_txcal_work_mode` | Leave TX calibration: tone off, TX clock off, receive chain on, bus back to memory-driven. | **Likely** |
 | 74 | `rom_txiq_set_reg` | Load a TX I/Q correction into its register. | **Likely** |
 | 75 | `rom_read_sar_dout` | Read the eight 12-bit results of the detector ADC (0x3ff4e080 onward, stored inverted). | **Likely** |
-| 76 | `rom_get_fm_sar_dout` | Trigger a conversion and return signal and reference levels with the offset removed. | **Likely** |
-| 77 | `rom_txtone_linear_pwr` | Detector reading of a test tone as a linear ratio, summed over four conversions. | **Likely** |
+| 76 | `rom_get_fm_sar_dout` | Trigger a conversion and return signal and reference levels with the offset removed; the result is the mean of four of the eight samples (`spec/cal_tx_power.md` 1.5). | **Known** |
+| 77 | `rom_txtone_linear_pwr` | Detector reading of a test tone as a linear ratio, summed over four conversions; the sums are 16-bit and can wrap (`spec/cal_tx_power.md` 1.7). | **Known** |
 | 78 | `rom_txiq_get_mis_pwr` | Measure the image power for two trial settings; the raw data of TX I/Q calibration. | **Likely** |
 | 79 | `rom_txiq_cover` | Search loop of TX I/Q calibration ("converge"). | **Guess** |
 | 80 | `rom_abs_temp` | Absolute value. | **Known** (ROM) |

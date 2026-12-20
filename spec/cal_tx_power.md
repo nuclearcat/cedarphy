@@ -650,7 +650,7 @@ channel 6, before the backoff search.
    itself (not a copy): it stores the new PA code and baseband gain
    0x120 into the current pair and returns `x'`. If the current PA
    code is not in the table, the reference gain is 0 on this path
-   (section 6).
+   (section 6; `spec/tx_power.md` 9.1, path A).
 6. Entry 46 with (5, 1, new PA code); entry 46 with (1, 2, new
    baseband gain).
 7. `ATT0 <- u8(69 - x')`.
@@ -777,7 +777,7 @@ No caller sets it on purpose. What it holds, per call path:
 |------|-------------------------|-----------------------------------------------|
 | A | analogue gain choice, section 5.3 step 5 (0x400d8430) | **0**. The attenuation search called in step 3 keeps the constant 0 in that register and returns with it; nothing between the return and the call changes it. |
 | B | apply the gain table (`spec/tx_power.md` 7, 0x400825c0), reached from the per-channel digital gain (`spec/tx_power.md` 3, 0x40082680) | **the floor level `M`** (uint8_t at 0x3ffb0045, 0..5) as loaded by step 3 of the same per-channel call (`spec/tx_power.md` 2). See the conditions below. |
-| C | apply the gain table, reached from the tracking loop (`spec/tx_tracking.md` 2.5, 0x40082978) | not determined by the library: whatever an earlier, unrelated call chain left. In emulation 118 (the end value of the address loop 110..117 of the gain memory writer, `spec/tx_power.md` 8, left by the previous application on the same path), and before the first application a value from another chain. |
+| C | apply the gain table, reached from the tracking loop (`spec/tx_tracking.md` 2.5, 0x40082978) | not determined by the library: whatever an earlier, unrelated call chain left. With the committed register model: a left-over of an internal I2C access, of the firmware's critical section functions or of `phy_printf`, or a stack address, differing from call to call. (The scratch patch this section was first written with assumed that imported functions leave nothing and showed 118, the end value of the address loop of the gain memory writer.) |
 | D | apply the gain table, reached from the exported routine at 0x400d17f0..0x400d1939 (a transmit test function no specification covers) | not determined |
 
 Path B in detail. The routine of `spec/tx_power.md` 7 neither sets the
@@ -812,12 +812,13 @@ Path C is not reached with such a code in normal operation: the step
 that produces the code also sets "tracking disabled", and the tracking
 loop then applies nothing.
 
-The emulator of `analysis/emu` gives every called routine zeros in the
-registers it has not been handed, so it shows `ref` = 0 on paths B, C
-and D. That is a property of the emulator, not of the original. With
-the register file modelled as on the chip (a scratch patch of the
-interpreter: a callee sees what earlier callees left), path B gives
-`M`: for example `phy_set_most_tpw(40)` after a calibration whose
+The emulator of `analysis/emu` used to give every called routine
+zeros in the registers it had not been handed, so it showed `ref` = 0
+on paths B, C and D. That was a property of the emulator, not of the
+original. It now models the register file as on the chip
+(`analysis/emu/xtensa.py`, "Register windows"; `--stale zero` gives
+the old behaviour), and the rule per path is normative in
+`spec/tx_power.md` 9.1. Path B gives `M`: for example `phy_set_most_tpw(40)` after a calibration whose
 lowest target was above 40 leaves PA code 0x5e, the selection runs
 with `ref` = 5, and the two digital gain registers read 0xf2f8fe05 and
 0xf2ececee where the stock emulator, with `ref` = 0, gives 0xedf3f900
@@ -1043,7 +1044,14 @@ Section 6 was established with a patch of the interpreter (scratch)
 that keeps the register values a callee leaves behind and hands them
 to the next callee at the same depth, and records the address of the
 last write to each register: `phy_set_most_tpw` with ten values,
-three channel sets after each, forty tracking calls.
+three channel sets after each, forty tracking calls. It is now
+repeatable with the committed tools, which list every such read with
+the routine that left the value:
+
+    analysis/emu/compare.py --seeds 40 --stale-log most_tpw_low
+    analysis/emu/compare.py --seeds 40 --stale-log set_channel_low
+    analysis/emu/compare.py --seeds 40 --stale-log set_channel_miss
+    analysis/emu/compare.py --seeds 40 --stale-log tracking_miss
 
 Repeatable with the stock tools (whole init; the ranges of this file
 show with `--origin`):
@@ -1081,11 +1089,12 @@ same board with one hook replaced at a time):
 - `temprature_sens_read` is taken to return a value in 0..255
   (**Likely**, it comes from `librtc.a`); the original ORs the whole
   result into the word of 4.1 step 6. Emulated with 0, 77, 128, 255.
-- Section 6, path B: `phy_set_most_tpw` with a value below the lowest
-  calibrated target, then read 0x3ff46004 and 0x3ff46008 and the
-  analogue gain memory, original alone: expected as computed with
-  `ref` = 5. Also whether `esp_dport_access_reg_read` of the firmware
-  build in use disturbs the register when "long range" is on.
+- Section 6, path B: done on one board (`ROADMAP.md`, TX power
+  ceiling sweep): the original's 0x3ff46004 and 0x3ff46008 are as
+  computed with `ref` = 5. `esp_dport_access_reg_read` as built by
+  ESP-IDF v6.1.1 does not write the register (it writes a2, a8 and a9
+  of its window), so "long range" does not disturb it; not measured
+  on the chip with "long range" on.
 - Meaning of `BKO` (0x3ff460f8), of `PD2` bits 21 and 23, of I2C
   0x6b/2/9 bit 7, and the scale of the supply reading (3379 = 3.3 V
   is a guess).
@@ -1100,6 +1109,9 @@ Not resolved by analysis:
 - Who, if anyone outside the library, reads `S[192..195]`.
 
 ## 11. Corrections to other specifications
+
+All of the following have been applied to the files named; the list
+is kept as the record of what changed and why.
 
 - `spec/tx_power.md` 9 step 1 ("if none matches, use 0"): 0 is what
   the emulator produces, not what the original does on the chip; see
