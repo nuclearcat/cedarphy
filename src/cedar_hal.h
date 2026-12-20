@@ -108,6 +108,36 @@ void cedar_hal_rom53_pbus_xpd_tx_off(void);
 void cedar_hal_rom55_pbus_set_dco(uint16_t *words);
 
 /*
+ * More routines that stay in the ROM.
+ *
+ * Entry 30 (rom_noise_floor_auto_set): switch the hardware's noise
+ * floor estimator on and arm its first measurement.  Four register
+ * updates, made with plain loads through the 0x6001xxxx view.
+ *
+ * Entry 62 (rom_phy_freq_correct): baseband side of a crystal
+ * frequency correction; offset in 1/1024 MHz.  Eight register updates
+ * with plain loads.
+ *
+ * Entry 63 (rom_set_rf_freq_offset): set a synthesiser frequency in
+ * MHz and calibrate the VCO for it.  It calls, through the ROM table,
+ * entries 56, 60, 57 and 59, which are replaced (cedar_rom56_... and
+ * so on), and entry 58, which writes the divider bytes over I2C.
+ */
+void cedar_hal_rom30_noise_floor_auto_set(void);
+void cedar_hal_rom62_phy_freq_correct(bool en, int16_t offset);
+void cedar_hal_rom63_set_rf_freq_offset(uint8_t xtal_sel, uint16_t freq_mhz,
+                                        int16_t offset);
+
+/*
+ * Put the replacements of ROM-table entries into the table and make
+ * the table pointer valid (spec/rom_table.md).  After this, ROM code
+ * that calls a replaced entry reaches the replacement.  How the
+ * replacements, which need the state, are bound to table slots with
+ * the ROM's signatures is the target's business.
+ */
+void cedar_hal_rom_table_install(void);
+
+/*
  * Interrupt lock around multi-step register sequences
  * (phy_enter_critical / phy_exit_critical).  The value returned by
  * enter is handed back to exit.

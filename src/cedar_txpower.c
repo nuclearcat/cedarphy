@@ -535,7 +535,7 @@ int16_t cedar_tx_analog_gain_select(int16_t request, uint16_t *pa_code,
 
 /* Park the radio so that no frame goes out with a mixture of old and
  * new gain settings. */
-static void txrx_force_enter(void)
+void cedar_txrx_park(void)
 {
     cedar_reg_set_field(CEDAR_REG_TXRX_FORCE, CEDAR_TXRX_FORCE_OFF,
                         FORCE_PARK_FIRST);
@@ -546,7 +546,7 @@ static void txrx_force_enter(void)
 }
 
 /* Release it again, in the same order. */
-static void txrx_force_leave(void)
+void cedar_txrx_unpark(void)
 {
     cedar_reg_set_field(CEDAR_REG_TXRX_FORCE, CEDAR_TXRX_FORCE_OFF,
                         FORCE_RELEASE_FIRST);
@@ -605,11 +605,11 @@ void cedar_tx_apply_gain_table(struct cedar_phy *phy)
         return;
     /* Analogue and digital gains change together, with the radio
      * parked. */
-    txrx_force_enter();
+    cedar_txrx_park();
     cedar_tx_gain_mem_write(phy, pa_code, bb_gain);
     cedar_hal_reg_write(CEDAR_REG_TX_DGAIN_0_3, pack_gains(&dg[0]));
     cedar_hal_reg_write(CEDAR_REG_TX_DGAIN_4_7, pack_gains(&dg[4]));
-    txrx_force_leave();
+    cedar_txrx_unpark();
 }
 
 /* ------------------------------------------------------------------ */

@@ -189,7 +189,28 @@ struct cedar_cal {
 
 /* The frequency memory holds a calibrated record for every channel;
  * while this is clear, tuning goes through the slow ROM routine. */
+#define CEDAR_CAL_FLAG_FREQ_MEM    (1u << 3)   /* frequency memory holds
+                                                  its records */
 #define CEDAR_CAL_FLAG_SYNTH_DATA  (1u << 4)
+#define CEDAR_CAL_FLAG_RX_GAIN_MEM (1u << 5)   /* RX gain memory written */
+#define CEDAR_CAL_FLAG_BT_RX_DC    (1u << 8)
+#define CEDAR_CAL_FLAG_RX_TABLES   (1u << 9)   /* RX gain tables generated */
+#define CEDAR_CAL_FLAG_BT_TX_IQ    (1u << 11)
+#define CEDAR_CAL_FLAG_BT_TX_DC    (1u << 12)
+#define CEDAR_CAL_FLAG_TX_IQ       (1u << 14)
+#define CEDAR_CAL_FLAG_BT_TX_POWER (1u << 15)
+#define CEDAR_CAL_FLAG_PBUS_MEM    (1u << 16)  /* gain memory defaults */
+#define CEDAR_CAL_FLAG_RX_DC       (1u << 17)  /* Wi-Fi RX DC and IQ */
+#define CEDAR_CAL_FLAG_TX_CAP      (1u << 18)
+#define CEDAR_CAL_FLAG_TX_DC       (1u << 19)
+#define CEDAR_CAL_FLAG_TX_POWER    (1u << 20)
+#define CEDAR_CAL_FLAG_NOISE       (1u << 21)  /* our best guess: the
+                                                  noise floor measurement */
+#define CEDAR_CAL_FLAG_SUPPLY_REF  (1u << 22)
+#define CEDAR_CAL_FLAG_RC_FILTER   (1u << 23)
+/* What stands for hardware contents that do not survive power-down:
+ * cleared at every boot so that the steps that fill them run. */
+#define CEDAR_CAL_FLAGS_VOLATILE   0x00012228u  /* bits 3, 5, 9, 13, 16 */
 
 struct cedar_phy {
     struct cedar_board board;
@@ -371,8 +392,8 @@ void cedar_parse_init_data(struct cedar_phy *phy, const uint8_t *init_data);
  * chip_v7_set_chan_nomac). */
 void cedar_set_channel(struct cedar_phy *phy, uint8_t channel,
                        uint8_t bw_cfg);
-/* Receiver gating (section 2); also ROM-table entries 0 and 2 / 1 and
- * 3. */
+/* Receiver gating (section 2), and the one-bit receiver hold of
+ * ROM-table entries 0 and 2 / 1 and 3 (spec/init_entry.md 3.1). */
 void cedar_agc_disable(void);
 void cedar_agc_enable(void);
 void cedar_rom0_phy_disable_agc(void);
@@ -445,6 +466,10 @@ uint8_t cedar_rom67_txbbgain_to_index(uint16_t bb_gain);
 /* Split the slot gains into analogue and digital gain and write both
  * (spec/tx_power.md section 7). */
 void cedar_tx_apply_gain_table(struct cedar_phy *phy);
+/* Park transmitter and receiver while gains change, and release them
+ * (spec/tx_power.md section 7, "TX/RX force off"). */
+void cedar_txrx_park(void);
+void cedar_txrx_unpark(void);
 
 /* Per-channel rewrite of the top RX gain entries (spec/rx_gain.md). */
 void cedar_rx_gain_rewrite_top(struct cedar_phy *phy);
@@ -557,5 +582,46 @@ void cedar_seq_program(struct cedar_phy *phy);
  * forced-mode default words (section 9). */
 void cedar_rom12_set_pbus_mem(void);
 void cedar_pbus_default_words(void);
+
+/* Synthesiser primitives used at every boot (spec/init_entry.md
+ * section 2, spec/cal_data.md 3.2 and 3.3); ROM-table entries 56, 57,
+ * 59 and 60. */
+void cedar_freq_mem_store_record(uint8_t record, const uint32_t *words);
+void cedar_freq_mem_reload(struct cedar_phy *phy, const uint8_t *records);
+void cedar_rom56_rfpll_reset(void);
+void cedar_rom57_restart_cal(void);
+void cedar_rom59_wait_rfpll_cal_end(void);
+void cedar_rom60_rfpll_set_freq(uint32_t freq_mhz, uint8_t xtal,
+                                int16_t offset, uint8_t *out);
+
+/* The calibration data block (spec/cal_data.md sections 2, 3.1, 5). */
+int cedar_cal_data_check(bool check, uint8_t *cal_data,
+                         const uint8_t *init_data);
+void cedar_cal_data_restore(struct cedar_phy *phy, const uint8_t *cal_data);
+void cedar_cal_data_reference(const uint8_t *cal_data, uint8_t *ref);
+
+/* Baseband half (spec/init_baseband.md): steps B1..B16, the RX gain
+ * tables, the register init; ROM-table entries 71 and 105. */
+void cedar_init_bb_half(struct cedar_phy *phy);
+void cedar_rx_gain_init(struct cedar_phy *phy, uint16_t freq_mhz,
+                        uint8_t drop);
+void cedar_init_registers(struct cedar_phy *phy);
+void cedar_rom71_en_pwdet(void);
+void cedar_rom105_tx_pwctrl_bg_init(void);
+
+/* MAC protection, frequency offset (spec/init_entry.md sections 3
+ * and 4). */
+void cedar_mac_protect_on(void);
+void cedar_mac_protect_off(void);
+void cedar_set_channel_protected(struct cedar_phy *phy, uint8_t channel,
+                                 uint8_t bw_cfg);
+void cedar_apply_freq_offset(struct cedar_phy *phy, int16_t offset);
+
+/* Entry points (spec/init_entry.md sections 1, 5, 6):
+ * register_chipv7_phy, phy_wakeup_init, phy_close_rf. */
+int cedar_register_chipv7_phy(struct cedar_phy *phy, const uint8_t *init_data,
+                              uint8_t *cal_data, int cal_mode);
+void cedar_phy_wakeup_init(struct cedar_phy *phy);
+void cedar_phy_close_rf(struct cedar_phy *phy);
 
 #endif /* CEDAR_PHY_H */

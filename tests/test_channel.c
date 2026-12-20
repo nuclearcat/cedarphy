@@ -72,7 +72,7 @@ static void test_agc(void)
     fake_reset();
     fake_set_reg(0x3ff5c01c, 0xffffffff);
     fake_set_reg(0x3ff5c080, 0xffffffff);
-    cedar_rom3_enable_agc();
+    cedar_agc_enable();
     CHECK_EQ(fake_count(), 8);
     check_write(1, 0x3ff5c080, 0xfffffffe);
     check_write(3, 0x3ff5c030, 1u << 4);

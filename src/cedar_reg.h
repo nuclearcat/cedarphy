@@ -380,6 +380,7 @@
 /* AGC run mode: 1 running, 0 stopped (most likely). */
 #define CEDAR_REG_AGC_MODE      (CEDAR_BASE_RXFE + 0x030u)
 #define CEDAR_AGC_MODE_RUN        5, 4
+#define CEDAR_AGC_MODE_RX_HOLD    8, 8    /* see cedar_rom0_phy_disable_agc */
 /* Bit 26 is set on both the disable and the enable path and never
  * cleared by software.  Our best guess is a restart or "reload" request
  * that the hardware clears itself; unverified. */
@@ -508,6 +509,35 @@
  * in a 40 MHz clocked baseband". */
 #define CEDAR_REG_MAC_BW        (CEDAR_BASE_MAC + 0xc6cu)
 #define CEDAR_MAC_BW_TX_HT20_CENTRED 27, 27
+
+/* ---- Initialisation, baseband side (spec/init_baseband.md,
+ * spec/init_entry.md).  Most of what the register init writes has no
+ * known meaning; those registers are named by address in
+ * cedar_init_regs.c and only the ones used elsewhere get a name here. */
+
+#define CEDAR_REG_BT_DGAIN_0_3  (CEDAR_BASE_FE + 0x00cu)  /* Bluetooth
+                                   counterparts of TX_DGAIN: one signed
+                                   byte per power level, 0.25 dB */
+#define CEDAR_REG_BT_DGAIN_4_7  (CEDAR_BASE_FE + 0x010u)
+#define CEDAR_RX_GAIN_MAX_WIFI    14, 8   /* in RX_OFFSET_OFDM: last index
+                                             of the Wi-Fi RX gain table */
+#define CEDAR_REG_RX_GAIN_BT    (CEDAR_BASE_RXFE + 0x0a4u)
+#define CEDAR_RX_GAIN_MAX_BT      21, 15  /* the same for Bluetooth */
+#define CEDAR_SENS_TSENS_CLK_DIV    23, 16
+#define CEDAR_SENS_TSENS_POWER_UP_FORCE 25, 25
+#define CEDAR_TX_FILTER_OFFSET_MODE 18, 16 /* cleared with a frequency
+                                             offset; meaning not known */
+#define CEDAR_REG_SEQ_TX_LEAD   (CEDAR_BASE_SEQ + 0x054u)
+#define CEDAR_SEQ_TX_LEAD_VALUE   7, 0    /* 100 normally, 200 with a
+                                             frequency offset; our best
+                                             guess is a settling time */
+/* MAC: transmit protection.  Setting [26:15] appears to stop the MAC
+ * from starting transmissions; bits 14:13 read back non-zero while
+ * one is still going on.  Reached at this address, not at its alias. */
+#define CEDAR_REG_MAC_PROTECT   (CEDAR_BASE_MAC + 0xcb8u)
+#define CEDAR_MAC_PROTECT_FIRST   0x00008000u
+#define CEDAR_MAC_PROTECT_ALL     0x07ff8000u
+#define CEDAR_MAC_PROTECT_BUSY    0x00006000u
 
 /* ------------------------------------------------------------------ */
 /* Internal I2C: analogue blocks                                       */

@@ -13,10 +13,9 @@
  * a detection threshold, the AGC run mode, a hold bit, and a bit that
  * is set on both paths and looks like a restart request.
  *
- * The mask ROM has its own versions of these routines under two names
- * each (ROM-table entries 0 and 2, 1 and 3); all four entries are
- * replaced by the two routines here so that every caller, ROM code
- * included, gets the same behaviour.
+ * Neither procedure is in the ROM function table.  The table's four
+ * "AGC" entries hold two much smaller routines, at the end of this
+ * file.
  *
  * spec/channel_change.md section 2.
  * Written from the specifications in spec/.
@@ -68,26 +67,39 @@ void cedar_agc_enable(void)
     cedar_reg_set_field(CEDAR_REG_AGC_RESTART, CEDAR_AGC_RESTART_REQ, 1);
 }
 
-/* ROM-table entry 0 (rom_phy_disable_agc), void (void). */
+/*
+ * ROM-table entries 0 to 3.
+ *
+ * The ROM table has two "disable AGC" and two "enable AGC" entries.
+ * What the firmware installs there is not the pair of procedures
+ * above but two one-bit routines: a lighter hold of the receiver,
+ * used only while the MAC is kept from transmitting around a channel
+ * change (cedar_mac_protect_on / _off).  What the bit does exactly is
+ * not established; "freeze the gain control" is our best guess.
+ *
+ * spec/init_entry.md section 3.1.
+ */
+
+/* ROM-table entries 0 and 2 (rom_phy_disable_agc, rom_disable_agc),
+ * void (void). */
 void cedar_rom0_phy_disable_agc(void)
 {
-    cedar_agc_disable();
+    cedar_reg_set_field(CEDAR_REG_AGC_MODE, CEDAR_AGC_MODE_RX_HOLD, 1);
 }
 
-/* ROM-table entry 1 (rom_phy_enable_agc), void (void). */
-void cedar_rom1_phy_enable_agc(void)
-{
-    cedar_agc_enable();
-}
-
-/* ROM-table entry 2 (rom_disable_agc), void (). */
 void cedar_rom2_disable_agc(void)
 {
-    cedar_agc_disable();
+    cedar_rom0_phy_disable_agc();
 }
 
-/* ROM-table entry 3 (rom_enable_agc), void (). */
+/* ROM-table entries 1 and 3 (rom_phy_enable_agc, rom_enable_agc),
+ * void (void). */
+void cedar_rom1_phy_enable_agc(void)
+{
+    cedar_reg_set_field(CEDAR_REG_AGC_MODE, CEDAR_AGC_MODE_RX_HOLD, 0);
+}
+
 void cedar_rom3_enable_agc(void)
 {
-    cedar_agc_enable();
+    cedar_rom1_phy_enable_agc();
 }
