@@ -17,11 +17,13 @@ WRAP    := ../target/esp32/cedar_wrap_esp32.c
 # The calibrations that exist both here and behind a hook: everything
 # is built and tested a second time with all of them routed to their
 # hooks (src/cedar_hooks.h).
-# The three transmitter calibrations need a radio to give sensible
-# results.  The tests of the init sequence as a whole (SEQTESTS, and
-# the wrapper test) therefore keep them behind their hooks, where
-# stand-ins record the calls, in both of their builds; test_cal_tx runs
-# them in the sequence against a model of the radio.
+# The transmitter calibrations need a radio to give sensible results.
+# test_init_bb follows the init sequence step by step with stand-ins
+# that record the calls, so it keeps those calibrations behind their
+# hooks (TXHOOK) in both of its builds; test_init_ours is its
+# counterpart for the default build, with all our calibrations running
+# against a model of the radio (radio_model.h).  The wrapper test is
+# built all three ways.
 TXHOOK  := -DCEDAR_USE_HOOK_TX_CAP -DCEDAR_USE_HOOK_SUPPLY_REF \
            -DCEDAR_USE_HOOK_TX_POWER -DCEDAR_USE_HOOK_TX_DC \
            -DCEDAR_USE_HOOK_TX_IQ -DCEDAR_USE_HOOK_BT_TX_DC \
@@ -63,10 +65,14 @@ test:
 			-o $(O)/$$t.hooked || exit 1; \
 		$(O)/$$t.hooked || exit 1; \
 	done
-	@$(CC) $(STRICT) $(SAN) $(TXHOOK) -DFAKE_NO_HOOKS -I../src \
+	@$(CC) $(STRICT) $(SAN) -DFAKE_NO_HOOKS -I../src \
 		-I../target/esp32 $(SRC) $(WRAP) fake_hal.c test_wrap.c \
 		-o $(O)/test_wrap
 	@$(O)/test_wrap
+	@$(CC) $(STRICT) $(SAN) $(TXHOOK) -DFAKE_NO_HOOKS -I../src \
+		-I../target/esp32 $(SRC) $(WRAP) fake_hal.c test_wrap.c \
+		-o $(O)/test_wrap.txhook
+	@$(O)/test_wrap.txhook
 	@$(CC) $(STRICT) $(SAN) $(HOOKED) -DFAKE_NO_HOOKS -I../src \
 		-I../target/esp32 $(SRC) $(WRAP) fake_hal.c test_wrap.c \
 		-o $(O)/test_wrap.hooked

@@ -62,7 +62,7 @@ static struct {
 } det;
 
 /* 2^(f/48) in 16.16 fixed point. */
-static uint32_t rm_pow2_48(unsigned f)
+static inline uint32_t rm_pow2_48(unsigned f)
 {
     uint64_t m = 65536;
 
@@ -73,7 +73,7 @@ static uint32_t rm_pow2_48(unsigned f)
 
 /* Baseband gain of a gain code in dB: 1 per unit of bits [13:6], 6
  * for each of the six low bits. */
-static int rm_gain_db(unsigned code)
+static inline int rm_gain_db(unsigned code)
 {
     int w = (int)((code >> 6) & 0xffu);
 
@@ -84,7 +84,7 @@ static int rm_gain_db(unsigned code)
 
 /* Power of the tone as the model has it, 1/16 dBm.  top16 is for the
  * baseband gain 0x120 (10 dB); a forced gain word moves it. */
-static int radio_power16(void)
+static inline int radio_power16(void)
 {
     uint32_t tone = fake_reg(RM_REG_TONE1);
     int att = (uint8_t)(0u - ((tone >> 10) & 0xffu));
@@ -109,18 +109,18 @@ static int radio_power16(void)
 }
 
 /* The best corrections on the path set up now. */
-static int radio_iq_gain_now(void)
+static inline int radio_iq_gain_now(void)
 {
     return det.iq_gain + ((det.pbus[1][1] & 2) ? 3 : 0);
 }
 
-static int radio_iq_phase_now(void)
+static inline int radio_iq_phase_now(void)
 {
     return det.iq_phase - ((fake_i2c(0x67, 0) & 0x40) ? 4 : 0)
            + (det.pbus[1][2] == 0x30 ? 2 : 0);
 }
 
-static int rm_sext(uint32_t v, unsigned bits)
+static inline int rm_sext(uint32_t v, unsigned bits)
 {
     uint32_t sign = 1u << (bits - 1);
 
@@ -128,7 +128,7 @@ static int rm_sext(uint32_t v, unsigned bits)
     return (int)(v ^ sign) - (int)sign;
 }
 
-static uint32_t rm_signal_sample(void)
+static inline uint32_t rm_signal_sample(void)
 {
     uint32_t tone = fake_reg(RM_REG_TONE1);
     int q, e;
@@ -163,12 +163,12 @@ static uint32_t rm_signal_sample(void)
 
 /* Flip point of the comparator of a bus (2 or 3) for a word (1 or 2)
  * at the baseband gain forced now. */
-static int radio_dc_hidden(unsigned bus, unsigned word)
+static inline int radio_dc_hidden(unsigned bus, unsigned word)
 {
     return det.dc_hidden[bus - 2][word - 1] + ((det.pbus[1][2] >> 5) & 15);
 }
 
-static uint32_t rm_comparators(uint32_t value)
+static inline uint32_t rm_comparators(uint32_t value)
 {
     value &= 0x3effffffu;
     if (det.dc_busy && (value & 3u) == 3u)
@@ -188,7 +188,7 @@ static uint32_t rm_comparators(uint32_t value)
     return value;
 }
 
-static uint32_t radio_model_read(uint32_t addr, uint32_t value)
+static inline uint32_t radio_model_read(uint32_t addr, uint32_t value)
 {
     unsigned i;
     uint32_t sample;
@@ -219,7 +219,7 @@ static uint32_t radio_model_read(uint32_t addr, uint32_t value)
 
 /* Follow the words forced on the parallel bus: a write of the force
  * register with the strobe set carries bus, word and value. */
-static void radio_model_write(uint32_t addr, uint32_t value)
+static inline void radio_model_write(uint32_t addr, uint32_t value)
 {
     if (addr == RM_REG_PF && (value & 2u)) {
         unsigned bus = (value >> 2) & 15u, word = (value >> 15) & 3u;
@@ -232,7 +232,7 @@ static void radio_model_write(uint32_t addr, uint32_t value)
 }
 
 /* After fake_reset(): a model with nothing set. */
-static void radio_model_install(void)
+static inline void radio_model_install(void)
 {
     memset(&det, 0, sizeof(det));
     fake_set_read_hook(radio_model_read);
@@ -240,7 +240,7 @@ static void radio_model_install(void)
 }
 
 /* The same model again after a fake_reset() that is to keep it. */
-static void radio_model_reinstall(void)
+static inline void radio_model_reinstall(void)
 {
     memset(det.pbus, 0, sizeof(det.pbus));
     memset(det.last_word, 0, sizeof(det.last_word));
@@ -253,7 +253,7 @@ static void radio_model_reinstall(void)
  * knee16, detector offset 288, best capacitor codes 9, 5, 2, DC flip
  * points near the middle, a few units of I/Q error, a supply a
  * little under nominal. */
-static void radio_model_typical(int knee16)
+static inline void radio_model_typical(int knee16)
 {
     det.top16 = 16 * 21 + 4 * 43;
     det.knee16 = knee16;
