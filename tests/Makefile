@@ -8,7 +8,8 @@ STRICT  := -std=c11 -Wall -Wextra -Werror -pedantic
 SAN     := -fsanitize=undefined,address -fno-sanitize-recover=all -g
 SRC     := $(wildcard ../src/*.c)
 TESTS   := test_channel test_runtime test_tracking test_init test_cal \
-           test_cal_tx test_cal_dciq test_cal_rx test_init_ours
+           test_cal_tx test_cal_dciq test_cal_rx test_init_ours \
+           test_standalone
 
 TARGET  := $(wildcard ../target/esp32/*.c)
 # The hybrid wrappers and hooks of the target layer, run on the host
