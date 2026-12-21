@@ -31,6 +31,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include "cedar_place.h"
 
 #define CEDAR_INIT_DATA_LEN   128  /* esp_phy_init_data_t, bytes */
 #define CEDAR_NUM_LEVELS      6    /* TX power levels, 0 = highest */
@@ -755,6 +756,32 @@ void cedar_rx_gain_rerun(struct cedar_phy *phy, uint8_t drop);
 void cedar_rx_gain_level(struct cedar_phy *phy, bool level);
 void cedar_phy_bt_power_track(struct cedar_phy *phy, uint8_t enable);
 void cedar_temp_sensor_setup(void);
+
+/* What a build without the reference library needs beyond the above
+ * (spec/standalone.md): the install of our entries into the ROM's
+ * function table with the six entries that exist only for it, and
+ * seven small entry points of the stock Wi-Fi library and of
+ * CedarMAC's CSI code, each named after its link name. */
+void cedar_rom_table_install(struct cedar_phy *phy, void (**table)(void));
+void cedar_rom18_start_tx_tone(int en1, int freq1, int att1, int en2,
+                               int freq2, int att2);
+void cedar_rom20_bb_bss_bw_40_en(int on);
+void cedar_rom23_bb_tx_ht20_cen(int on);
+int16_t cedar_rom31_phy_get_noisefloor(void);
+int16_t cedar_rom32_check_noise_floor(void);
+uint8_t cedar_rom100_get_rf_gain_qdb(uint8_t index);
+uint32_t cedar_bb_wdt_get_status(struct cedar_phy *phy);
+int cedar_phy_change_channel_nomac(struct cedar_phy *phy, uint16_t freq_mhz,
+                                   bool home, bool reset, int8_t bw_cfg);
+void cedar_phy_enable_low_rate(struct cedar_phy *phy);
+void cedar_phy_chan_dump_cfg(struct cedar_phy *phy, bool shift_force_en,
+                             uint8_t shift_force, bool lltf_en,
+                             bool htltf_en, bool stbc_htltf2_en);
+void cedar_phy_chan_filt_set(struct cedar_phy *phy, bool filt_en,
+                             bool merge_en);
+void cedar_ant_wifitx_cfg(struct cedar_phy *phy, uint8_t ant0, uint8_t ant1);
+void cedar_ant_wifirx_cfg(struct cedar_phy *phy, bool auto_en, uint8_t ant0,
+                          uint8_t ant1);
 
 /* Baseband half (spec/init_baseband.md): steps B1..B16, the RX gain
  * tables, the register init; ROM-table entries 71 and 105. */

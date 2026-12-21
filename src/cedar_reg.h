@@ -26,6 +26,7 @@
 
 #include <stdint.h>
 #include "cedar_hal.h"
+#include "cedar_place.h"
 
 /* ------------------------------------------------------------------ */
 /* Block base addresses                                                */
@@ -494,6 +495,29 @@
  * channel (set when the secondary is below). */
 #define CEDAR_REG_NRX_PRIMARY   (CEDAR_BASE_NRX + 0x00cu)
 #define CEDAR_NRX_PRIMARY_UPPER   0, 0
+/* Channel estimate capture (CSI).  Two "off" bits of the same
+ * register: most likely the smoothing of the estimate over adjacent
+ * subcarriers, in two parts.  The two 3-bit fields that are cleared
+ * with the smoothing off may be its coefficients or its length. */
+#define CEDAR_NRX_CSI_SMOOTH_OFF_A 21, 21
+#define CEDAR_NRX_CSI_SMOOTH_OFF_B 22, 22
+#define CEDAR_REG_NRX_CSI_FILT_A (CEDAR_BASE_NRX + 0x104u)
+#define CEDAR_REG_NRX_CSI_FILT_B (CEDAR_BASE_NRX + 0x108u)
+#define CEDAR_NRX_CSI_FILT_FIELD   2, 0
+/* What is captured: the long training field of a legacy frame, that
+ * of an HT frame, the second one of an STBC frame; and a forced
+ * scaling shift in place of the automatic one.  The names follow the
+ * fields of ESP-IDF's wifi_csi_config_t. */
+#define CEDAR_REG_NRX_CSI_DUMP  (CEDAR_BASE_NRX + 0x10cu)
+#define CEDAR_NRX_CSI_HTLTF       0, 0
+#define CEDAR_NRX_CSI_LLTF        1, 1
+#define CEDAR_NRX_CSI_STBC_HTLTF2 2, 2
+#define CEDAR_NRX_CSI_SHIFT_FORCE 3, 3
+#define CEDAR_NRX_CSI_SHIFT       7, 4
+/* An "off" bit: most likely the averaging of the legacy and HT
+ * training field estimates. */
+#define CEDAR_REG_RXFE_074      (CEDAR_BASE_RXFE + 0x074u)
+#define CEDAR_RXFE_LTF_MERGE_OFF  13, 13
 
 /* Ratio of the 80 MHz sample clock to the carrier frequency, in fixed
  * point with FRAC_BITS fraction bits; see cedar_spur.c. */
@@ -621,7 +645,7 @@
 /* ------------------------------------------------------------------ */
 
 /* Mask covering bits msb..lsb. */
-static inline uint32_t cedar_field_mask(unsigned msb, unsigned lsb)
+CEDAR_INLINE uint32_t cedar_field_mask(unsigned msb, unsigned lsb)
 {
     return (0xffffffffu >> (31u - msb)) & (0xffffffffu << lsb);
 }
@@ -637,7 +661,7 @@ static inline uint32_t cedar_field_mask(unsigned msb, unsigned lsb)
  * field, so a negative number lands as two's complement of the field
  * width.
  */
-static inline void cedar_reg_set_field(uint32_t addr, unsigned msb,
+CEDAR_INLINE void cedar_reg_set_field(uint32_t addr, unsigned msb,
                                        unsigned lsb, uint32_t v)
 {
     uint32_t mask = cedar_field_mask(msb, lsb);
@@ -647,7 +671,7 @@ static inline void cedar_reg_set_field(uint32_t addr, unsigned msb,
 }
 
 /* One read, returning the field shifted down to bit 0. */
-static inline uint32_t cedar_reg_get_field(uint32_t addr, unsigned msb,
+CEDAR_INLINE uint32_t cedar_reg_get_field(uint32_t addr, unsigned msb,
                                            unsigned lsb)
 {
     return (cedar_hal_reg_read(addr) & cedar_field_mask(msb, lsb)) >> lsb;
