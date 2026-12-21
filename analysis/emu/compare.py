@@ -52,19 +52,14 @@ variable init writes that the hybrid map does not carry shows up.
   init_none_x26     init data that selects the 26 MHz crystal
   init_none_opts    Wi-Fi-disabled option and "Wi-Fi channels only" set
   init_again        a second call after a complete one (the wake path)
-  init_badsum       stored structure with a bad checksum, up to the
-                    first calibration src/ does not have (see "Hooks"):
-                    the Bluetooth TX power calibration. Everything
-                    before it is compared with no code of the original
-                    on our side: synthesiser, RC, TX DC, TX capacitors,
-                    supply reference, TX power, TX IQ, Bluetooth TX DC
-                    and TX IQ
+  init_badsum       stored structure with a bad checksum: the fallback
+                    to a full calibration, to the end
   wakeup, wakeup_closed, wakeup_foff
                     phy_wakeup_init after init / after phy_close_rf /
                     with a forced frequency offset
   close_rf          phy_close_rf after init
   init_full, init_partial
-                    calibrate to the end: --self, or --hybrid
+                    calibrate to the end (see "The plain arrangement")
   init_full_opts, init_full_x26, init_full_corner
                     full calibration with "Wi-Fi channels only" set (14
                     records), with the 26 MHz crystal, with the transmit
@@ -72,6 +67,42 @@ variable init writes that the hybrid map does not carry shows up.
   init_full_moved   full calibration over a valid stored structure in
                     which one item was moved by 3 to 6: the comparison
                     of phase 8 decides the result
+  rx_gain_rerun, rx_gain_level
+                    after an initialisation: the rerun of the RX gain
+                    set-up (spec/cal_bt_tx.md 3.1, called by address in
+                    the reference ELF) and the exported choice of two
+                    (3.2); both cost a Wi-Fi RX DC calibration
+  rx_gain_rerun_all the same with flags bits 8 and 10 cleared first, so
+                    that the Bluetooth RX DC and the RX IQ calibration
+                    run in it too
+
+and, on a random state like the run-time cases, phy_bt_power_track
+(spec/cal_bt_tx.md 3.3). Its byte is in the hybrid map for import
+only, so the harness takes it from our state (Case.carry).
+
+The plain arrangement
+---------------------
+Without --hybrid our side of an initialisation case is a build without
+the original library, apart from the ROM: every calibration runs in
+src/ (no CEDAR_USE_HOOK_ macro), every replaced table slot src/ has a
+function for holds it (OURS_IN_TABLE: 41 of the 47), and the kept ROM
+entries are the ROM's. A case fails if any hook of src/cedar_hooks.h
+is reached or if any code of the original is entered on our side
+(check_hooks); the six replaced slots src/ has no function for (18,
+20, 23, 31, 32, 100) still hold the original's and count as such, and
+nothing on these paths calls them. For init_full, its variants,
+init_partial and init_badsum the run prints that it held:
+
+  compare.py --seeds 8 init_full
+  init_full : 8 of 8 seeds identical
+  init_full: calibrated to the end with no hook reached and no code of
+  the original entered on our side (our code and the ROM only)
+
+What is still the original's in this arrangement is outside the
+compared call: the table install that prepares the second machine
+(the original's routine, after which the 41 slots are pointed at
+ours), and the functions the original imports from the firmware,
+which are the same Python functions on both sides.
 
 --self puts the original on both sides, on two independent machines;
 --perturb forces register bits on the second machine only and shows
@@ -92,22 +123,35 @@ M3"), and compares that with the original alone:
   compare.py --hybrid --ours synth init_full
   compare.py --hybrid --ours '' init_full
 
-Eleven calibrations exist in src/ and as hooks (src/cedar_hooks.h: the
+Every calibration exists in src/ and as a hook (src/cedar_hooks.h: the
 synthesiser calibration, the RC measurement, the comparison and the
 export of phase 8, spec/cal_synth_rc.md 6; the TX capacitor tuning,
 the supply and temperature reference and the TX power calibration,
 spec/cal_tx_power.md 7; the TX DC and TX IQ calibrations of Wi-Fi and
-Bluetooth, spec/cal_tx_dc_iq.md 10). --ours LIST says which of synth,
-rc, compare, export, txcap, supply, txpower, txdc, txiq, bttxdc,
-bttxiq run in our code: the library
+Bluetooth, spec/cal_tx_dc_iq.md 10; the RX DC calibration in both
+forms and the RX IQ calibration inside its Wi-Fi form, spec/cal_rx.md
+5; the Bluetooth TX power calibration, spec/cal_bt_tx.md 2.5).
+--ours LIST says which of synth, rc, compare, export, txcap, supply,
+txpower, txdc, txiq, bttxdc, bttxiq, bttxpower, rxdc, rxiq run in our
+code: the library
 is built with the CEDAR_USE_HOOK_... macro of every other one, under
 a name of its own in build/host/. The default is all of them; '' sends
 all to the original, which is the arrangement before they were
 implemented. A
 calibration of ours exchanges no state: what it wrote reaches the
-original with the export of the next hook. The RX DC calibration
-(with the RX IQ calibration inside it) and the Bluetooth TX power
-calibration have no implementation and always run in the original.
+original with the export of the next hook, or with the wrapper's
+export at the end when no hook follows (with everything ours no hook
+is reached at all, and a hybrid run is our code with the original's
+table and the wrapper's state exchange).
+
+rxdc without rxiq is our RX DC driver with the original's RX IQ
+calibration behind cedar_hook_rx_iq_cal (the routine at 0x400d08ec
+with the arguments of spec/cal_rx.md 5.3). The reverse does not
+exist: the original's driver calls its own RX IQ calibration, so
+rxiq needs rxdc.
+
+  compare.py --hybrid --ours rxdc init_full
+  compare.py --hybrid --ours rxdc,rxiq,bttxpower --model-add cal init_full
 
 With the original's table (the default) our Wi-Fi TX DC calibration
 is the ROM's driver, entry 69, around the ORIGINAL's search: entry 69
@@ -116,14 +160,16 @@ where our code calls it directly (Bluetooth TX DC, the loopback TX IQ
 calibration). The plain initialisation cases and --table ours have
 our search in slot 70.
 
---table ours is the arrangement of a build without the original
-library, as far as it can be run today: after the original's install
-every replaced slot src/ has a function for is pointed at ours
+--table ours puts our table under a hybrid run: after the original's
+install every replaced slot src/ has a function for is pointed at ours
 (OURS_IN_TABLE; CEDAR_TABLE_LOG=1 lists them and the slots that stay:
-18, 20, 23, 31, 32, 81, 82, 83, 84, 100). The two calibrations still
-behind hooks run in the original and call our entries through the
-table; a slot whose function takes our state (25, 33, 37, 39, 95)
-imports before and exports after when it is entered from there.
+18, 20, 23, 31, 32, 100, for which src/ has no function: no
+specified procedure calls them and no run made entered one). With every calibration ours it differs from the plain
+arrangement only by the wrapper's state exchange; with --ours it is
+the mix in which the original's calibrations behind hooks call our
+entries through the table. A slot whose function takes our state (25,
+33, 37, 39, 95) imports before and exports after when it is entered
+from there.
 
   compare.py --hybrid --table ours --seeds 8 all
 
@@ -155,8 +201,9 @@ How our side of an initialisation case is put together:
    bytes. State goes in through cedar_hybrid_import and comes back
    through cedar_hybrid_export, the run-time and tracking exports and
    cedar_hybrid_export_init.
-2. The HAL functions for kept ROM entries (10, 11, 17, 19, 24, 30, 47,
-   49, 51, 52, 53, 55, 58, 61, 62, 63, 69, 74, 77, 80, 94, 99) run that
+2. The HAL functions for kept ROM entries (8, 10, 11, 17, 19, 24, 30,
+   47, 49, 50, 51, 52, 53, 55, 58, 61, 62, 63, 69, 74, 77, 80, 89, 94,
+   99) run that
    entry of the ROM in the interpreter of
    the second machine, against the same register model. With the "i2c"
    model option the I2C functions go through ROM entries 38, 40, 41, 42.
@@ -165,14 +212,17 @@ How our side of an initialisation case is put together:
 3. Table slots. The original's install routine is run on the second
    machine before the call, because the kept ROM entries are reached
    through the table. Then EVERY replaced slot src/ has a function for
-   is pointed at it (OURS_IN_TABLE: 37 of the 47; the other ten have
-   no function yet and nothing on these paths calls them), so that ROM
+   is pointed at it (OURS_IN_TABLE: 41 of the 47; the other six have
+   no function and nothing on these paths calls them), so that ROM
    code calling a replaced entry reaches ours: ROM entry 63 calls our
    56, 60, 57, 59 and the ROM's 58; the I2C accessors end in our 37
    and 39; the parallel bus helpers in our 43 and 46; ROM entry 69
    (the Wi-Fi TX DC driver) calls our 48, 54, 68, 70, 46 and the
    ROM's 47, 52, 49; ROM entry 10 our 15 and 16; ROM entries 77 and 94
-   our 76. This is the table of a build without the original library.
+   our 76; ROM entry 89 (the RX IQ measurement, through the ROM's 88
+   and 87) our 81 and 82 and the ROM's 17, 19, 85, 86; ROM entries 8,
+   50 and 52 our 46. This is the table of a build without the original
+   library.
    If any code of the original is still entered on our side the case
    fails and says which entry it was. cedar_hal_rom_table_install()
    itself only records the table pointer in the state.
@@ -181,24 +231,20 @@ How our side of an initialisation case is put together:
 
 Hooks
 -----
-src/cedar_hooks.h declares the calibrations the implementation does not
-have, and eleven it has as well (without --hybrid those always run
-in our code). The harness defines every hook: it records the call (name,
-number of accesses made so far) and returns. The hooks of
-HOOKS_RETURN_AT_ONCE are called by init whatever the flags are and
-must do nothing when their flag is set; any other hook called in a
-case fails it ("hooks called that should not run"), because with valid
-stored data in mode none nothing is calibrated. CEDAR_HOOK_LOG=1 prints
-the calls.
+src/cedar_hooks.h declares a hook for every calibration; which of the
+two runs is a build-time macro per calibration, and with none defined
+(the plain arrangement) no hook is called. The harness defines every
+hook: it records the call (name, number of accesses made so far) and,
+in a hybrid run, hands over to the original. Without --hybrid any hook
+that is reached fails the case ("hooks called that should not run").
+CEDAR_HOOK_LOG=1 prints the calls.
 
-A case with a "stop" (init_badsum) is compared up to the first
-calibration without an implementation (FIRST_CAL, the Bluetooth TX
-power calibration of step B10): the original is
-stopped when it calls the given address or ROM-table entry,
-ours is abandoned (longjmp out of the entry point) when it calls the
-given hook, and traces, variables, buffers and model state at that
-point must be equal. If ours never reaches the hook, or reaches
-another one first, the case fails.
+A case can still be given a "stop" (Case.stop): the original is
+stopped when it calls the given address or ROM-table entry, ours is
+abandoned (longjmp out of the entry point) when it calls the given
+hook, and traces, variables, buffers and model state at that point
+must be equal. It was how init_badsum was compared while calibrations
+were missing; no case uses it now.
 """
 
 import argparse
@@ -267,6 +313,10 @@ HAL = [  # name, result type, argument types
     ("rom69_txdc_cal_init", None, [ct.POINTER(ct.c_uint16), ct.c_uint16, ct.c_uint16, ct.c_bool]),
     ("rom74_txiq_set_reg", ct.c_int8, [ct.c_int8, ct.c_bool]),
     ("rom80_abs_temp", ct.c_int32, [ct.c_int32]),
+    # kept ROM entries of the RX calibrations (spec/cal_rx.md 3.3, 4.1, 4.6)
+    ("rom50_pbus_set_rxgain", None, [ct.c_uint32]),
+    ("rom8_set_loopback_gain", None, [ct.c_uint16] * 3),
+    ("rom89_get_rfcal_rxiq_data", ct.c_uint16, [ct.c_int16, ct.c_uint8, ct.c_bool]),
     ("rom_table_install", None, []),
 ]
 # The replaced ROM-table entries src/ has (spec/rom_table.md, column
@@ -276,7 +326,9 @@ HAL = [  # name, result type, argument types
 # that ROM code calling a replaced entry reaches ours: 38, 40, 41, 42
 # end in 37 and 39; 47, 49, 51, 52, 53, 55 in 43 and 46; 63 in 56, 60,
 # 57, 59; 69 in 48, 54, 46, 68, 70; 10 in 15 and 16; 77 and 94 in 76;
-# 73 and 71 are called by ours directly and by nothing in the ROM.
+# 73 and 71 are called by ours directly and by nothing in the ROM; 89
+# (through 88 and 87) ends in 81 and 82; 83 and 84 are called by ours
+# directly.
 # entry -> (our function, takes the state first, argument types, result).
 # PTR(n): a pointer; the n bytes behind it are handed to our function
 # and copied back (the host build only: as Xtensa code ours takes the
@@ -314,6 +366,11 @@ OURS_IN_TABLE = {
     75: ("cedar_rom75_read_sar_dout", False, [PTR(16)], None),
     76: ("cedar_rom76_get_fm_sar_dout", False, [PTR(2), PTR(2)], _I16),
     78: ("cedar_rom78_txiq_get_mis_pwr", False, [_U8, _U8, _I16, PTR(2), PTR(2), _B], None),
+    # the baseband estimator: three int32_t results; a DC quadruple of int16_t
+    81: ("cedar_rom81_iq_est_enable", False, [_B, _U16], None),
+    82: ("cedar_rom82_iq_est_disable", False, [], None),
+    83: ("cedar_rom83_dc_iq_est", False, [_B, _U16, PTR(12)], None),
+    84: ("cedar_rom84_pbus_rx_dco_cal", False, [_U16, PTR(8), _U16, _B, _B], None),
     90: ("cedar_rom90_chan_interp", False, [PTR(4), _U8], _I8),
     91: ("cedar_rom91_set_txcap_reg", False, [PTR(12), _U8], None),
     92: ("cedar_rom92_rfcal_txcap", False, [_U8, _U8, _B, PTR(3)], None),
@@ -326,11 +383,6 @@ OURS_IN_TABLE = {
 HOOK_BASE = 0x0E000000    # fake code addresses for those table slots
 LIB_TEXT = (0x40080000, 0x400E0000)   # where the reference ELF has its code
 
-# Hooks of src/cedar_hooks.h that the initialisation calls whatever the
-# flags are; with their flag set they must return at once, which is all
-# they do here. Any other hook means our side wanted a calibration.
-HOOKS_RETURN_AT_ONCE = ("cedar_hook_tx_cap_tune", "cedar_hook_supply_temp_ref",
-                        "cedar_hook_tx_iq_cal", "cedar_hook_bt_tx_power_cal")
 TABLE_OURS = False   # --table ours: hybrid runs with the slots of OURS_IN_TABLE ours
 MODEL_ADD = ""       # --model-add: model options on top of the case's own
 
@@ -362,6 +414,9 @@ HYBRID_BODIES = {
     "cedar_hook_bt_tx_power_cal": (0x400D87E0, ()),
 }
 RX_DC_CAL, CAL_COMPARE, CAL_EXPORT = 0x400D1330, 0x400D37D0, 0x400D33E0
+# The RX IQ calibration alone (spec/cal_rx.md 4.7, 5.3): Wi-Fi, tone
+# step 128, the four words of the original's saved block, no prints.
+RX_IQ_CAL, RX_IQ_ARGS = 0x400D08EC, (0, 128, 0x3FFB0058 + 56, 0)
 HYBRID_SCRATCH = SCRATCH + 0x400
 
 CTYPE_NAMES = {ct.c_uint32: "uint32_t", ct.c_uint8: "uint8_t", ct.c_int32: "int32_t", ct.c_int: "int",
@@ -409,6 +464,9 @@ def build(defines=()):
                  " int mode, int *aborted) {\n    volatile int r = -1;\n    *aborted = 0;\n    glue_armed = 1;\n"
                  "    if (setjmp(glue_jmp) == 0) r = cedar_register_chipv7_phy(phy, init_data, cal_data, mode);\n"
                  "    else *aborted = 1;\n    glue_armed = 0;\n    return r;\n}")
+        # items of our state that no export writes back (Case.carry)
+        for field in CARRY_FIELDS:
+            g.append(f"uint32_t glue_field_{field}(const struct cedar_phy *phy) {{ return phy->{field}; }}")
         extra.append(os.path.join(OUT, f"hooks_glue.{os.getpid()}.c"))
         with open(extra[0], "w") as f:
             f.write("\n".join(g) + "\n")
@@ -490,7 +548,10 @@ class Ours:
 
         def rom_entry(n, *a):
             table = machine.mem.read(machine.addr["g_phyFuns"], 4)
-            return cpu.call(machine.mem.read(table + 4 * n, 4), *a)
+            target = machine.mem.read(table + 4 * n, 4)
+            if not self.hybrid and LIB_TEXT[0] <= target < LIB_TEXT[1] and target not in cpu.func_hooks:
+                self.orig_code_run.add(f"entry {n}")     # a call from host code passes no on_call
+            return cpu.call(target, *a)
 
         def rom58(divider):
             machine.mem.load(SCRATCH + 32, bytes(divider[i] for i in range(3)))
@@ -573,6 +634,9 @@ class Ours:
             "rom69_txdc_cal_init": rom69,
             "rom74_txiq_set_reg": lambda v, gain: ct.c_int8(rom_entry(74, v & 0xFF, gain)).value,
             "rom80_abs_temp": lambda v: ct.c_int32(rom_entry(80, v & M32)).value,
+            "rom50_pbus_set_rxgain": lambda code: rom_entry(50, code) and None,
+            "rom8_set_loopback_gain": lambda pa, chain, bb: rom_entry(8, pa, chain, bb) and None,
+            "rom89_get_rfcal_rxiq_data": lambda tone, att, pr: rom_entry(89, tone & M32, att, pr) & 0xFFFF,
             "rom_table_install": table_install,
         }
         for name, res, args in HAL:
@@ -603,6 +667,12 @@ class Ours:
         if table_ours and machine.mem.read(machine.addr["g_phyFuns"], 4):
             self.route_table()
 
+    def field(self, name):
+        """An item of our state that no export writes back (Case.carry)."""
+        f = getattr(self.lib, f"glue_field_{name}")
+        f.restype, f.argtypes = ct.c_uint32, [ct.c_void_p]
+        return f(self.phy)
+
     def hybrid_body(self, name, a):
         """Run the original's routine a hook stands for, on this machine.
         a: the hook's arguments (a[0] is our state). The original works
@@ -624,6 +694,8 @@ class Ours:
             # fifth arguments are overwritten before any use
             mem.load(HYBRID_SCRATCH, ct.string_at(a[2], a[5] & 0xFF))
             cpu.call(RX_DC_CAL, a[1] & 1, CAL, HYBRID_SCRATCH, 0, 0, a[5] & 0xFF)
+        elif name == "cedar_hook_rx_iq_cal":
+            cpu.call(RX_IQ_CAL, *RX_IQ_ARGS)
         elif name == "cedar_hook_cal_compare":
             mem.load(HYBRID_SCRATCH, ct.string_at(a[1], 196))
             return cpu.call(CAL_COMPARE, 0, HYBRID_SCRATCH, 1) & 0xFFFF
@@ -859,6 +931,9 @@ class OursXt(Ours):
         """Call a function of our image."""
         return self.m.cpu.call(self.image.syms[name], *args)
 
+    def field(self, name):
+        return self.ours(f"xt_field_{name}")
+
     def hook(self, name, has_result):
         m = self.m
 
@@ -901,6 +976,8 @@ class OursXt(Ours):
             cpu.call(mem.read(table + 4 * 69, 4), CAL + 12, mem.read(0x3FFB0008, 2), mem.read(0x3FFB000A, 2), 0)
         elif name == "cedar_hook_rx_dc_cal":
             cpu.call(RX_DC_CAL, a[1] & 1, CAL, a[2], 0, 0, a[5] & 0xFF)
+        elif name == "cedar_hook_rx_iq_cal":
+            cpu.call(RX_IQ_CAL, *RX_IQ_ARGS)
         elif name == "cedar_hook_cal_compare":
             return cpu.call(CAL_COMPARE, 0, a[1], 1) & 0xFFFF
         elif name == "cedar_hook_cal_export":
@@ -1087,6 +1164,14 @@ def after_init_foff(m, seed, model):
     after_init(m, seed, model, "foff")
 
 
+def after_init_rx_clear(m, seed, model):
+    """Setup: initialisation from stored calibration, then flags bits 8
+    (Bluetooth RX DC) and 10 (RX IQ) cleared, so that a rerun of the RX
+    gain set-up calibrates everything it can."""
+    after_init(m, seed, model)
+    m.mem.write(0x3FFB0058, 4, m.mem.read(0x3FFB0058, 4) & ~0x500)
+
+
 def stamp(cal, init):
     """Checksum of a calibration structure over itself and the init data
     (spec/cal_data.md section 2), written into a copy."""
@@ -1175,17 +1260,6 @@ def after_close(m, seed, model):
     m.call("phy_close_rf")
 
 
-# The first calibration src/ does not have that a run without usable
-# stored data reaches, and the hook that stands for it: the Bluetooth
-# TX power calibration (third calibration of step B10,
-# spec/init_overview.md 3, spec/cal_bt_tx.md 2), which the original
-# always calls and which returns at once when flag bit 15 is set. A
-# number below 256 is a table entry, anything else an address in the
-# reference ELF. Before it come the calibrations src/ has: synthesiser
-# (A6), RC (B2), TX DC (B3), TX capacitors (B4), supply reference (B5),
-# TX power (B6), TX IQ (B7), Bluetooth TX DC and TX IQ (B10).
-FIRST_CAL = (0x400D87E0, "cedar_hook_bt_tx_power_cal")
-
 # The calibrations src/ has both ways (src/cedar_hooks.h): short name
 # for --ours -> the macro that sends it back to its hook.
 OURS_CALS = {"synth": "CEDAR_USE_HOOK_SYNTH_CAL", "rc": "CEDAR_USE_HOOK_RC_FILTER",
@@ -1193,7 +1267,8 @@ OURS_CALS = {"synth": "CEDAR_USE_HOOK_SYNTH_CAL", "rc": "CEDAR_USE_HOOK_RC_FILTE
              "txcap": "CEDAR_USE_HOOK_TX_CAP", "supply": "CEDAR_USE_HOOK_SUPPLY_REF",
              "txpower": "CEDAR_USE_HOOK_TX_POWER", "txdc": "CEDAR_USE_HOOK_TX_DC",
              "txiq": "CEDAR_USE_HOOK_TX_IQ", "bttxdc": "CEDAR_USE_HOOK_BT_TX_DC",
-             "bttxiq": "CEDAR_USE_HOOK_BT_TX_IQ"}
+             "bttxiq": "CEDAR_USE_HOOK_BT_TX_IQ", "bttxpower": "CEDAR_USE_HOOK_BT_TX_POWER",
+             "rxdc": "CEDAR_USE_HOOK_RX_DC", "rxiq": "CEDAR_USE_HOOK_RX_IQ"}
 REG = "cedar_register_chipv7_phy"
 IGNORE_INIT = ()
 # Labels of the parts that the time axis reports separately (--timing):
@@ -1205,15 +1280,16 @@ HOOK_LABELS = {"cedar_hook_synth_calibrate_all": "synth", "cedar_hook_rc_filter_
                "cedar_hook_tx_dc_cal": "txdc", "cedar_hook_tx_cap_tune": "txcap",
                "cedar_hook_supply_temp_ref": "supply", "cedar_hook_tx_iq_cal": "txiq",
                "cedar_hook_tx_power_cal": "txpower", "cedar_hook_bt_tx_dc_cal": "bttxdc",
-               "cedar_hook_bt_tx_iq_cal": "bttxiq", "cedar_hook_bt_tx_power_cal": "bt_tx_power",
-               "cedar_hook_rx_dc_cal": "rx_dc", "cedar_hook_cal_compare": "compare",
-               "cedar_hook_cal_export": "export"}
+               "cedar_hook_bt_tx_iq_cal": "bttxiq", "cedar_hook_bt_tx_power_cal": "bttxpower",
+               "cedar_hook_rx_dc_cal": "rxdc", "cedar_hook_rx_iq_cal": "rxiq",
+               "cedar_hook_cal_compare": "compare", "cedar_hook_cal_export": "export"}
 OURS_FUNCS = {"synth": "cedar_synth_calibrate_all", "rc": "cedar_rc_filter_measure",
               "compare": "cedar_cal_data_compare", "export": "cedar_cal_data_export",
               "txcap": "cedar_tx_cap_tune", "supply": "cedar_supply_temp_ref",
               "txpower": "cedar_tx_power_calibrate", "txdc": "cedar_tx_dc_calibrate",
               "txiq": "cedar_tx_iq_calibrate", "bttxdc": "cedar_bt_tx_dc_calibrate",
-              "bttxiq": "cedar_bt_tx_iq_calibrate"}
+              "bttxiq": "cedar_bt_tx_iq_calibrate", "bttxpower": "cedar_bt_tx_power_calibrate",
+              "rxdc": "cedar_rx_dc_calibrate", "rxiq": "cedar_rx_iq_calibrate"}
 # One row of CASES. model: model options the case needs. state: "random"
 # (seed-derived variables inside the ranges of spec/state.md, ROM table
 # installed) or "boot" (variables as linked). setup(machine, seed, model)
@@ -1221,13 +1297,19 @@ OURS_FUNCS = {"synth": "cedar_synth_calibrate_all", "rc": "cedar_rc_filter_measu
 # last address) ranges of the variables left out of the state comparison.
 # init: an initialisation case. On our side the replaced table entries
 # that ROM code calls are ours (OURS_IN_TABLE), the state goes back
-# through cedar_hybrid_export_init as well, and a hook that is not in
-# HOOKS_RETURN_AT_ONCE fails the case. stop: (address in the reference
+# through cedar_hybrid_export_init as well, and any hook that is
+# reached fails the case. stop: (address in the reference
 # ELF, hook name): the original is stopped when it calls that address
 # and ours when it calls that hook, and what both did up to there is
-# compared (the calibration behind the hook has no implementation).
-Case = collections.namedtuple("Case", "orig ours takes_phy argtypes restype gen model state setup ignore init stop",
-                              defaults=("", "random", None, (), False, None))
+# compared (for a calibration behind a hook that has no implementation;
+# no case needs it now). carry: (address, size, item of our state)
+# for variables the entry point writes that no export of the hybrid
+# map writes back: the harness takes them from our state itself.
+# orig is an exported link name, or an address in the reference ELF
+# for a global routine nothing imports by name.
+Case = collections.namedtuple("Case", "orig ours takes_phy argtypes restype gen model state setup ignore init stop carry",
+                              defaults=("", "random", None, (), False, None, ()))
+CARRY_FIELDS = ("bt_power_track_en",)
 
 U8, I8, INT, BOOL = ct.c_uint8, ct.c_int8, ct.c_int, ct.c_bool
 BW = (0, 1, 2, 3, 5)
@@ -1286,27 +1368,27 @@ CASES = {
                      after_init, IGNORE_INIT, True),
     "set_channel_low": ("chip_v7_set_chan_nomac", "cedar_set_channel", True, [U8, U8], None,
                         lambda r: [r.randint(1, 14), 0], INIT_MODEL, "boot", low_limit, IGNORE_INIT, True),
-    # spec/init_overview.md, spec/init_entry.md. init_full and init_partial
-    # calibrate, which src/ leaves to hooks: --self only (module docstring).
-    "init_full": ("register_chipv7_phy", None, True, [INIT, CAL_ZERO, INT], INT,
-                  lambda r: [buffers.MODES["full"]], INIT_MODEL, "boot"),
+    # spec/init_overview.md, spec/init_entry.md. init_full, init_partial and
+    # the init_full_* variants calibrate to the end, all of it in src/.
+    "init_full": ("register_chipv7_phy", REG, True, [INIT, CAL_ZERO, INT], INT,
+                  lambda r: [buffers.MODES["full"]], INIT_MODEL, "boot", None, IGNORE_INIT, True),
     "init_none": ("register_chipv7_phy", REG, True, [INIT, CAL_STORED, INT], INT,
                   lambda r: [buffers.MODES["none"]], INIT_MODEL, "boot", None, IGNORE_INIT, True),
-    "init_partial": ("register_chipv7_phy", None, True, [INIT, CAL_STORED, INT], INT,
-                     lambda r: [buffers.MODES["partial"]], INIT_MODEL, "boot"),
+    "init_partial": ("register_chipv7_phy", REG, True, [INIT, CAL_STORED, INT], INT,
+                     lambda r: [buffers.MODES["partial"]], INIT_MODEL, "boot", None, IGNORE_INIT, True),
     # calibrating with "Wi-Fi channels only" set (14 records instead of
     # 85 in the fill and in the export) and with the 26 MHz crystal
-    "init_full_opts": ("register_chipv7_phy", None, True, [INIT, CAL_ZERO, INT], INT,
-                       lambda r: [buffers.MODES["full"]], INIT_MODEL, "boot", options_set),
-    "init_full_x26": ("register_chipv7_phy", None, True, [INIT_X26, CAL_ZERO, INT], INT,
-                      lambda r: [buffers.MODES["full"]], INIT_MODEL, "boot"),
+    "init_full_opts": ("register_chipv7_phy", REG, True, [INIT, CAL_ZERO, INT], INT,
+                       lambda r: [buffers.MODES["full"]], INIT_MODEL, "boot", options_set, IGNORE_INIT, True),
+    "init_full_x26": ("register_chipv7_phy", REG, True, [INIT_X26, CAL_ZERO, INT], INT,
+                      lambda r: [buffers.MODES["full"]], INIT_MODEL, "boot", None, IGNORE_INIT, True),
     # full calibration over a valid stored structure with one item moved:
     # the comparison of phase 8 decides the return value
-    "init_full_moved": ("register_chipv7_phy", None, True, [INIT, CAL_MOVED, INT], INT,
-                        lambda r: [buffers.MODES["full"]], INIT_MODEL, "boot"),
+    "init_full_moved": ("register_chipv7_phy", REG, True, [INIT, CAL_MOVED, INT], INT,
+                        lambda r: [buffers.MODES["full"]], INIT_MODEL, "boot", None, IGNORE_INIT, True),
     # ... and with the two transmit corner parameters at their other setting
-    "init_full_corner": ("register_chipv7_phy", None, True, [INIT, CAL_ZERO, INT], INT,
-                         lambda r: [buffers.MODES["full"]], INIT_MODEL, "boot", corners_set),
+    "init_full_corner": ("register_chipv7_phy", REG, True, [INIT, CAL_ZERO, INT], INT,
+                         lambda r: [buffers.MODES["full"]], INIT_MODEL, "boot", corners_set, IGNORE_INIT, True),
     # variants: unused bytes of the stored block filled; forced frequency
     # offset in the init data; 26 MHz crystal selected in the init data
     "init_none_filled": ("register_chipv7_phy", REG, True, [INIT, CAL_FILLED, INT], INT,
@@ -1322,19 +1404,35 @@ CASES = {
     # a second call: the wake path, whatever the arguments
     "init_again": ("register_chipv7_phy", REG, True, [INIT, CAL_STORED, INT], INT,
                    lambda r: [buffers.MODES["none"]], INIT_MODEL, "boot", after_init, IGNORE_INIT, True),
-    # stored data that fails the check: everything up to the first calibration
+    # stored data that fails the check: the fallback to a full calibration
     "init_badsum": ("register_chipv7_phy", REG, True, [INIT, CAL_BAD, INT], INT,
-                    lambda r: [buffers.MODES["none"]], INIT_MODEL, "boot", None, IGNORE_INIT, True, FIRST_CAL),
+                    lambda r: [buffers.MODES["none"]], INIT_MODEL, "boot", None, IGNORE_INIT, True),
     "wakeup": ("phy_wakeup_init", "cedar_phy_wakeup_init", True, [], None, None, INIT_MODEL, "boot",
                after_init, IGNORE_INIT, True),
     "wakeup_closed": ("phy_wakeup_init", "cedar_phy_wakeup_init", True, [], None, None, INIT_MODEL, "boot",
                       after_close, IGNORE_INIT, True),
     "close_rf": ("phy_close_rf", "cedar_phy_close_rf", True, [], None, None, INIT_MODEL, "boot",
                  after_init, IGNORE_INIT, True),
+    # spec/cal_bt_tx.md 3: three exported functions outside the init path.
+    # The rerun of the RX gain set-up (3.1) is a global routine without an
+    # importer, called by address; after an initialisation from stored data
+    # it costs a Wi-Fi RX DC calibration, and with flags bits 8 and 10
+    # cleared first (rx_gain_rerun_all) also the Bluetooth one and the RX
+    # IQ calibration, all with "initialised" 0 as after init.
+    "rx_gain_rerun": (0x400D2820, "cedar_rx_gain_rerun", True, [U8], None,
+                      lambda r: [r.randint(0, 11)], INIT_MODEL, "boot", after_init, IGNORE_INIT, True),
+    "rx_gain_rerun_all": (0x400D2820, "cedar_rx_gain_rerun", True, [U8], None,
+                          lambda r: [r.randint(0, 11)], INIT_MODEL, "boot", after_init_rx_clear, IGNORE_INIT, True),
+    "rx_gain_level": ("rx_gain_level", "cedar_rx_gain_level", True, [BOOL], None,
+                      lambda r: [r.randint(0, 1)], INIT_MODEL, "boot", after_init, IGNORE_INIT, True),
+    # the byte is stored as it comes; nothing exports it (the firmware links
+    # the original's function), so it is taken from our state
+    "phy_bt_power_track": ("phy_bt_power_track", "cedar_phy_bt_power_track", True, [U8], None,
+                           lambda r: [r.choice((0, 1, 2, 0x55, 255))], "", "random", None, (), False, None,
+                           ((0x3FFB02A4, 1, "bt_power_track_en"),)),
 }
 CASES = {name: Case(*row) for name, row in CASES.items()}
-# cases that calibrate to the end: --self, or --hybrid (the calibrations
-# src/ does not have then run in the original)
+# CALIBRATING: the cases that calibrate to the end besides init_badsum.
 # Left out of "all": on the tracking path the original's reference for an
 # off-table PA code is whatever unrelated code left in a register
 # (spec/tx_power.md 9, path C), so there is nothing to be equal to. The
@@ -1545,6 +1643,8 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
         if STALE_LOG and interpreted:
             b.track_stale()
         result, out = ours.run(case, full, state, base, content)
+        for addr, size, field in c.carry:
+            state[addr - base:addr - base + size] = (ours.field(field) & ((1 << 8 * size) - 1)).to_bytes(size, "little")
         if STALE_LOG and interpreted:
             # only the reads our code made: the original's are listed above
             for key in [k for k in b.cpu.stale_log if not lib.contains(k[0])]:
@@ -1588,7 +1688,8 @@ def hybrid_notes(seed, ours, trace):
         # looked for up to the next hook (what follows the set-up is
         # the TX DC calibration, a hook or ours).
         key = [(e[0], e[1], e[2] if e[0] != "R" else None) for e in trace]
-        stop = next(at for name, at in ours.hook_log if at >= n and name != "cedar_hook_rc_filter_measure")
+        stop = next((at for name, at in ours.hook_log if at >= n and name != "cedar_hook_rc_filter_measure"),
+                    len(trace))
         k = next((k for k in range(min(stop - n, n, 2000), 0, -1) if key[n - k:n] == key[n:n + k]), 0)
         if not k:
             print(f"seed {seed}: the filter set-up after the RC hook is not a repetition of the original's")
@@ -1614,8 +1715,7 @@ def check_hooks(seed, c, ours):
     case allows."""
     ok = True
     stop = c.stop and c.stop[1]
-    bad = [f"{name} (after {n} accesses)" for name, n in ours.hook_log
-           if name not in HOOKS_RETURN_AT_ONCE and name != stop]
+    bad = [f"{name} (after {n} accesses)" for name, n in ours.hook_log if name != stop]
     if bad:
         ok = False
         print(f"seed {seed}: hooks called that should not run: " + ", ".join(bad))
@@ -1646,17 +1746,17 @@ def main():
     ap.add_argument("--table", choices=("orig", "ours"), default="orig",
                     help="with --hybrid: whose functions the replaced ROM-table slots hold. orig (default): the "
                     "original's, as in the hybrid firmware. ours: every replaced slot src/ has a function for is "
-                    "ours, as in a build without the original library; the calibrations still behind hooks run "
-                    "in the original and call ours through the table")
+                    "ours, as in a build without the original library; calibrations sent to the original with "
+                    "--ours call ours through the table")
     ap.add_argument("--self", dest="self_check", action="store_true",
                     help="run the original on both sides (two machines); needs no implementation")
     ap.add_argument("--hybrid", action="store_true",
                     help="initialisation cases as a hybrid firmware runs them: the original's ROM table "
                     "install and table entries, its calibrations behind the hooks, the wrapper's state exchange")
     ap.add_argument("--ours", metavar="LIST", default="all",
-                    help="with --hybrid: which of the calibrations src/ has run in our code, comma-separated "
+                    help="with --hybrid: which of the calibrations run in our code, comma-separated "
                     f"from {', '.join(OURS_CALS)}; 'all' (default) or '' for none. The others go through "
-                    "their hooks to the original, like every calibration src/ does not have")
+                    "their hooks to the original; rxiq needs rxdc")
     ap.add_argument("--perturb", action="append", default=[], metavar="ADDR:MASK:VALUE",
                     help="with --self: force these register bits on the second machine (repeatable)")
     ap.add_argument("--stale", default="real", choices=STALE_MODES,
@@ -1717,14 +1817,15 @@ def main():
         ap.error(f"--ours: unknown name; known: {', '.join(OURS_CALS)}")
     if args.ours != "all" and not args.hybrid:
         ap.error("--ours needs --hybrid (without it a hook has nothing behind it)")
+    if "rxiq" in ours_cals and "rxdc" not in ours_cals:
+        ap.error("--ours: rxiq needs rxdc: the RX IQ calibration runs inside the RX DC driver, and the "
+                 "original's driver calls its own")
     defines = [macro for name, macro in OURS_CALS.items() if name not in ours_cals]
     if args.hybrid:
         if args.self_check:
             ap.error("--hybrid and --self exclude each other")
         # the calibrating cases get an implementation (ours plus the
         # original behind the hooks), and nothing stops at a hook
-        for name in CALIBRATING:
-            CASES[name] = CASES[name]._replace(ours=REG, ignore=IGNORE_INIT, init=True)
         for name, c in list(CASES.items()):
             CASES[name] = c._replace(stop=None, ours=c.ours if c.init and c.ours in HYBRID_WRAPPER else None)
 
@@ -1747,6 +1848,11 @@ def main():
                 continue
             passed += ok
         print(f"{case} {args.args or ''}: {passed} of {args.seeds} seeds identical")
+        if passed == args.seeds and passed and not (args.hybrid or args.self_check) \
+                and case in CALIBRATING + ("init_badsum",):
+            # check_hooks() has held for every seed
+            print(f"{case}: calibrated to the end with no hook reached and no code of the original entered "
+                  "on our side (our code and the ROM only)")
         failed += passed != args.seeds
     sys.exit(1 if failed else 0)
 

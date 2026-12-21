@@ -709,7 +709,15 @@ class Cpu:
             else:
                 raise EmuError(f"unimplemented instruction '{op}' at {pc:#010x} ({self.where(pc)})")
 
-            if self.lend is not None and nxt == self.lend and self.lcount:
+            # Zero-overhead loop: the loop-back belongs to falling into
+            # LEND, not to arriving there. A taken branch or jump whose
+            # target is LEND leaves the loop (compilers exit a counted
+            # loop early that way, and may have reused the loop's own
+            # registers by then); only the instruction just before LEND,
+            # completing without a transfer, goes back to LBEG. A taken
+            # branch to the very next instruction is not told apart
+            # from falling through; no assembler emits one.
+            if nxt == self.lend and self.lcount and nxt == pc + length:
                 self.lcount -= 1
                 nxt = self.lbeg
             pc = nxt

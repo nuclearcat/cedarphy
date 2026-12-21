@@ -92,7 +92,10 @@ Run from the repository root. Each step reads the previous step's output.
    - `analysis/emu/xtensa.py` is a small Xtensa interpreter that
      executes the objdump text of the reference ELF and of the PHY part
      of the ROM (no instruction decoder; windowed calls move a window over a ring of 64
-     registers; the few single-precision
+     registers; a zero-overhead loop goes back only when execution
+     falls into its end, not when a taken branch or jump lands there,
+     which is how compiled code leaves such a loop early; the few
+     single-precision
      floating-point instructions the code uses are implemented);
    - `analysis/emu/machine.py` supplies the surroundings: stubs for the
      functions the library imports, the ROM's soft-float helpers, the
@@ -212,44 +215,59 @@ Run from the repository root. Each step reads the previous step's output.
      (`spec/tx_power.md` 9.1), and `tracking_miss` does so on the
      path where the original's value is not determined (it is left
      out of `all`); `init_full`,
-     `init_partial` and the `init_full_*` variants calibrate to the
-     end, which the implementation alone cannot do yet. The
-     calibrations the implementation leaves out are hooks
-     (`src/cedar_hooks.h`); the harness defines them, records every
-     call and fails a case in which a hook runs that should not.
-     `init_badsum` compares up to the first calibration that is a
-     hook: the Bluetooth TX power calibration. Everything before it
-     is the implementation's and runs with no code of the original on
-     our side: synthesiser, RC, TX DC, TX capacitors, supply
-     reference, TX power, TX IQ, Bluetooth TX DC and TX IQ. Which
-     ROM-table slots are ours there: every replaced one `src/` has
-     a function for (37 of 47, `OURS_IN_TABLE` in `compare.py`), so
-     the ROM's TX DC driver (entry 69) reaches our search (70) and
-     the whole of the Wi-Fi DC calibration is compared.
+     `init_partial`, the `init_full_*` variants and `init_badsum`
+     calibrate to the end; `rx_gain_rerun`, `rx_gain_rerun_all`,
+     `rx_gain_level` and `phy_bt_power_track` are the three exported
+     functions of `spec/cal_bt_tx.md` 3.
+   - the plain arrangement (no `--hybrid`) of an initialisation
+     case is the emulator's equivalent of a build without the
+     original library, apart from the ROM. Every calibration runs in
+     `src/`; every replaced ROM-table slot `src/` has a function for
+     holds it (41 of 47, `OURS_IN_TABLE` in `compare.py`), so ROM
+     code that calls a replaced entry reaches ours: the ROM's TX DC
+     driver (entry 69) our search (70), the ROM's RX IQ measurement
+     (entry 89) our estimator entries (81, 82). The harness defines
+     the hooks of `src/cedar_hooks.h`, and a case fails if one is
+     reached or if any code of the original is entered on our side,
+     the six slots that stay the original's (18, 20, 23, 31, 32, 100:
+     `src/` has no function for them) included. For the calibrating
+     cases the run says so in a line of its own:
+
+         analysis/emu/compare.py --seeds 8 init_full
+         init_full : 8 of 8 seeds identical
+         init_full: calibrated to the end with no hook reached and no code of the original entered on our side (our code and the ROM only)
+
+     Still the original's, outside the compared call: the table
+     install that prepares the second machine.
    - `--hybrid` runs our side of an initialisation case as a hybrid
      firmware does (`spec/hybrid_link.md`): the calibrations behind
      hooks run in the original on the second machine, so the
      calibrating cases can be compared to the end. `--ours LIST`
-     chooses which of the eleven calibrations that exist both ways
-     (`synth`, `rc`, `compare`, `export`, `txcap`, `supply`,
-     `txpower`, `txdc`, `txiq`, `bttxdc`, `bttxiq`) run in our
+     chooses which of the calibrations (`synth`, `rc`, `compare`,
+     `export`, `txcap`, `supply`, `txpower`, `txdc`, `txiq`,
+     `bttxdc`, `bttxiq`, `bttxpower`, `rxdc`, `rxiq`) run in our
      code, the others going to the original
-     through their hooks; the default is all of them, `''` none:
+     through their hooks; the default is all of them, `''` none.
+     `rxdc` without `rxiq` is our RX DC driver around the original's
+     RX IQ calibration; `rxiq` without `rxdc` does not exist, because
+     the original's driver calls its own:
 
          analysis/emu/compare.py --hybrid --seeds 8 all
          analysis/emu/compare.py --hybrid --ours rc --seeds 8 init_full
          analysis/emu/compare.py --hybrid --ours txiq --model-add cal init_full
+         analysis/emu/compare.py --hybrid --ours rxdc --model-add cal init_full
          analysis/emu/compare.py --hybrid --model forced,fold,i2c,volatile init_full
 
      In a hybrid run the table is the original's, so our Wi-Fi TX DC
      calibration is the ROM's entry 69 around the original's search
-     in slot 70. `--table ours` is the arrangement of a build
-     without the original library, as far as it can be run today:
-     every replaced table slot `src/` has a function for is ours
-     (`CEDAR_TABLE_LOG=1` lists them and the ten that stay), and the
-     calibrations still behind hooks (RX DC with RX IQ, Bluetooth TX
-     power) run in the original and call our entries through the
-     table:
+     in slot 70, and the ROM's RX IQ measurement runs the original's
+     estimator entries. `--table ours` puts our table under a hybrid
+     run: every replaced table slot `src/` has a function for is ours
+     (`CEDAR_TABLE_LOG=1` lists them and the six that stay), and
+     calibrations sent to the original with `--ours` call our
+     entries through the table. With every calibration ours no hook
+     is reached, and the run differs from the plain arrangement only
+     by the wrapper's state exchange:
 
          analysis/emu/compare.py --hybrid --table ours --model-add cal --seeds 8 all
    - `--self` runs
@@ -349,6 +367,23 @@ Run from the repository root. Each step reads the previous step's output.
      through the wrappers of `target/esp32`, of which the harness
      plays the state exchange (reset, import, export: the "whole call"
      row) but not the critical section and the counters.
+
+   - `analysis/emu/direct.py [--seeds A..B] [--calls N] [--only NAME,..]`
+     compares single routines instead of entry points: the RX
+     calibration routines of `spec/cal_rx.md` (table entries 81 to
+     84, the quietest estimate, the retune, one RX DC step, the
+     ordering, the sweep, the driver, the RX IQ calibration) and the
+     Bluetooth TX power calibration of `spec/cal_bt_tx.md`, the
+     original at its address against ours as Xtensa code, on two
+     machines that have both been initialised by the original.
+     Before every call both get the same random state (DC tables,
+     flags, PA codes, bus words, buffers), so a routine is entered
+     with values an initialisation never gives it; the register
+     model goes by seed. `--att72` shows the attenuations of
+     `spec/cal_rx.md` 4.7 with the level probe held "too strong".
+     `CEDAR_SRC` selects another source tree here and in
+     `compare.py`, which is how mutation checks are made: a scratch
+     copy of `src/` with one line changed must differ.
 
 9. `analysis/uninit.py [--rom] [--all]`
    - walks every function of the reference disassembly (or of the PHY

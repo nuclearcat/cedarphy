@@ -102,6 +102,12 @@ void cedar_hal_i2c_write_mask(uint8_t block, uint8_t host, uint8_t reg,
 
 /* Kept ROM entries, by number. */
 
+void cedar_hal_rom8_set_loopback_gain(uint16_t pa, uint16_t chain_en,
+                                      uint16_t bb)
+{
+    ROM(void (*)(uint16_t, uint16_t, uint16_t), 8)(pa, chain_en, bb);
+}
+
 void cedar_hal_rom10_loopback_mode_en(bool en)
 {
     ROM(void (*)(bool), 10)(en);
@@ -145,6 +151,11 @@ uint16_t cedar_hal_rom47_pbus_rd(uint8_t bus, uint8_t word)
 void cedar_hal_rom49_pbus_workmode(void)
 {
     ROM(void (*)(void), 49)();
+}
+
+void cedar_hal_rom50_pbus_set_rxgain(uint32_t code)
+{
+    ROM(void (*)(uint32_t), 50)(code);
 }
 
 void cedar_hal_rom51_pbus_xpd_rx_off(void)
@@ -212,6 +223,12 @@ int32_t cedar_hal_rom80_abs_temp(int32_t value)
     return ROM(int32_t (*)(int32_t), 80)(value);
 }
 
+uint16_t cedar_hal_rom89_get_rfcal_rxiq_data(int16_t tone, uint8_t atten,
+                                             bool print)
+{
+    return ROM(uint16_t (*)(int16_t, uint8_t, bool), 89)(tone, atten, print);
+}
+
 int16_t cedar_hal_rom94_get_power_db(uint16_t offset)
 {
     return ROM(int16_t (*)(uint16_t), 94)(offset);
@@ -269,6 +286,13 @@ void cedar_hal_set_xpd_sar(bool on)
 uint32_t cedar_hal_temp_sens_read(void)
 {
     return temprature_sens_read();
+}
+
+/* An item of the state that no export of the hybrid map writes back
+ * (compare.py, Case.carry): the harness reads it here. */
+uint32_t xt_field_bt_power_track_en(void)
+{
+    return xt_phy.bt_power_track_en;
 }
 
 /* Table slots with the ROM's signatures for the replacements that take
