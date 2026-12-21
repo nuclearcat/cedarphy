@@ -9,18 +9,33 @@
  *  - critical sections, the crystal frequency, logging and the SAR
  *    ADC's power: the firmware's PHY support code.
  *
- * In a build that keeps the original PHY library beside this code, the
- * low-level I2C entries of the ROM table have been replaced by the
- * original's versions, which pause the channel sequencer around each
- * transfer; the thin ROM wrappers used here (entries 38, 40, 41, 42)
- * end up in those, so our I2C traffic is as safe as the original's.
+ * The file serves two builds.
+ *
+ * Beside the original PHY library (the hybrid build): the table
+ * pointer g_phyFuns is the original's variable, and the original's
+ * install routine fills the table, reached through the shim.  The
+ * low-level I2C entries are then the original's versions, which pause
+ * the channel sequencer around each transfer; the thin ROM wrappers
+ * used here (entries 38, 40, 41, 42) end up in those.
+ *
+ * Without the original (CEDAR_STANDALONE defined): g_phyFuns and the
+ * install belong to cedar_link_esp32.c, the table holds our entries,
+ * and the same ROM wrappers end up in our entries 37 and 39.  Nothing
+ * else changes: every other import below comes from ESP-IDF, the RTC
+ * support library or the ROM in both builds.
  *
  * No ESP-IDF header is included; the few firmware and ROM functions
  * used are declared here with the prototypes the ESP-IDF sources give,
- * so the file also compiles outside ESP-IDF.  None of this has to be
- * placed in RAM.
+ * so the file also compiles outside ESP-IDF.
  *
- * spec/hybrid_link.md "Hardware layer on the target".
+ * Everything except the log output is marked for RAM (cedar_place.h):
+ * these functions are what RAM-resident PHY code ends in.  Of what
+ * they call, the protected register read, the interrupt lock, the
+ * temperature read and the ROM are RAM-safe; set_xpd_sar is flash
+ * code of the firmware, as it is for the reference library.
+ *
+ * spec/hybrid_link.md "Hardware layer on the target",
+ * spec/standalone.md sections 1.5, 4 and 5.
  * Written from the specifications in spec/.
  */
 #include <stdarg.h>
@@ -28,6 +43,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include "cedar_hal.h"
+#include "cedar_place.h"
 
 /* ------------------------------------------------------------------ */
 /* Imports (spec/interface.md section 3)                               */
@@ -58,9 +74,10 @@ uint32_t temprature_sens_read(void);
 /* The ROM function table: 106 function pointers, indexed by entry
  * number (spec/rom_table.md).  ROM code cannot be patched, so its PHY
  * functions call each other through this table in RAM and firmware
- * swaps in corrected versions.  The pointer is set early in the
- * original library's initialisation, before that initialisation first
- * calls any entry point of ours. */
+ * swaps in corrected versions.  The pointer is the original library's
+ * variable or, without that library, cedar_link_esp32.c's; either way
+ * it is set early in the initialisation, before any entry is used
+ * here. */
 typedef void (*cedar_rom_entry)(void);
 extern cedar_rom_entry *g_phyFuns;
 
@@ -143,6 +160,7 @@ typedef void (*rom99_fn)(uint8_t *, uint8_t *, int16_t);
 /* ------------------------------------------------------------------ */
 
 /* Every ordinary register read goes through the protected read. */
+CEDAR_RAM_ALWAYS
 uint32_t cedar_hal_reg_read(uint32_t addr)
 {
     return esp_dport_access_reg_read(addr);
@@ -150,17 +168,20 @@ uint32_t cedar_hal_reg_read(uint32_t addr)
 
 /* One volatile load, for the single access made through the
  * 0x6000xxxx view of the peripherals. */
+CEDAR_RAM_ALWAYS
 uint32_t cedar_hal_reg_read_raw(uint32_t addr)
 {
     return REG32(addr);
 }
 
 /* One volatile store. */
+CEDAR_RAM_ALWAYS
 void cedar_hal_reg_write(uint32_t addr, uint32_t value)
 {
     REG32(addr) = value;
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_delay_us(uint32_t us)
 {
     ets_delay_us(us);
@@ -170,23 +191,27 @@ void cedar_hal_delay_us(uint32_t us)
 /* Internal I2C: ROM-table entries 38, 40, 41, 42                      */
 /* ------------------------------------------------------------------ */
 
+CEDAR_RAM_ALWAYS
 uint8_t cedar_hal_i2c_read(uint8_t block, uint8_t host, uint8_t reg)
 {
     return ROM_ENTRY(rom38_fn, ROM_I2C_READ)(block, host, reg);
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_i2c_write(uint8_t block, uint8_t host, uint8_t reg,
                          uint8_t data)
 {
     ROM_ENTRY(rom40_fn, ROM_I2C_WRITE)(block, host, reg, data);
 }
 
+CEDAR_RAM_ALWAYS
 uint8_t cedar_hal_i2c_read_mask(uint8_t block, uint8_t host, uint8_t reg,
                                 uint8_t msb, uint8_t lsb)
 {
     return ROM_ENTRY(rom41_fn, ROM_I2C_READ_MASK)(block, host, reg, msb, lsb);
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_i2c_write_mask(uint8_t block, uint8_t host, uint8_t reg,
                               uint8_t msb, uint8_t lsb, uint8_t data)
 {
@@ -201,23 +226,27 @@ void cedar_hal_i2c_write_mask(uint8_t block, uint8_t host, uint8_t reg,
  * tune-with-calibration used before the frequency memory is ready; 99
  * subtracts a capped backoff from the six power levels. */
 
+CEDAR_RAM_ALWAYS
 int32_t cedar_hal_rom11_get_data_sat(int32_t value, int32_t upper,
                                      int32_t lower)
 {
     return ROM_ENTRY(rom11_fn, ROM_GET_DATA_SAT)(value, upper, lower);
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_rom24_spur_write_one_tone(uint8_t notch, int coef)
 {
     ROM_ENTRY(rom24_fn, ROM_SPUR_WRITE_ONE_TONE)(notch, coef);
 }
 
+CEDAR_RAM_ALWAYS
 uint16_t cedar_hal_rom61_set_channel_freq(int8_t channel, uint8_t xtal_sel,
                                           int16_t freq_offset)
 {
     return ROM_ENTRY(rom61_fn, ROM_SET_CHANNEL_FREQ)(channel, xtal_sel, freq_offset);
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_rom99_target_power_add_backoff(uint8_t *out, uint8_t *in,
                                               int16_t backoff)
 {
@@ -234,36 +263,43 @@ void cedar_hal_rom99_target_power_add_backoff(uint8_t *out, uint8_t *in,
  * Where these call entries 43 and 46 they do so through the table and
  * reach whatever is installed there. */
 
+CEDAR_RAM_ALWAYS
 uint16_t cedar_hal_rom47_pbus_rd(uint8_t bus, uint8_t word)
 {
     return ROM_ENTRY(rom47_fn, ROM_PBUS_RD)(bus, word);
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_rom49_pbus_workmode(void)
 {
     ROM_ENTRY(rom_void_fn, ROM_PBUS_WORKMODE)();
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_rom51_pbus_xpd_rx_off(void)
 {
     ROM_ENTRY(rom_void_fn, ROM_PBUS_XPD_RX_OFF)();
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_rom53_pbus_xpd_tx_off(void)
 {
     ROM_ENTRY(rom_void_fn, ROM_PBUS_XPD_TX_OFF)();
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_rom52_pbus_xpd_rx_on(uint16_t bb)
 {
     ROM_ENTRY(rom52_fn, ROM_PBUS_XPD_RX_ON)(bb);
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_rom50_pbus_set_rxgain(uint32_t code)
 {
     ROM_ENTRY(rom50_fn, ROM_PBUS_SET_RXGAIN)(code);
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_rom8_set_loopback_gain(uint16_t pa, uint16_t chain_en,
                                       uint16_t bb)
 {
@@ -272,6 +308,7 @@ void cedar_hal_rom8_set_loopback_gain(uint16_t pa, uint16_t chain_en,
 
 /* The RX I/Q measurement.  It runs the estimator through entries 81
  * and 82 of the table. */
+CEDAR_RAM_ALWAYS
 uint16_t cedar_hal_rom89_get_rfcal_rxiq_data(int16_t tone, uint8_t atten,
                                              bool print)
 {
@@ -280,6 +317,7 @@ uint16_t cedar_hal_rom89_get_rfcal_rxiq_data(int16_t tone, uint8_t atten,
 
 /* The test tone and the detector readings the ROM serves.  77 and 94
  * make their conversions through entry 76 of the table. */
+CEDAR_RAM_ALWAYS
 void cedar_hal_rom17_start_tx_tone_step(uint8_t en1, int16_t step1,
                                         uint8_t att1, uint8_t en2,
                                         int16_t step2, uint8_t att2)
@@ -288,6 +326,7 @@ void cedar_hal_rom17_start_tx_tone_step(uint8_t en1, int16_t step1,
                                                 step2, att2);
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_rom19_stop_tx_tone(int which)
 {
     ROM_ENTRY(rom19_fn, ROM_STOP_TX_TONE)(which);
@@ -295,37 +334,44 @@ void cedar_hal_rom19_stop_tx_tone(int which)
 
 /* What the TX DC and TX IQ calibrations take from the ROM.  69 runs
  * its searches through entry 70 of the table. */
+CEDAR_RAM_ALWAYS
 void cedar_hal_rom10_loopback_mode_en(bool en)
 {
     ROM_ENTRY(rom10_fn, ROM_LOOPBACK_MODE_EN)(en);
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_rom69_txdc_cal_init(uint16_t *table, uint16_t pa,
                                    uint16_t bb, bool flag)
 {
     ROM_ENTRY(rom69_fn, ROM_TXDC_CAL_INIT)(table, pa, bb, flag);
 }
 
+CEDAR_RAM_ALWAYS
 int8_t cedar_hal_rom74_txiq_set_reg(int8_t value, bool gain)
 {
     return ROM_ENTRY(rom74_fn, ROM_TXIQ_SET_REG)(value, gain);
 }
 
+CEDAR_RAM_ALWAYS
 int32_t cedar_hal_rom80_abs_temp(int32_t value)
 {
     return ROM_ENTRY(rom80_fn, ROM_ABS_TEMP)(value);
 }
 
+CEDAR_RAM_ALWAYS
 int16_t cedar_hal_rom77_txtone_linear_pwr(bool mean)
 {
     return ROM_ENTRY(rom77_fn, ROM_TXTONE_LINEAR_PWR)(mean);
 }
 
+CEDAR_RAM_ALWAYS
 int16_t cedar_hal_rom94_get_power_db(uint16_t offset)
 {
     return ROM_ENTRY(rom94_fn, ROM_GET_POWER_DB)(offset);
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_rom55_pbus_set_dco(uint16_t *words)
 {
     ROM_ENTRY(rom55_fn, ROM_PBUS_SET_DCO)(words);
@@ -337,21 +383,25 @@ void cedar_hal_rom55_pbus_set_dco(uint16_t *words)
  * synthesiser frequency and calibrates the VCO for it, calling entries
  * 56, 60, 58, 57 and 59 through the table. */
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_rom58_write_rfpll_sdm(uint8_t *divider)
 {
     ROM_ENTRY(rom58_fn, ROM_WRITE_RFPLL_SDM)(divider);
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_rom30_noise_floor_auto_set(void)
 {
     ROM_ENTRY(rom_void_fn, ROM_NOISE_FLOOR_AUTO_SET)();
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_rom62_phy_freq_correct(bool en, int16_t offset)
 {
     ROM_ENTRY(rom62_fn, ROM_PHY_FREQ_CORRECT)(en, offset);
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_rom63_set_rf_freq_offset(uint8_t xtal_sel, uint16_t freq_mhz,
                                         int16_t offset)
 {
@@ -360,10 +410,14 @@ void cedar_hal_rom63_set_rf_freq_offset(uint8_t xtal_sel, uint16_t freq_mhz,
 
 /* The table's replacements.  While the original library is linked in,
  * its own install routine is the one to run: it puts all 47 of the
- * original's replacements in place, of which this code has only some.
- * The shim that knows the original's link names provides it; without
- * one nothing is done here, and the table must have been installed by
- * other means before the init code runs. */
+ * original's replacements in place.  The shim that knows the
+ * original's link names provides it; without one nothing is done
+ * here, and the table must have been installed by other means before
+ * the init code runs.
+ *
+ * Without the original library the install is ours and lives with
+ * the state it needs, in cedar_link_esp32.c. */
+#ifndef CEDAR_STANDALONE
 void cedar_shim_rom_table_install(void) __attribute__((weak));
 
 void cedar_hal_rom_table_install(void)
@@ -371,21 +425,25 @@ void cedar_hal_rom_table_install(void)
     if (cedar_shim_rom_table_install)
         cedar_shim_rom_table_install();
 }
+#endif
 
 /* ------------------------------------------------------------------ */
 /* Firmware services                                                   */
 /* ------------------------------------------------------------------ */
 
+CEDAR_RAM_ALWAYS
 uint32_t cedar_hal_enter_critical(void)
 {
     return phy_enter_critical();
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_exit_critical(uint32_t level)
 {
     phy_exit_critical(level);
 }
 
+CEDAR_RAM_ALWAYS
 int cedar_hal_rtc_get_xtal(void)
 {
     return rtc_get_xtal();
@@ -413,11 +471,13 @@ void cedar_hal_printf(const char *fmt, ...)
     (void)phy_printf("%s", line);
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_hal_set_xpd_sar(bool on)
 {
     set_xpd_sar(on);
 }
 
+CEDAR_RAM_ALWAYS
 uint32_t cedar_hal_temp_sens_read(void)
 {
     return temprature_sens_read();
