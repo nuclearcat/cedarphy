@@ -88,7 +88,9 @@ This links cedarphy in place of `libphy.a`
 refuses Bluetooth and the certification test mode. In your own
 project, add the directory `idf/cedarphy_standalone` itself to
 `EXTRA_COMPONENT_DIRS` and require `cedarphy_standalone`. Use one of
-the two components, not both.
+the two components, not both. The version string is the menuconfig
+option `CONFIG_CEDARPHY_VERSION_STRING`; its help text says what to
+set for tools that expect the original's form of the line.
 
 ## How it is made
 
