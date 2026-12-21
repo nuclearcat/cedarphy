@@ -480,9 +480,13 @@ What this means for a build without the original library:
   D and E, and group B. The six replaced entries of group B are
   reached only through the table; the call inventory shows no caller
   among the specified procedures (entry 32 is called by the noise
-  floor routine of group D), but ROM functions that call through
-  those entries were not searched, so each one still has to be
-  decided on (`spec/rom_table.md`, "Consequences").
+  floor routine of group D). ROM functions that call through those
+  entries have since been searched (`spec/standalone.md` 2.4): five
+  have no ROM caller and the sixth, entry 100, only one that nothing
+  calls. The six are specified in `spec/standalone.md` 2.3, and
+  `phy_chan_dump_cfg`, `phy_chan_filt_set`, `phy_enable_low_rate`,
+  `phy_change_channel_nomac`, `bb_wdt_get_status`, `ant_wifitx_cfg`
+  and `ant_wifirx_cfg` of group D in 1.4 there.
 
 The link name is given where an importer or an ESP-IDF or CedarMAC
 source file uses it (42 of the 115); the others are identified by

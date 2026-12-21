@@ -486,8 +486,9 @@ Steps 2 and 3 are two separate read-modify-writes of the same register.
   zeros (**Known** from the steps and from a trace with cleared
   state).
 - The counterpart that enables long range (observed just before this
-  function, at 0x400d4ad4..0x400d4b29) is not an entry point of the
-  target firmware and is not specified.
+  function, at 0x400d4ad4..0x400d4b29, link name
+  `phy_enable_low_rate`) is not called by CedarMAC; the stock Wi-Fi
+  library imports it. It is specified in `spec/standalone.md` 1.4.3.
 
 ## 7. Option setters
 

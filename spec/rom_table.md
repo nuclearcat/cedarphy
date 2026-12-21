@@ -201,12 +201,12 @@ name for this radio; `qdb` quarter dB.
 | 15 | `rom_set_txclk_en` | TX sample clock gate, 0x3ff460a0 [17:16]. | **Likely** |
 | 16 | `rom_set_rxclk_en` | RX sample clock gate, 0x3ff460a0 [15:14]. | **Likely** |
 | 17 | `rom_start_tx_tone_step` | Start the baseband test-tone generator: up to two tones, each with a frequency step and an attenuation. Calibration signal source. | **Likely** |
-| 18 | `rom_start_tx_tone` | The same with frequencies in MHz; converts MHz to the step unit (1/1024 or 1/4096 of 160 MHz) and calls entry 17. | **Likely** |
+| 18 | `rom_start_tx_tone` | The same with frequencies in MHz; converts MHz to the step unit (1/1024 or 1/4096 of 160 MHz) and calls entry 17. Steps of the replacement: `spec/standalone.md` 2.3. | **Known** for the steps, **Likely** for the meaning |
 | 19 | `rom_stop_tx_tone` | Stop the test tone. | **Likely** |
-| 20 | `rom_bb_bss_bw_40_en` | Select 40 MHz baseband clocking (`DPORT_WIFI_BB_CFG_REG` [3:2] = 1). | **Likely** |
+| 20 | `rom_bb_bss_bw_40_en` | Select 40 MHz baseband clocking (`DPORT_WIFI_BB_CFG_REG` [3:2] = 1). Steps of the replacement: `spec/standalone.md` 2.3. | **Known** for the steps, **Likely** for the meaning |
 | 21 | `rom_clk_force_on_vit` | Force the Viterbi decoder clock on (0x3ff5cc40 bit 0). | **Likely** |
 | 22 | `rom_bb_rx_ht20_cen_bcov_en` | Receiver: 20 MHz signal centred in the 40 MHz path (0x3ff5d000 bit 6). | **Known** (ROM) for the bit, **Likely** for the meaning |
-| 23 | `rom_bb_tx_ht20_cen` | Transmit side of the same (0x60033c6c bit 27). | **Likely** |
+| 23 | `rom_bb_tx_ht20_cen` | Transmit side of the same (0x60033c6c bit 27). Steps of the replacement: `spec/standalone.md` 2.3. | **Known** for the steps, **Guess** for the meaning |
 | 24 | `rom_spur_reg_write_one_tone` | Program one spur notch: frequency, enable, filter coefficients, subcarrier index (`spec/spur.md`). | **Likely** |
 | 25 | `rom_spur_coef_cfg` | Decide per channel which notches are needed (`spec/spur.md`). | **Known** (spec) |
 | 26 | `rom_bb_wdg_test_en` | Test mode of the baseband watchdog. | **Guess** |
@@ -214,8 +214,8 @@ name for this radio; `qdb` quarter dB.
 | 28 | `rom_bb_bss_cbw40_dig` | Digital 20/40 switch (`spec/bandwidth.md` 2). | **Known** (spec) |
 | 29 | `rom_cbw2040_cfg` | 20-in-40 select (`spec/bandwidth.md` 5). | **Known** (spec) |
 | 30 | `rom_noise_floor_auto_set` | Let the hardware estimate the noise floor itself: sets bits 23 and 28 of 0x3ff5c018 and enables in 0x3ff5d044 and 0x3ff5d050. | **Likely** |
-| 31 | `rom_phy_get_noisefloor` | Read the measured noise floor (0x3ff5c050 [9:0]), clamp to -98..-88 dBm, re-arm the measurement. | **Likely** |
-| 32 | `rom_check_noise_floor` | Run one noise measurement with a 10 ms timeout and return it; a positive result marks a timeout. | **Likely** |
+| 31 | `rom_phy_get_noisefloor` | Read the measured noise floor (0x3ff5c050 [9:0]), clamp to -98..-88 dBm, re-arm the measurement. Steps of the replacement: `spec/standalone.md` 2.3. | **Known** for the steps, **Likely** for the meaning |
+| 32 | `rom_check_noise_floor` | Run one noise measurement with a 10 ms timeout and return it; a positive result marks a timeout. Steps of the replacement: `spec/standalone.md` 2.3. | **Known** for the steps, **Likely** for the meaning |
 | 33 | `rom_set_noise_floor` | Set the noise floor the receiver assumes (`spec/channel_change.md` 7.1). | **Known** (spec) |
 | 34 | `rom_chip_v7_rx_rifs_en` | Allow reception of frames separated by the reduced inter-frame space of 802.11n (0x3ff5c0f4 bit 0). | **Likely** |
 | 35 | `rom_rtc_mem_backup` | Copy a range of registers into RTC memory (`DR_REG_RTCMEM0_BASE`), to survive sleep. | **Likely** |
@@ -283,7 +283,7 @@ name for this radio; `qdb` quarter dB.
 | 97 | `rom_rfcal_pwrctrl` | TX power calibration: find the attenuation per level that meets the target. | **Likely** |
 | 98 | `rom_tx_atten_set_interp` | Set TX attenuation for a channel by interpolation. | **Guess** |
 | 99 | `rom_target_power_add_backoff` | `out[k] = in[k] - min(backoff, 24)` for six levels. | **Known** (ROM) |
-| 100 | `rom_get_rf_gain_qdb` | Gain of an RF gain step in 0.25 dB, from a small table. | **Likely** |
+| 100 | `rom_get_rf_gain_qdb` | Gain of an RF gain step in 0.25 dB, from a small table. Steps of the replacement: `spec/standalone.md` 2.3. | **Known** for the steps, **Likely** for the meaning |
 | 101 | `rom_correct_rf_ana_gain` | Adjust analogue TX gain and attenuation after calibration. | **Guess** |
 | 102 | `rom_phy_get_vdd33` | Measure the 3.3 V supply with the SAR ADC. | **Likely** |
 | 103 | `rom_get_sar_dout` | One power detector measurement. | **Likely** |
@@ -308,8 +308,11 @@ values and TX power control.
 
 ## Open points
 
-- Which ROM functions call which entries (needed to know where a
-  replacement changes ROM behaviour). Requires reading the ROM, entry by
-  entry, as each area is specified.
+- Which ROM functions call which entries: answered for all 106 by
+  `analysis/rom_callers.py`; the result for the 47 replaced entries
+  is the last column of the table in `spec/standalone.md` 2.1, and
+  2.4 there draws the consequences (24 replaced entries have a ROM
+  caller; entries 18, 20, 23, 31 and 32 have none, entry 100 only
+  one that nothing calls).
 - What each of the 59 kept ROM functions does. They are specified only
   as far as callers need (inputs, outputs, registers affected).

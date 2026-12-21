@@ -23,9 +23,16 @@ Method: `analysis/consumers.py <build dir>` on a CedarMAC build
 | CedarMAC radio layer | open, `main/esp32_radio.c`, `main/radio_phy.c` | channel changes, AGC bracketing, noise floor, TX power tracking, baseband watchdog |
 | `librtc.a` | binary, same directory as `libphy.a` | RTC/analogue helpers and BT baseband glue; stays as a binary for now |
 
-Espressif's own Wi-Fi MAC (`libpp.a`, `libnet80211.a`) and the
-Bluetooth controller import further symbols. They are out of scope until
-a firmware that uses them is a target.
+Espressif's own Wi-Fi MAC (`libpp.a`, `libnet80211.a`) imports
+further symbols. A firmware with it is a target now: the complete
+list for a Wi-Fi-only image with either MAC, with importer,
+prototype and specification of each name, is `spec/standalone.md` 1
+(22 names for the test application with the stock library, 36
+functions and one variable at most). The names it adds to the ones
+below are `bb_wdt_get_status`, `phy_change_channel_nomac`,
+`phy_enable_low_rate`, `ant_wifitx_cfg`, `ant_wifirx_cfg`,
+`chip_v7_set_chan_misc` and `register_chipv7_phy_init_param`. The
+Bluetooth controller imports more and stays out of scope.
 
 ## 2. Symbols to export
 
@@ -115,16 +122,16 @@ the image examined (found by searching the sources,
 `spec/cal_bt_tx.md` 3.4). The first three are declared in CedarMAC's
 `main/radio_phy.c` and specified in `spec/runtime.md` 9 and 10; the
 last two are declared in `components/cedarmac/csi.c`, which is built
-in the CSI role only, and have **no specification yet**
-(`spec/cal_bt_tx.md` 4, group D).
+in the CSI role only, and are specified in `spec/standalone.md`
+1.4.4 and 1.4.5.
 
 | Symbol | Signature | When called |
 |--------|-----------|-------------|
 | `phy_set_most_tpw` | `void (int8_t power)` | TX power ceiling set |
 | `phy_get_most_tpw` | `int8_t (void)` | TX power ceiling query |
 | `set_rx_sense` | `void (int dbm)` | receiver sensitivity set |
-| `phy_chan_dump_cfg` | `void (int manual, int shift, int legacy, int ht, int stbc)` | CSI capture set-up; unspecified |
-| `phy_chan_filt_set` | `void (int filter, int merge)` | CSI capture set-up; unspecified |
+| `phy_chan_dump_cfg` | `void (int manual, int shift, int legacy, int ht, int stbc)` | CSI capture set-up |
+| `phy_chan_filt_set` | `void (int filter, int merge)` | CSI capture set-up |
 
 **Meaning (not normative).**
 
@@ -260,7 +267,9 @@ ROM returns from `phy_get_romfuncs`.
 A replacement library therefore has three choices per entry: leave the
 ROM function, install its own, or (for entries only it calls) bypass the
 table. Which entries are replaced, by index, with each entry's signature
-and the public ROM symbol behind it: `spec/rom_table.md` (to be written).
+and the public ROM symbol behind it: `spec/rom_table.md`. The install
+itself, entry by entry with the function of ours for each:
+`spec/standalone.md` 2.
 
 **Meaning (not normative).** What each entry does:
 `spec/rom_table.md`, "Meaning of the entries". 106 entries of 4 bytes
