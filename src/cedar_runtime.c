@@ -207,6 +207,21 @@ void cedar_bb_wdt_int_enable(struct cedar_phy *phy, uint8_t enable)
                         enable & 1u);
 }
 
+/*
+ * bb_wdt_get_status: a status word of the baseband, read as it is.
+ * The MAC's interrupt handler fetches it when the watchdog fires,
+ * before it acknowledges; it is most likely a snapshot of the receive
+ * state machine at the moment it hung.  No bit of it is interpreted
+ * here.
+ *
+ * spec/standalone.md 1.4.1.
+ */
+uint32_t cedar_bb_wdt_get_status(struct cedar_phy *phy)
+{
+    (void)phy;
+    return cedar_hal_reg_read(CEDAR_REG_BB_OWNER);
+}
+
 /* Acknowledge a pending watchdog interrupt.  Section 2.2. */
 void cedar_bb_wdt_timeout_clear(struct cedar_phy *phy)
 {
@@ -262,6 +277,42 @@ void cedar_ant_tx_cfg(struct cedar_phy *phy, uint8_t ant0)
     cedar_reg_set_field(CEDAR_REG_ANT_PATTERN(0), CEDAR_ANT0_WIFI_TX_B, a);
     cedar_reg_set_field(CEDAR_REG_ANT_PATTERN(1), CEDAR_ANT1_BT_TX_A, a);
     cedar_reg_set_field(CEDAR_REG_ANT_PATTERN(2), CEDAR_ANT2_BT_TX_B, a);
+}
+
+/*
+ * ant_wifitx_cfg: the Wi-Fi half of the transmit pattern alone, with
+ * a pattern for each of two antennas.  The stock Wi-Fi library's own
+ * antenna API uses this and the next.
+ *
+ * spec/standalone.md 1.4.6.
+ */
+void cedar_ant_wifitx_cfg(struct cedar_phy *phy, uint8_t ant0, uint8_t ant1)
+{
+    (void)phy;
+    cedar_reg_set_field(CEDAR_REG_ANT_PATTERN(0), CEDAR_ANT0_WIFI_TX_A,
+                        ant0 & 0x0fu);
+    cedar_reg_set_field(CEDAR_REG_ANT_PATTERN(0), CEDAR_ANT0_WIFI_TX_B,
+                        ant1 & 0x0fu);
+}
+
+/*
+ * ant_wifirx_cfg: the Wi-Fi half of cedar_ant_rx_cfg().
+ *
+ * spec/standalone.md 1.4.7.
+ */
+void cedar_ant_wifirx_cfg(struct cedar_phy *phy, bool auto_en, uint8_t ant0,
+                          uint8_t ant1)
+{
+    uint32_t a = ant0 & 0x0fu;
+    uint32_t b = ant1 & 0x0fu;
+
+    (void)phy;
+    cedar_reg_set_field(CEDAR_REG_ANT_CTRL, CEDAR_ANT_CTRL_WIFI_AUTO,
+                        auto_en ? 1u : 0u);
+    cedar_reg_set_field(CEDAR_REG_ANT_PATTERN(0), CEDAR_ANT0_WIFI_RX0_A, a);
+    cedar_reg_set_field(CEDAR_REG_ANT_PATTERN(1), CEDAR_ANT1_WIFI_RX0_B, a);
+    cedar_reg_set_field(CEDAR_REG_ANT_PATTERN(1), CEDAR_ANT1_WIFI_RX1_A, b);
+    cedar_reg_set_field(CEDAR_REG_ANT_PATTERN(1), CEDAR_ANT1_WIFI_RX1_B, b);
 }
 
 /*
@@ -467,6 +518,81 @@ void cedar_phy_disable_low_rate(struct cedar_phy *phy)
     cedar_reg_set_field(CEDAR_REG_LR_A, CEDAR_LR_A_BIT11, 0);
     cedar_reg_set_field(CEDAR_REG_LR_B, CEDAR_LR_B_BIT11, 0);
     cedar_tx_slot_select_normal(phy);
+}
+
+/*
+ * Turn the vendor's long-range mode on: the mirror image of the
+ * above.  The slot table then takes its long-range branch, which puts
+ * the two long-range rate codes on the 802.11b gain slot.  The stock
+ * Wi-Fi library calls this when a long-range protocol is enabled.
+ *
+ * spec/standalone.md 1.4.3.
+ */
+void cedar_phy_enable_low_rate(struct cedar_phy *phy)
+{
+    phy->long_range = 1;
+    cedar_reg_set_field(CEDAR_REG_LR_A, CEDAR_LR_A_BIT10, 1);
+    cedar_reg_set_field(CEDAR_REG_LR_A, CEDAR_LR_A_BIT11, 1);
+    cedar_reg_set_field(CEDAR_REG_LR_B, CEDAR_LR_B_BIT11, 1);
+    cedar_tx_slot_select_normal(phy);
+}
+
+/*
+ * Channel estimate capture (CSI), first half: what to capture and how
+ * to scale it.  shift_force_en puts shift_force (4 bits) in place of
+ * the automatic scaling; the other three enable capture from the
+ * legacy long training field, the HT one, and the second HT one of an
+ * STBC frame.  The bit order in the register is not the argument
+ * order; each field is its own update.
+ *
+ * spec/standalone.md 1.4.4.
+ */
+void cedar_phy_chan_dump_cfg(struct cedar_phy *phy, bool shift_force_en,
+                             uint8_t shift_force, bool lltf_en,
+                             bool htltf_en, bool stbc_htltf2_en)
+{
+    (void)phy;
+    cedar_reg_set_field(CEDAR_REG_NRX_CSI_DUMP, CEDAR_NRX_CSI_SHIFT_FORCE,
+                        shift_force_en ? 1u : 0u);
+    cedar_reg_set_field(CEDAR_REG_NRX_CSI_DUMP, CEDAR_NRX_CSI_SHIFT,
+                        shift_force & 0x0fu);
+    cedar_reg_set_field(CEDAR_REG_NRX_CSI_DUMP, CEDAR_NRX_CSI_LLTF,
+                        lltf_en ? 1u : 0u);
+    cedar_reg_set_field(CEDAR_REG_NRX_CSI_DUMP, CEDAR_NRX_CSI_HTLTF,
+                        htltf_en ? 1u : 0u);
+    cedar_reg_set_field(CEDAR_REG_NRX_CSI_DUMP, CEDAR_NRX_CSI_STBC_HTLTF2,
+                        stbc_htltf2_en ? 1u : 0u);
+}
+
+/*
+ * Channel estimate capture, second half: smoothing over adjacent
+ * subcarriers (filt_en) and averaging of the legacy and HT estimates
+ * (merge_en).  The register bits are "off" bits, so enabling clears
+ * them.
+ *
+ * spec/standalone.md 1.4.5.
+ */
+void cedar_phy_chan_filt_set(struct cedar_phy *phy, bool filt_en,
+                             bool merge_en)
+{
+    (void)phy;
+    if (filt_en) {
+        cedar_reg_set_field(CEDAR_REG_NRX_PRIMARY,
+                            CEDAR_NRX_CSI_SMOOTH_OFF_A, 0);
+        cedar_reg_set_field(CEDAR_REG_NRX_PRIMARY,
+                            CEDAR_NRX_CSI_SMOOTH_OFF_B, 0);
+    } else {
+        cedar_reg_set_field(CEDAR_REG_NRX_PRIMARY,
+                            CEDAR_NRX_CSI_SMOOTH_OFF_A, 1);
+        cedar_reg_set_field(CEDAR_REG_NRX_PRIMARY,
+                            CEDAR_NRX_CSI_SMOOTH_OFF_B, 1);
+        cedar_reg_set_field(CEDAR_REG_NRX_CSI_FILT_B,
+                            CEDAR_NRX_CSI_FILT_FIELD, 0);
+        cedar_reg_set_field(CEDAR_REG_NRX_CSI_FILT_A,
+                            CEDAR_NRX_CSI_FILT_FIELD, 0);
+    }
+    cedar_reg_set_field(CEDAR_REG_RXFE_074, CEDAR_RXFE_LTF_MERGE_OFF,
+                        merge_en ? 0u : 1u);
 }
 
 /*

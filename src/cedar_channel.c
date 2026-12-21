@@ -379,3 +379,34 @@ void cedar_set_channel(struct cedar_phy *phy, uint8_t channel_arg,
     cedar_bb_reset();
     cedar_agc_enable();
 }
+
+/*
+ * phy_change_channel_nomac: the channel change as the stock Wi-Fi
+ * library asks for it, by frequency.  The frequency is turned into a
+ * channel number by the rule of the ROM's rom_mhz2ieee for the 2.4 GHz
+ * band, and the rest is cedar_set_channel().  "nomac" most likely
+ * says that stopping and restarting the MAC is the caller's business.
+ * The two flags are not used; they look like leftovers of a variant
+ * that does handle the MAC.  Always returns 0.
+ *
+ * Nothing is checked: a frequency that is not one of the fourteen
+ * channels' gives whatever channel number the rule makes of it.
+ *
+ * spec/standalone.md 1.4.2.
+ */
+int cedar_phy_change_channel_nomac(struct cedar_phy *phy, uint16_t freq_mhz,
+                                   bool home, bool reset, int8_t bw_cfg)
+{
+    int ch;
+
+    (void)home;
+    (void)reset;
+    if (freq_mhz == 2484)
+        ch = 14;
+    else if (freq_mhz < 2484)
+        ch = ((int)freq_mhz - 2407) / 5;
+    else
+        ch = ((int)freq_mhz - 2512) / 20 + 15;
+    cedar_set_channel(phy, (uint8_t)ch, (uint8_t)bw_cfg);
+    return 0;
+}
