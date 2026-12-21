@@ -16,6 +16,11 @@ endif()
 if(RT_FIXED)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE RT_FIXED=1)
 endif()
+if(DELAY_TRACE)
+    # initdump: record the delays of the first start; see initdump.c.
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE DELAY_TRACE=1)
+    target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=ets_delay_us")
+endif()
 if(ROLE STREQUAL "rcsweep")
     # Interpose on cedarphy's hardware layer; see rcsweep.c.
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=cedar_hal_i2c_write_mask"

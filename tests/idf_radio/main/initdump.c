@@ -117,6 +117,47 @@ static void stats(const char *tag)
 #endif
 }
 
+#ifdef DELAY_TRACE
+/*
+ * Timing trace: every ets_delay_us() call made from outside the ROM
+ * during the first start is recorded with the cycle counter, and the
+ * list is printed afterwards. The same list from a build with the
+ * original PHY shows where the two differ in time.
+ */
+#include <stdlib.h>
+#include "esp_cpu.h"
+void __real_ets_delay_us(uint32_t us);
+#define DTR_MAX 9000
+static struct { uint32_t cc, us, ra; } *dtr;
+static volatile unsigned dtr_n;
+static volatile int dtr_on;
+void __wrap_ets_delay_us(uint32_t us)
+{
+    if (dtr_on && dtr_n < DTR_MAX) {
+        dtr[dtr_n].cc = esp_cpu_get_cycle_count();
+        dtr[dtr_n].us = us;
+        dtr[dtr_n].ra = (uint32_t)__builtin_return_address(0);
+        dtr_n++;
+    }
+    __real_ets_delay_us(us);
+}
+static void dtrace_print(void)
+{
+    printf("dtrace: %u calls\n", dtr_n);
+    /* Runs of calls from one place with one argument take one line. */
+    for (unsigned i = 0; i < dtr_n;) {
+        unsigned j = i + 1;
+        while (j < dtr_n && dtr[j].ra == dtr[i].ra && dtr[j].us == dtr[i].us)
+            j++;
+        printf("dtrace: %u t %lu us %lu ra %08lx x%u to %lu\n", i,
+               (unsigned long)((dtr[i].cc - dtr[0].cc) / 160),
+               (unsigned long)dtr[i].us, (unsigned long)dtr[i].ra, j - i,
+               (unsigned long)((dtr[j - 1].cc - dtr[0].cc) / 160));
+        i = j;
+    }
+}
+#endif
+
 void app_main(void)
 {
     esp_err_t err = nvs_flash_init();
@@ -131,9 +172,17 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
 
+#ifdef DELAY_TRACE
+    dtr = malloc(DTR_MAX * sizeof *dtr);
+    dtr_on = dtr != NULL;
+#endif
     int64_t t0 = esp_timer_get_time();
     ESP_ERROR_CHECK(esp_wifi_start());
     int64_t t1 = esp_timer_get_time();
+#ifdef DELAY_TRACE
+    dtr_on = 0;
+    dtrace_print();
+#endif
 #if defined(CEDARPHY_PASSTHROUGH)
     printf("initdump: PHY original, ");
 #else
