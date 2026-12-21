@@ -94,6 +94,8 @@ void app_main(void)
     printf("tx: PHY original (cedarphy linked, nothing taken over), ");
 #elif defined(WITH_CEDARPHY)
     printf("tx: PHY cedarphy hybrid, ");
+#elif defined(CEDARPHY_STANDALONE)
+    printf("tx: PHY cedarphy alone (no original PHY library linked), ");
 #else
     printf("tx: PHY original, ");
 #endif
