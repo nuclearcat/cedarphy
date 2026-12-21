@@ -445,6 +445,24 @@ hook is reached any more.
   capacitor code varies between 6 and 7 by session in every build and
   is not part of this.
 
+**Without the original library** (2026-12-21). Our own table install,
+the six remaining table entries, seven more entry points and a link
+layer that defines the library's names; component
+`idf/cedarphy_standalone` (`spec/standalone.md`). No member of
+`libphy.a` is in the link map.
+
+- Emulator: with our install no routine of the original runs on our
+  side in any compared call; all cases identical.
+- Stock Wi-Fi library: 153 and 153 beacons per pass (original 151,
+  153); with 20 wake/close cycles 152 and 154.
+- CedarMAC on top: 158 and 158.
+- Station in modem sleep for 20 s, DHCP, no disconnect, then two deep
+  sleeps with the short init after each (23 ms; first start 88 ms).
+- The two watchdog functions and everything they reach are in RAM
+  (`analysis/iram_check.py`).
+- Not checked: the RAM-with-cache-off closure of the wake class, the
+  RAM budget, light sleep, and everything that needs an instrument.
+
 M3 is complete as far as these two boards and no instruments can show.
 Not done: proof that light sleep is entered, and anything about
 output power or sensitivity after our init beyond "the registers and

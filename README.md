@@ -29,7 +29,7 @@ is in this repository.
 | Run-time entry points: noise floor, RX sensitivity, TX power limit and tracking, antenna, watchdog, low-rate control | ✅ | Same beacon counts, noise floor and tracking behaviour as the original |
 | Initialisation from stored calibration data, wake and close | ✅ | Registers and state after init match the original on the chip; works under the stock Wi-Fi library and CedarMAC, through modem sleep and deep sleep |
 | Calibration: synthesiser, RC filter, TX DC and IQ, TX capacitor tuning, supply reference, TX power, RX DC and IQ, Bluetooth TX, compare and export | 🟡 | Every calibration is ours; none runs in the original any more. Same decisions as the original in emulation. On a board it calibrates and beacons are received as with the original; stored results are within the original's boot-to-boot scatter, with one open question about the TX IQ values (see ROADMAP) |
-| Build without the original library | ❌ | Next step: so far cedarphy is linked beside it |
+| Build without the original library (Wi-Fi only) | ✅ | `libphy.a` is not in the link. With the stock Wi-Fi library and with CedarMAC: same beacon counts as the original, association, DHCP, modem sleep and deep sleep work. Checked on two boards without instruments, so nothing is known yet about output power, spectrum or sensitivity beyond that |
 | Bluetooth-side entry points | ❌ | |
 | Chips other than the original ESP32 | ❌ | |
 
@@ -62,7 +62,7 @@ git clone https://github.com/nuclearcat/cedarphy.git
 cd cedarphy
 make -C tests check                       # host tests, no hardware
 . ../esp-idf/export.sh
-tests/idf_radio/run.sh tx /dev/ttyUSB0 tx -DWITH_CEDARPHY=ON
+tests/idf_radio/run.sh tx_hybrid /dev/ttyUSB0 tx -DWITH_CEDARPHY=ON
 ```
 
 The last line builds and flashes a transmitter: an open access point
@@ -75,6 +75,20 @@ on top instead of the stock Wi-Fi library.
 
 In your own project, add `idf/cedarphy` to `EXTRA_COMPONENT_DIRS` and
 require the `cedarphy` component.
+
+### Without the original library
+
+```sh
+tests/idf_radio/run.sh tx_alone /dev/ttyUSB0 tx -DCEDARPHY_STANDALONE=ON
+```
+
+This links cedarphy in place of `libphy.a`
+([how](spec/standalone.md)); the boot log then says
+`phy_version cedarphy (no vendor PHY library)`. Wi-Fi only: the build
+refuses Bluetooth and the certification test mode. In your own
+project, add the directory `idf/cedarphy_standalone` itself to
+`EXTRA_COMPONENT_DIRS` and require `cedarphy_standalone`. Use one of
+the two components, not both.
 
 ## How it is made
 
