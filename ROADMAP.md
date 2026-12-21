@@ -402,6 +402,35 @@ Bluetooth TX.
 - One boot of ours stored a backoff of 6 (offset 178 = 122) where all
   others have 128.
 
+**M4, every calibration ours** (2026-12-21). TX DC, TX IQ, RX DC, RX
+IQ and the Bluetooth TX calibrations are implemented; by default no
+hook is reached any more.
+
+- Emulator: every case identical to the original, native and as
+  Xtensa code, with the stock model and with models of the DC
+  comparators, detector, estimator and bus read-back; the calibrating
+  cases run to the end with no code of the original on our side (48
+  plain cases, 17 hybrid cases in nine arrangements, 8 seeds). Of 62
+  one-line mutations of the new code, all 58 that can change a trace
+  were shown.
+- Hardware, saved block, boots interleaved between the two builds
+  (an earlier comparison against captures from another hour was
+  misleading: the TX power outcome and the temperature byte had
+  moved): no byte whose range in 12 boots of ours is disjoint from
+  the range in 16 boots of the original. The RC code was 38 on every
+  boot of both this time.
+- Hardware, beacons: 150 and 153 per pass with every calibration
+  ours, 151 and 153 with the original, same RSSI.
+- **Open: the TX IQ words.** The original alone stores values that
+  scatter from boot to boot (first field -1..-3, second -2..+2). With
+  our init they are steady (-3 or -4, and 0 or 1), and they are just
+  as steady when our init calls the original's own TX IQ routine
+  through the hook. So the difference is not in our TX IQ code but in
+  something before or around it that the comparison of register
+  accesses does not show. The TX capacitor values show the same
+  pattern more weakly. Being looked into; role `initdump` has a delay
+  trace (`-DDELAY_TRACE=ON`) for it.
+
 M3 is complete as far as these two boards and no instruments can show.
 Not done: proof that light sleep is entered, and anything about
 output power or sensitivity after our init beyond "the registers and

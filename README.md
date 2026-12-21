@@ -28,8 +28,8 @@ is in this repository.
 | Channel change, AGC on/off, bandwidth, spur avoidance, TX power tables | ✅ | No difference from the original in an on-chip A/B check of 42 channel changes and 21 TX power ceilings |
 | Run-time entry points: noise floor, RX sensitivity, TX power limit and tracking, antenna, watchdog, low-rate control | ✅ | Same beacon counts, noise floor and tracking behaviour as the original |
 | Initialisation from stored calibration data, wake and close | ✅ | Registers and state after init match the original on the chip; works under the stock Wi-Fi library and CedarMAC, through modem sleep and deep sleep |
-| Calibration: synthesiser, RC filter, TX capacitor tuning, supply reference, TX power, compare and export | 🟡 | Same decisions as the original in emulation; boots and calibrates on a board, results within the original's boot-to-boot scatter except the RC value, which reads up to two counts lower (see ROADMAP) |
-| Calibration: TX DC/IQ, RX DC/IQ, Bluetooth TX | ❌ | Still runs in the original library, called through hooks |
+| Calibration: synthesiser, RC filter, TX DC and IQ, TX capacitor tuning, supply reference, TX power, RX DC and IQ, Bluetooth TX, compare and export | 🟡 | Every calibration is ours; none runs in the original any more. Same decisions as the original in emulation. On a board it calibrates and beacons are received as with the original; stored results are within the original's boot-to-boot scatter, with one open question about the TX IQ values (see ROADMAP) |
+| Build without the original library | ❌ | Next step: so far cedarphy is linked beside it |
 | Bluetooth-side entry points | ❌ | |
 | Chips other than the original ESP32 | ❌ | |
 
