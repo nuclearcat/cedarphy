@@ -41,9 +41,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from cedar import env  # noqa: E402
-from emu.xtensa import Cpu, Memory, Residue, STALE_MODES, load_elf, M32  # noqa: E402
+from emu.xtensa import Cpu, Memory, Residue, STALE_MODES, StaleMemory, load_elf, M32  # noqa: E402
 
 MMIO = ((0x3FF00000, 0x3FF80000), (0x60000000, 0x60040000))
+ROM_DATA = (0x3FFAE000, 0x3FFB0000)  # the ROM's own variables
+STACK = (0x3FFE0000, 0x3FFE8100)     # where the interpreter's stack is (Cpu.call)
 ROM_PHY = (0x40002F00, 0x40006800)   # PHY code in ROM
 FSW, MRD, MWR, FST = 0x3FF4E0C4, 0x3FF4E0C0, 0x3FF4E148, 0x3FF4E168
 USEC = 0x60033C00                    # free-running microsecond counter (MAC block)
@@ -697,6 +699,11 @@ def format_trace(trace):
 
 
 class Machine:
+    # What the firmware's temperature sensor read answers (the one import
+    # whose value comes from hardware). 128 is an arbitrary mid-scale
+    # value; compare.py --temperature sets another for both sides.
+    temperature = 128
+
     def __init__(self, target="esp32", seed=0, rom_rev="0", **model):
         """model: the optional features of Peripherals (forced_bits,
         fold_aliases, i2c_master, i2c_burst, defaults, volatile_i2c and
@@ -765,7 +772,7 @@ class Machine:
         ext("phy_exit_critical", lambda cpu, a: 0)
         ext("phy_printf", lambda cpu, a: 0)
         ext("rtc_get_xtal", lambda cpu, a: 40)
-        ext("temprature_sens_read", lambda cpu, a: 128)
+        ext("temprature_sens_read", lambda cpu, a: self.temperature)
         ext("memcpy", self._memcpy)
 
         # compiler runtime in ROM: soft float and 64-bit division
@@ -933,6 +940,54 @@ class Machine:
             out.append(f"a{k} read at {fn(pc)}: {count} times, last value {value:#x}, left by {who}")
         if clear:
             self.cpu.stale_log.clear()
+        return out
+
+    # -- memory nobody wrote --------------------------------------------
+
+    def track_stale_memory(self, junk=None):
+        """Start recording loads of memory that nothing wrote before
+        (xtensa.py, "Memory nobody wrote"): the stack, the library's
+        variables and the ROM's. junk: a seed; every new stack frame is
+        then filled with bytes derived from it."""
+        ranges = [STACK + ("stack",), ROM_DATA + ("ROM data",)]
+        ranges += [(a, a + n, name) for name, (a, n) in self.sections.items()]
+        self.mem.track = StaleMemory(self.cpu, ranges, junk)
+        return self.mem.track
+
+    def stale_memory_report(self, clear=True, static=True):
+        """The recorded loads as lines. Stack slots one by one; the
+        variables read before anything of this run wrote them as
+        address ranges per reading function (static=False leaves them
+        out: they hold their link-time values unless an earlier call
+        changed them)."""
+        def fn(pc):
+            r = self.function_range(pc)
+            return f"{pc:#x} in {r[0]:#x}..{r[1]:#x}" if r else f"{pc:#x}" if pc is not None else "the host"
+
+        out, never = [], {}
+        for (pc, kind, place), (count, value, writer, addr, size, label) in sorted(
+                self.mem.track.log.items(), key=lambda kv: (kv[0][0] or 0, kv[0][1], kv[0][2])):
+            if label == "stack":
+                left = ("left by " + fn(writer)) if writer is not None else "never written in this run"
+                out.append(f"stack, {size} bytes at sp{place:+#x} loaded at {fn(pc)}: {count} times, "
+                           f"last value {value:#x} at {addr:#x}, {left}")
+            else:
+                r = self.function_range(pc)
+                never.setdefault((label, r), {})[place] = max(size, never.get((label, r), {}).get(place, 0))
+        if static:
+            for (label, r), cells in sorted(never.items(), key=lambda kv: (kv[0][0], kv[0][1] or (0, 0))):
+                runs, last = [], None
+                for a in sorted(cells):
+                    if last is not None and a <= last:
+                        runs[-1][1] = max(runs[-1][1], a + cells[a])
+                    else:
+                        runs.append([a, a + cells[a]])
+                    last = runs[-1][1]
+                who = f"{r[0]:#x}..{r[1]:#x}" if r else "the host"
+                out.append(f"{label}, not written before in this run, loaded from {who}: "
+                           + ", ".join(f"{a:#x}" + (f"..{b - 1:#x}" if b - a > 1 else "") for a, b in runs))
+        if clear:
+            self.mem.track.log.clear()
         return out
 
     # -- where an access came from -------------------------------------

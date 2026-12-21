@@ -178,6 +178,26 @@ Run from the repository root. Each step reads the previous step's output.
      have written with seed-derived values, to show whether a result
      depends on it. `--stale-log` lists the reads that happened, with
      the address range of the routine that left the value;
+   - `--stale-mem-log` is the same question for memory: it lists the
+     loads from a stack slot that the running call has not written
+     (the value is what an earlier, finished call left there; the
+     report names the routine that left it) and the loads from static
+     memory (the library's variables and the ROM's data area) that
+     nothing wrote in this run, as address runs per reading function
+     (those read the initial contents: zero, or the initial value
+     from the ELF). `--stale-mem junk:N` fills every newly opened
+     stack frame with values derived from N before the function runs;
+     `--digest` prints hashes of the trace, the variables, the ROM
+     variables and the calibration structure on standard error, so
+     that two such runs (or `real` and `junk`) can be compared in
+     one line: equal hashes mean nothing observable depends on stack
+     contents nobody wrote. Limits: a frame is aged when a call opens
+     it, so a slot written and then read through a pointer after the
+     owner returned is not seen; memory written by imported functions
+     counts as written;
+   - `compare.py --temperature N` sets what the firmware's
+     temperature sensor read answers on both sides (default 128, the
+     only value of an import that comes from hardware);
    - `--time` appends to every access the estimated time since the
      first call began, in microseconds (the time axis of step 8,
      `--xt`; `--clock` sets its parameters);

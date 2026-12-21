@@ -629,7 +629,7 @@ class Ours:
             "rom77_txtone_linear_pwr": lambda mean: ct.c_int16(rom_entry(77, mean)).value,
             "rom94_get_power_db": lambda offset: ct.c_int16(rom_entry(94, offset)).value,
             # the same answer as the hook of the original's import (machine.py)
-            "temp_sens_read": lambda: 128,
+            "temp_sens_read": lambda: Machine.temperature,
             "rom10_loopback_mode_en": lambda en: rom_entry(10, en) and None,
             "rom69_txdc_cal_init": rom69,
             "rom74_txiq_set_reg": lambda v, gain: ct.c_int8(rom_entry(74, v & 0xFF, gain)).value,
@@ -1789,7 +1789,11 @@ def main():
     ap.add_argument("--ignore", action="append", default=[], metavar="ADDR[-ADDR]",
                     help="leave these variables out of the state comparison (repeatable); for looking "
                     "past a difference that is already known, not for making a case pass")
+    ap.add_argument("--temperature", type=lambda s: int(s, 0), default=Machine.temperature, metavar="N",
+                    help="what the firmware's temperature sensor read answers on both sides "
+                    f"(default {Machine.temperature})")
     args = ap.parse_args()
+    Machine.temperature = args.temperature
     set_stale(args.stale, args.residue)
     set_clock(args.clock)
     global STALE_LOG, XT_FLASH, TIMING, TABLE_OURS, MODEL_ADD

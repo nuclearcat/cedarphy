@@ -36,17 +36,19 @@ register_chipv7_phy, which installs it itself.
 
 import argparse
 import collections
+import hashlib
 import os
 import shlex
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from emu import buffers  # noqa: E402
-from emu.machine import (CLOCK, HOOK_RESIDUE, Machine, MODEL_OPTIONS, format_trace, model_options,  # noqa: E402
-                         set_clock, set_stale)
+from emu.machine import (CLOCK, HOOK_RESIDUE, Machine, MODEL_OPTIONS, ROM_DATA, format_trace,  # noqa: E402
+                         model_options, set_clock, set_stale)
 from emu.xtensa import EmuError, STALE_MODES  # noqa: E402
 
 FLAGS = 0x3FFB0058   # calibration-done flags (spec/state.md)
+ROM_DATA_SPAN = (ROM_DATA[0], ROM_DATA[1] - ROM_DATA[0])
 
 
 def parse_arg(text):
@@ -103,6 +105,16 @@ def main():
     ap.add_argument("--stale-log", action="store_true",
                     help="after each call, list the reads of registers that the reading function neither "
                     "wrote nor was handed, with who wrote them last")
+    ap.add_argument("--stale-mem-log", action="store_true",
+                    help="after each call, list the loads of memory that nothing wrote before: stack slots "
+                    "of a new frame (with who stored there last) and variables not written in this run")
+    ap.add_argument("--stale-mem", default="real", metavar="real|junk[:N]",
+                    help="what a new stack frame holds: real (default) is what earlier frames left there; "
+                    "junk fills it with bytes derived from N (default 1) at every ENTRY. Compare the "
+                    "--digest lines of runs with different N to see whether anything depends on it")
+    ap.add_argument("--digest", action="store_true",
+                    help="after each call print hashes of the trace so far, of the library's variables, of "
+                    "the ROM's variables and of the calibration structure")
     ap.add_argument("--max-steps", type=int, default=50_000_000, help="instruction limit over all calls")
     args = ap.parse_args()
 
@@ -120,6 +132,11 @@ def main():
     m.cpu.max_steps = args.max_steps
     if args.stale_log:
         m.track_stale()
+    mode, _, junk = args.stale_mem.partition(":")
+    if mode not in ("real", "junk"):
+        raise SystemExit("--stale-mem: real or junk[:N]")
+    if args.stale_mem_log or mode == "junk":
+        m.track_stale_memory(int(junk or 1) if mode == "junk" else None)
     if args.random_state:
         m.randomise_state(args.seed)
     if calls[0][0] != "register_chipv7_phy":
@@ -168,6 +185,17 @@ def main():
         if args.stale_log:
             for line in m.stale_report():
                 print(f"# stale: {line}")
+        if args.stale_mem_log:
+            for line in m.stale_memory_report():
+                print(f"# stale memory: {line}")
+        if args.digest:
+            def digest(data):
+                return hashlib.sha256(data).hexdigest()[:16]
+            lo = min(a for a, _ in m.sections.values())
+            hi = max(a + n for a, n in m.sections.values())
+            print(f"# digest: trace {digest(format_trace(m.per.trace).encode())}, variables "
+                  f"{digest(m.mem.raw(lo, hi - lo))}, ROM variables {digest(m.mem.raw(*ROM_DATA_SPAN))}, "
+                  f"calibration structure {digest(buffers.read_cal(m))}", file=sys.stderr)
         if failed:
             break
     if args.origin_summary:

@@ -57,9 +57,30 @@ register) -> [count, last value, who wrote it]. "Handed" follows the
 caller: a callee's a2..a7 count as given only if the caller wrote the
 matching a(n+2).. itself after its last call, so an argument register
 beyond the real arguments shows up when it is read.
+
+Memory nobody wrote
+-------------------
+The memory counterpart is StaleMemory (Memory.track). It keeps one
+state per byte of the ranges it is given: never written since tracking
+began, written, or stale. ENTRY makes the new frame stale: the bytes
+between the new and the old stack pointer keep their values, as on the
+chip, but whatever was written there belongs to an earlier call chain.
+A load that touches a byte that is not "written" is recorded with the
+address of the loading instruction, the stack offset or the address,
+the value and the instruction that stored the byte last. With junk set
+the new frame is also filled with seed-derived bytes at every ENTRY,
+so two runs that differ only in that show whether such a load reaches
+a hardware access or a result.
+
+Limits: a value copied out of a stale slot counts as written where it
+lands (the load is reported, the copy is not followed); the register
+save areas the window exceptions use are not modelled, so nothing is
+ever spilled into a frame; a function that runs in Python reads and
+writes memory under the address of the call to it.
 """
 
 import hashlib
+import random
 import re
 import struct
 
@@ -175,6 +196,7 @@ class Memory:
     def __init__(self):
         self.pages = {}
         self.hooks = []  # (lo, hi, read_fn, write_fn)
+        self.track = None  # a StaleMemory, when loads of memory nobody wrote are recorded
 
     def add_hook(self, lo, hi, read_fn, write_fn):
         self.hooks.append((lo, hi, read_fn, write_fn))
@@ -207,6 +229,9 @@ class Memory:
         v = 0
         for i in range(size):
             v |= self._rb(addr + i) << (8 * i)
+        t = self.track
+        if t is not None and t.lo <= addr < t.hi:
+            t.read(addr, size, v)
         return v
 
     def write(self, addr, size, v):
@@ -217,9 +242,105 @@ class Memory:
             return
         for i in range(size):
             self._wb(addr + i, v >> (8 * i))
+        t = self.track
+        if t is not None and t.lo <= addr < t.hi:
+            t.write(addr, size)
 
     def raw(self, addr, size):
         return bytes(self._rb(addr + i) for i in range(size))
+
+
+class StaleMemory:
+    """Loads of memory that nothing wrote before (module docstring,
+    "Memory nobody wrote").
+
+    ranges: (first, end, label) of the memory to watch; the label
+        "stack" marks the range in which ENTRY makes frames stale.
+    log: (address of the load, kind, place) -> [count, last value,
+        address of the instruction that stored there last or None,
+        last address]. kind is "stale" (stack, written before the frame
+        began), "never" (not written since tracking began); place is
+        the offset from the stack pointer for the stack and the address
+        otherwise.
+    on_read: when set, fn(addr, size, value, writer) for every load in
+        a watched range outside the stack, whatever its state; writer
+        is what tag() returned when the byte was stored, or None.
+    tag: what to remember with a store; the default is the address of
+        the storing instruction."""
+
+    NEVER, LIVE, STALE = 0, 1, 2
+    _AGE = bytes([0, 2, 2]) + bytes(range(3, 256))
+    _LIVE = {n: bytes([1]) * n for n in (1, 2, 4)}
+
+    def __init__(self, cpu, ranges, junk=None):
+        self.cpu = cpu
+        self.ranges = sorted(ranges)
+        self.lo, self.hi = self.ranges[0][0], max(r[1] for r in self.ranges)
+        self.stack = next(((lo, hi) for lo, hi, label in self.ranges if label == "stack"), (0, 0))
+        self.shadow = {}
+        self.writer = {}
+        self.log = {}
+        self.on_read = None
+        self.tag = lambda: cpu.pc
+        self.junk = random.Random(f"stale memory {junk}") if junk is not None else None
+
+    def label(self, addr):
+        for lo, hi, label in self.ranges:
+            if lo <= addr < hi:
+                return label
+        return None
+
+    def _page(self, addr):
+        p = self.shadow.get(addr >> 12)
+        if p is None:
+            p = self.shadow[addr >> 12] = bytearray(4096)
+        return p
+
+    def write(self, addr, size):
+        p, off = self._page(addr), addr & 0xFFF
+        if off + size <= 4096:
+            p[off:off + size] = self._LIVE.get(size) or bytes([1]) * size
+        else:
+            for i in range(size):
+                self._page(addr + i)[(addr + i) & 0xFFF] = 1
+        tag = self.tag()
+        for i in range(size):
+            self.writer[addr + i] = tag
+
+    def read(self, addr, size, value):
+        p, off = self.shadow.get(addr >> 12), addr & 0xFFF
+        live = p is not None and off + size <= 4096 and p[off:off + size] == self._LIVE.get(size)
+        in_stack = self.stack[0] <= addr < self.stack[1]
+        if self.on_read is not None and not in_stack and self.label(addr):
+            self.on_read(addr, size, value, self.writer.get(addr))
+        if live:
+            return
+        label = self.label(addr)
+        if label is None:
+            return
+        states = [self._page(addr + i)[(addr + i) & 0xFFF] for i in range(size)]
+        if all(s == self.LIVE for s in states):
+            return
+        kind = "stale" if self.STALE in states else "never"
+        bad = next(i for i, s in enumerate(states) if s != self.LIVE)
+        place = (addr - self.cpu.r[1]) if in_stack else addr
+        e = self.log.setdefault((self.cpu.pc, kind, place), [0, 0, None, 0, size, label])
+        e[0] += 1
+        e[1], e[2], e[3] = value, self.writer.get(addr + bad), addr
+
+    def enter(self, new_sp, old_sp):
+        """ENTRY: the frame new_sp..old_sp begins."""
+        lo, hi = max(new_sp, self.stack[0]), min(old_sp, self.stack[1])
+        if lo >= hi:
+            return
+        if self.junk is not None:
+            self.cpu.mem.load(lo, self.junk.randbytes(hi - lo))
+        a = lo
+        while a < hi:
+            b = min(hi, (a | 0xFFF) + 1)
+            p = self._page(a)
+            p[a & 0xFFF:(b - 1 & 0xFFF) + 1] = p[a & 0xFFF:(b - 1 & 0xFFF) + 1].translate(self._AGE)
+            a = b
 
 
 def load_elf(mem, path):
@@ -268,6 +389,7 @@ class Cpu:
         self._open = []       # spans in progress: (label, depth of host calls, frames, snapshot)
         self.max_steps = 5_000_000
         self.cover = None     # set of executed addresses, when not None
+        self.edges = None     # set of (address, next address) of taken paths, when not None (branch coverage)
         self.on_call = None   # fn(target address, depth), for call tracing
         self.pc = None        # address of the instruction being executed
 
@@ -679,7 +801,10 @@ class Cpu:
                     nxt = target
             elif op == "entry":
                 # callee stack pointer derives from the caller's a1
-                r[o[0][1]] = (self.pending_sp - o[1]) & M32 if self.frames else (r[1] - o[1]) & M32
+                old_sp = self.pending_sp if self.frames else r[1]
+                r[o[0][1]] = (old_sp - o[1]) & M32
+                if mem.track is not None:
+                    mem.track.enter((old_sp - o[1]) & M32, old_sp)
             elif op in ("retw", "retw.n"):
                 ret = r[0]
                 if not self.frames:
@@ -720,6 +845,8 @@ class Cpu:
             if nxt == self.lend and self.lcount and nxt == pc + length:
                 self.lcount -= 1
                 nxt = self.lbeg
+            if self.edges is not None:
+                self.edges.add((pc, nxt))
             pc = nxt
 
     def backtrace(self):
