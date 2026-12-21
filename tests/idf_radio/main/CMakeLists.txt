@@ -18,7 +18,11 @@ if(RT_FIXED)
 endif()
 if(DELAY_TRACE)
     # initdump: record the delays of the first start; see initdump.c.
+    # DELAY_TRACE_FWD: the wrapper only forwards (no buffer, no record).
     target_compile_definitions(${COMPONENT_LIB} PRIVATE DELAY_TRACE=1)
+    if(DELAY_TRACE_FWD)
+        target_compile_definitions(${COMPONENT_LIB} PRIVATE DELAY_TRACE_FWD=1)
+    endif()
     target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=ets_delay_us")
 endif()
 if(ROLE STREQUAL "rcsweep")

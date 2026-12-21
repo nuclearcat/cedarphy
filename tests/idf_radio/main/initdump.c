@@ -173,8 +173,10 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
 
 #ifdef DELAY_TRACE
+#ifndef DELAY_TRACE_FWD
     dtr = malloc(DTR_MAX * sizeof *dtr);
     dtr_on = dtr != NULL;
+#endif
 #endif
     int64_t t0 = esp_timer_get_time();
     ESP_ERROR_CHECK(esp_wifi_start());
