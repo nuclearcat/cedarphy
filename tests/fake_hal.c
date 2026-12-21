@@ -477,8 +477,8 @@ static void raw_field(uint32_t addr, unsigned msb, unsigned lsb, uint32_t v)
 #define REG_TONE2 0x600060bcu
 #define REG_TSTEP 0x600050a8u
 
-void cedar_hal_rom17_start_tx_tone_step(bool en1, int16_t step1,
-                                        uint8_t att1, bool en2,
+void cedar_hal_rom17_start_tx_tone_step(uint8_t en1, int16_t step1,
+                                        uint8_t att1, uint8_t en2,
                                         int16_t step2, uint8_t att2)
 {
     uint32_t n1 = (uint8_t)(0u - att1), n2 = (uint8_t)(0u - att2);
@@ -794,10 +794,13 @@ void cedar_hal_rom63_set_rf_freq_offset(uint8_t xtal_sel, uint16_t freq_mhz,
     cedar_rom59_wait_rfpll_cal_end();
 }
 
+/* A test of the code that owns the real install brings its own. */
+#ifndef FAKE_NO_TABLE_INSTALL
 void cedar_hal_rom_table_install(void)
 {
     record(OP_ROM, FAKE_ROM_TABLE_INSTALL, 0, 0, 0, 0, 0);
 }
+#endif
 
 /* ------------------------------------------------------------------ */
 /* Hooks for the unspecified calibrations.  Each is recorded with the  */

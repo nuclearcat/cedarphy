@@ -107,7 +107,11 @@ typedef void (*rom42_fn)(uint8_t, uint8_t, uint8_t, uint8_t, uint8_t,
                          uint8_t);
 typedef void (*rom_void_fn)(void);            /* 30, 49, 51, 53 */
 typedef uint16_t (*rom47_fn)(uint8_t, uint8_t);
-typedef void (*rom17_fn)(bool, int16_t, uint8_t, bool, int16_t, uint8_t);
+/* The ROM declares the two enables of entry 17 as flags but puts their
+ * low eight bits into the register unmasked; they are handed on as
+ * bytes so that a caller of entry 18 gets what the ROM would do. */
+typedef void (*rom17_fn)(uint8_t, int16_t, uint8_t, uint8_t, int16_t,
+                         uint8_t);
 typedef void (*rom19_fn)(int);
 typedef void (*rom52_fn)(uint16_t);
 typedef void (*rom55_fn)(uint16_t *);
@@ -276,8 +280,8 @@ uint16_t cedar_hal_rom89_get_rfcal_rxiq_data(int16_t tone, uint8_t atten,
 
 /* The test tone and the detector readings the ROM serves.  77 and 94
  * make their conversions through entry 76 of the table. */
-void cedar_hal_rom17_start_tx_tone_step(bool en1, int16_t step1,
-                                        uint8_t att1, bool en2,
+void cedar_hal_rom17_start_tx_tone_step(uint8_t en1, int16_t step1,
+                                        uint8_t att1, uint8_t en2,
                                         int16_t step2, uint8_t att2)
 {
     ROM_ENTRY(rom17_fn, ROM_START_TX_TONE_STEP)(en1, step1, att1, en2,

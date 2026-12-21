@@ -143,7 +143,9 @@ void cedar_hal_rom58_write_rfpll_sdm(uint8_t *divider);
  * as the ROM serves them.
  *
  * Entry 17 (rom_start_tx_tone_step): set up both tone generators; for
- * each an enable, a frequency step and an attenuation in 0.25 dB.
+ * each an enable, a frequency step and an attenuation in 0.25 dB.  An
+ * enable is 0 or 1 in every use of ours; the ROM puts its low eight
+ * bits into the register as they are, which is why it is a byte here.
  * Entry 19 (rom_stop_tx_tone): switch one tone off; 1 is the first.
  * Entry 52 (rom_pbus_xpd_rx_on): force the receive chain words on,
  * with the given baseband setting, and clear the transmit words.
@@ -181,8 +183,8 @@ int32_t cedar_hal_rom80_abs_temp(int32_t value);
 uint16_t cedar_hal_rom89_get_rfcal_rxiq_data(int16_t tone, uint8_t atten,
                                              bool print);
 
-void cedar_hal_rom17_start_tx_tone_step(bool en1, int16_t step1,
-                                        uint8_t att1, bool en2,
+void cedar_hal_rom17_start_tx_tone_step(uint8_t en1, int16_t step1,
+                                        uint8_t att1, uint8_t en2,
                                         int16_t step2, uint8_t att2);
 void cedar_hal_rom19_stop_tx_tone(int which);
 void cedar_hal_rom52_pbus_xpd_rx_on(uint16_t bb);
