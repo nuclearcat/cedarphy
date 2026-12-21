@@ -40,9 +40,9 @@ RXIQHOOK := -DCEDAR_USE_HOOK_RX_IQ
 RXIQTESTS := test_cal_rx
 HTESTS  := test_init test_init_bb
 
-.PHONY: check strict test target-syntax clean
+.PHONY: check strict test test-link place target-syntax clean
 
-check: strict test target-syntax
+check: strict test test-link place target-syntax
 
 # Every portable file on its own, with no test headers in reach.
 strict:
@@ -94,6 +94,26 @@ test:
 		-I../target/esp32 $(SRC) $(WRAP) fake_hal.c test_wrap.c \
 		-o $(O)/test_wrap.hooked
 	@$(O)/test_wrap.hooked
+
+# The link layer of the build without the reference library, as it
+# is, against the fake HAL and a stand-in for the ROM's table.
+LINK    := ../target/esp32/cedar_link_esp32.c
+
+test-link:
+	@mkdir -p $(O)
+	@$(CC) $(STRICT) $(SAN) -DFAKE_NO_TABLE_INSTALL -I../src $(SRC) $(LINK) \
+		fake_hal.c test_link.c -o $(O)/test_link
+	@$(O)/test_link
+
+# The placement words switched on: every portable file must still
+# compile, each marked function in a section of its own.
+place:
+	@mkdir -p $(O)
+	@for f in $(SRC) $(LINK) ../target/esp32/cedar_hal_esp32.c; do \
+		$(CC) $(STRICT) -DCEDAR_PLACE_SECTIONS -DCEDAR_STANDALONE \
+			-I../src -c $$f -o $(O)/place.o || exit 1; \
+	done
+	@echo "placement build: ok"
 
 # The ESP32 target layer cannot be built here; check that it at least
 # parses cleanly with the host compiler.
