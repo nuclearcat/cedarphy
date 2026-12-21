@@ -1,0 +1,29 @@
+menu "cedarphy"
+
+    config CEDARPHY_VERSION_STRING
+        string "PHY version string"
+        default "cedarphy (no vendor PHY library)"
+        help
+            What get_phy_version_str() returns. ESP-IDF only logs it at
+            boot, as "phy_init: phy_version <string>"; nothing in the
+            firmware depends on its content.
+
+            The default says plainly that this is not the vendor's PHY
+            library. Change it only if a tool of yours parses that log
+            line and expects the vendor's form, which is four fields
+            separated by commas with no spaces around them:
+
+                <version number>,<7 hex digits>,<Mmm dd yyyy>,<hh:mm:ss>
+
+            For the library of ESP-IDF v6.1.1 that cedarphy was written
+            against, the line reads
+
+                4863,a3a4459,Oct 28 2025,14:30:06
+
+            The first field is the same number phy_get_rf_cal_version()
+            returns, which is what stored calibration data is checked
+            against; that function is not affected by this option. A
+            string like "4863,cedarph,Dec 21 2026,00:00:00" keeps the
+            form and still shows where the code comes from.
+
+endmenu

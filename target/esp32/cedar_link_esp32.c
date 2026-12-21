@@ -170,10 +170,26 @@ uint32_t phy_get_rf_cal_version(void)
     return cedar_phy_get_rf_cal_version(phy_state());
 }
 
-/* The firmware only logs the string.  It says whose PHY this is. */
+/* The firmware only logs the string ("phy_version ..." at boot).  By
+ * default it says whose PHY this is.  CEDAR_PHY_VERSION_STRING, or
+ * the component's option CONFIG_CEDARPHY_VERSION_STRING, replaces it,
+ * for tools that parse the reference's form of the line:
+ * "<number>,<7 hex digits>,<Mmm dd yyyy>,<hh:mm:ss>". */
+#if !defined(CEDAR_PHY_VERSION_STRING) && defined(__has_include)
+#if __has_include("sdkconfig.h")
+#include "sdkconfig.h"
+#ifdef CONFIG_CEDARPHY_VERSION_STRING
+#define CEDAR_PHY_VERSION_STRING CONFIG_CEDARPHY_VERSION_STRING
+#endif
+#endif
+#endif
+#ifndef CEDAR_PHY_VERSION_STRING
+#define CEDAR_PHY_VERSION_STRING "cedarphy (no vendor PHY library)"
+#endif
+
 char *get_phy_version_str(void)
 {
-    static char version[] = "cedarphy (no vendor PHY library)";
+    static char version[] = CEDAR_PHY_VERSION_STRING;
 
     return version;
 }
