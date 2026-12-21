@@ -155,12 +155,14 @@
  * the channel command, so the caller must put the channel command back
  * afterwards.
  */
+CEDAR_RAM_ALWAYS
 void cedar_freq_mem_select(uint8_t addr)
 {
     cedar_reg_set_field(CEDAR_REG_SEQ_CTRL, CEDAR_SEQ_ADDR, addr);
 }
 
 /* Read one memory word: select, then fetch the read data. */
+CEDAR_RAM_ALWAYS
 uint32_t cedar_freq_mem_read(uint8_t addr)
 {
     cedar_freq_mem_select(addr);
@@ -175,6 +177,7 @@ uint32_t cedar_freq_mem_read(uint8_t addr)
  * A "modify" in the comments below is cedar_freq_mem_read() followed by
  * this: one select, one read, one store.
  */
+CEDAR_RAM_ALWAYS
 void cedar_freq_mem_store(uint32_t value)
 {
     cedar_hal_reg_write(CEDAR_REG_FREQ_MEM_WDATA, value);
@@ -183,6 +186,7 @@ void cedar_freq_mem_store(uint32_t value)
 }
 
 /* Memory address of word 0..2 of the record for a channel code. */
+CEDAR_RAM_ALWAYS
 static uint8_t record_word_addr(uint8_t code, unsigned word)
 {
     return (uint8_t)(WORDS_PER_CODE * code + word);
@@ -320,6 +324,7 @@ void cedar_synth_load_channel(struct cedar_phy *phy, uint8_t code)
  * when the comparator is off or content; *cap_out (optional) receives
  * the new capacitor code when a step was taken.
  */
+CEDAR_RAM_ALWAYS
 int cedar_synth_cap_correct(uint8_t code, bool wifi_channel,
                             uint8_t *cap_out)
 {
@@ -461,6 +466,7 @@ void cedar_synth_freq_correct(struct cedar_phy *phy, int16_t freq_offset,
  * no timeout: a stuck sequencer would hang here, as it would in the
  * reference.
  */
+CEDAR_RAM_ALWAYS
 void cedar_hw_freq_switch_off(void)
 {
     /* Read the status; only if still busy read the control word. */
@@ -481,6 +487,7 @@ void cedar_hw_freq_switch_off(void)
  * stay off.  The last write restores a receiver level to -100; why it
  * needs restoring here is not known.
  */
+CEDAR_RAM_ALWAYS
 void cedar_hw_freq_switch_on(struct cedar_phy *phy)
 {
     if (!phy->keep_hw_switch_off)
@@ -499,6 +506,7 @@ void cedar_hw_freq_switch_on(struct cedar_phy *phy)
  * dropped (hardware that clears the request itself).  Two reads per
  * pass, exactly as the reference does; no timeout.
  */
+CEDAR_RAM_ALWAYS
 void cedar_synth_wait_sequence_done(void)
 {
     for (;;) {

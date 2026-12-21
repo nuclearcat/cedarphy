@@ -42,6 +42,7 @@
  *
  * spec/channel_change.md section 2, disable_wifi_agc.
  */
+CEDAR_RAM_ALWAYS
 void cedar_agc_disable(void)
 {
     cedar_reg_set_field(CEDAR_REG_AGC_DETECT, CEDAR_AGC_DETECT_THRESHOLD,
@@ -58,6 +59,7 @@ void cedar_agc_disable(void)
  *
  * spec/channel_change.md section 2, enable_wifi_agc.
  */
+CEDAR_RAM_ALWAYS
 void cedar_agc_enable(void)
 {
     cedar_reg_set_field(CEDAR_REG_AGC_HOLD, CEDAR_AGC_HOLD_BIT, 0);
@@ -82,11 +84,13 @@ void cedar_agc_enable(void)
 
 /* ROM-table entries 0 and 2 (rom_phy_disable_agc, rom_disable_agc),
  * void (void). */
+CEDAR_RAM_ALWAYS
 void cedar_rom0_phy_disable_agc(void)
 {
     cedar_reg_set_field(CEDAR_REG_AGC_MODE, CEDAR_AGC_MODE_RX_HOLD, 1);
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_rom2_disable_agc(void)
 {
     cedar_rom0_phy_disable_agc();
@@ -94,11 +98,13 @@ void cedar_rom2_disable_agc(void)
 
 /* ROM-table entries 1 and 3 (rom_phy_enable_agc, rom_enable_agc),
  * void (void). */
+CEDAR_RAM_ALWAYS
 void cedar_rom1_phy_enable_agc(void)
 {
     cedar_reg_set_field(CEDAR_REG_AGC_MODE, CEDAR_AGC_MODE_RX_HOLD, 0);
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_rom3_enable_agc(void)
 {
     cedar_rom1_phy_enable_agc();

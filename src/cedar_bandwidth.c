@@ -110,6 +110,7 @@
 #define BT_IFS_FETX_ACTIVE   980u
 
 /* I2C values are 8 bits wide; arithmetic on the codes wraps. */
+CEDAR_RAM_WAKE
 static void filt_write(uint8_t reg, unsigned value)
 {
     cedar_hal_i2c_write(CEDAR_I2C_BBFILT, CEDAR_I2C_BBFILT_HOST, reg,
@@ -125,6 +126,7 @@ static void filt_write(uint8_t reg, unsigned value)
  * spec/bandwidth.md section 2.  ROM-table entry 28
  * (rom_bb_bss_cbw40_dig), void (int).
  */
+CEDAR_RAM_WAKE
 void cedar_rom28_bss_cbw40_dig(int on)
 {
     cedar_reg_set_field(CEDAR_REG_WIFI_BB_CFG, CEDAR_BB_CFG_CLOCK_MODE,
@@ -140,6 +142,7 @@ void cedar_rom28_bss_cbw40_dig(int on)
  * spec/bandwidth.md section 5.  ROM-table entry 29 (rom_cbw2040_cfg),
  * void (bool).
  */
+CEDAR_RAM_WAKE
 void cedar_rom29_cbw2040_cfg(bool on)
 {
     cedar_reg_set_field(CEDAR_REG_MAC_BW, CEDAR_MAC_BW_TX_HT20_CENTRED,
@@ -157,6 +160,7 @@ void cedar_rom29_cbw2040_cfg(bool on)
  *
  * spec/bandwidth.md section 3.
  */
+CEDAR_RAM_WAKE
 void cedar_bw_analog_filter(struct cedar_phy *phy, bool ht40)
 {
     /* F[0], F[1]: transmit and receive code for 20 MHz;
@@ -193,6 +197,7 @@ void cedar_bw_analog_filter(struct cedar_phy *phy, bool ht40)
  *
  * spec/bandwidth.md section 4.
  */
+CEDAR_RAM_WAKE
 void cedar_bw_tx_delay(bool ht40)
 {
     uint32_t fetx;
@@ -220,6 +225,7 @@ void cedar_bw_tx_delay(bool ht40)
  *
  * spec/bandwidth.md section 1.
  */
+CEDAR_RAM_WAKE
 void cedar_bw_apply(struct cedar_phy *phy, int8_t cfg)
 {
     if (cfg == BW_CFG_20) {

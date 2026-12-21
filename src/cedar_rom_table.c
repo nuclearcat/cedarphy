@@ -166,7 +166,7 @@ int16_t cedar_rom32_check_noise_floor(void)
  * Entry 100 (rom_get_rf_gain_qdb): by its name the size of one step of
  * the PA's analogue gain in 0.25 dB, by gain index: 3.5 dB for the
  * first step down to 1.25 dB, which also stands for index 0 and
- * anything above 6.  Its one caller is a ROM routine nothing calls.
+ * anything above 6.  Only ROM routines call it.
  */
 CEDAR_RAM_ALWAYS
 uint8_t cedar_rom100_get_rf_gain_qdb(uint8_t index)

@@ -69,6 +69,7 @@
  * spec/tx_power.md section 8, "One gain memory entry".  ROM-table
  * entry 13 (rom_write_gain_mem), void (uint32_t, uint32_t, uint8_t).
  */
+CEDAR_RAM_ALWAYS
 void cedar_rom13_write_gain_mem(uint32_t word_a, uint32_t word_b,
                                 uint8_t addr)
 {
@@ -89,6 +90,7 @@ void cedar_rom13_write_gain_mem(uint32_t word_a, uint32_t word_b,
  * spec/tx_power.md section 8 step 2.  ROM-table entry 67
  * (rom_txbbgain_to_index), uint8_t (uint16_t).
  */
+CEDAR_RAM_ALWAYS
 uint8_t cedar_rom67_txbbgain_to_index(uint16_t bb_gain)
 {
     switch (bb_gain) {
@@ -120,6 +122,7 @@ uint8_t cedar_rom67_txbbgain_to_index(uint16_t bb_gain)
  *
  * spec/tx_power.md section 8.
  */
+CEDAR_RAM_ALWAYS
 void cedar_tx_gain_mem_write(struct cedar_phy *phy, uint16_t pa_code,
                              uint16_t bb_gain)
 {

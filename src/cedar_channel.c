@@ -137,6 +137,7 @@ void cedar_phy_reset(struct cedar_phy *phy)
  * ROM-table entry 90 (rom_set_chan_cal_interp),
  * int8_t (int8_t *, uint8_t).
  */
+CEDAR_RAM_ALWAYS
 int8_t cedar_rom90_chan_interp(int8_t *anchors, uint8_t channel)
 {
     const int8_t *d = anchors;
@@ -170,6 +171,7 @@ int8_t cedar_rom90_chan_interp(int8_t *anchors, uint8_t channel)
  *
  * ROM-table entry 91 (rom_set_txcap_reg), void (uint8_t *, uint8_t).
  */
+CEDAR_RAM_ALWAYS
 void cedar_rom91_set_txcap_reg(uint8_t *values, uint8_t channel)
 {
     unsigned g = channel / TXCAP_CHANNELS_PER_GROUP;
@@ -207,6 +209,7 @@ void cedar_rom91_set_txcap_reg(uint8_t *values, uint8_t channel)
  * ROM-table entry 33 (rom_set_noise_floor), void (int16_t), plus the
  * state.
  */
+CEDAR_RAM_ALWAYS
 void cedar_rom33_set_noise_floor(struct cedar_phy *phy, int16_t noise)
 {
     if (noise < NOISE_FLOOR_MIN)
@@ -233,6 +236,7 @@ void cedar_rom33_set_noise_floor(struct cedar_phy *phy, int16_t noise)
 /* The board gives one receive correction per third of the band:
  * group 0 for channels 1..3, 1 for 4..8, 2 for 9..14.  Channels
  * outside 1..14 are outside spec/state.md "Value ranges". */
+CEDAR_RAM_WAKE
 static unsigned rx_channel_group(int channel)
 {
     if (channel <= 3)
@@ -255,6 +259,7 @@ static unsigned rx_channel_group(int channel)
  *
  * spec/channel_change.md section 7.2.
  */
+CEDAR_RAM_WAKE
 void cedar_rx_gain_compensate(struct cedar_phy *phy, int8_t offset)
 {
     unsigned g = rx_channel_group(phy->cal.channel);

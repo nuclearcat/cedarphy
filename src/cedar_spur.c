@@ -93,6 +93,7 @@ int cedar_spur_harmonic_offset(uint16_t freq_mhz, int half_bw_mhz,
 }
 
 /* Switch notch k (1..3) off. */
+CEDAR_RAM_WAKE
 static void notch_off(unsigned k)
 {
     cedar_reg_set_field(CEDAR_REG_NOTCH(k), CEDAR_NOTCH_ENABLE, 0);
@@ -101,6 +102,7 @@ static void notch_off(unsigned k)
 /* Does the board want a notch from this source on this channel?  The
  * designer lists the channels where the spur was seen to hurt, so that
  * a subcarrier is not sacrificed where it is harmless. */
+CEDAR_RAM_WAKE
 static bool notch_allowed(const struct cedar_spur_source *src, int channel)
 {
     if (!(src->en & (1u << SPUR_MASTER_ENABLE_BIT)))
@@ -114,6 +116,7 @@ static bool notch_allowed(const struct cedar_spur_source *src, int channel)
 
 /* Aim notch k (1..3) at the source's in-band harmonic, or switch it
  * off when there is none or the board does not want one here. */
+CEDAR_RAM_WAKE
 static void configure_notch(const struct cedar_spur_source *src, unsigned k,
                             int channel, uint16_t freq_mhz, int half_bw)
 {
@@ -140,6 +143,7 @@ static void configure_notch(const struct cedar_spur_source *src, unsigned k,
  * error of x * 80 / f; the receiver most likely uses the ratio to
  * correct sample timing from its carrier offset estimate.
  */
+CEDAR_RAM_WAKE
 static void write_clock_ratio(uint16_t freq_mhz)
 {
     uint32_t frac_bits = cedar_reg_get_field(CEDAR_REG_NRX_CLOCK_RATIO,
@@ -171,6 +175,7 @@ static void write_clock_ratio(uint16_t freq_mhz)
  *
  * ROM-table entry 25, int (int8_t, uint16_t, int8_t), plus the state.
  */
+CEDAR_RAM_WAKE
 int cedar_rom25_spur_coef_cfg(struct cedar_phy *phy, int8_t channel,
                               uint16_t freq_mhz, int8_t bw_cfg)
 {

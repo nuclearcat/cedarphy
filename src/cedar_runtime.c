@@ -200,6 +200,7 @@ void cedar_noise_check_loop(struct cedar_phy *phy, int enable, int update)
  *
  * Section 2.1.
  */
+CEDAR_RAM_ALWAYS
 void cedar_bb_wdt_int_enable(struct cedar_phy *phy, uint8_t enable)
 {
     (void)phy;
@@ -216,6 +217,7 @@ void cedar_bb_wdt_int_enable(struct cedar_phy *phy, uint8_t enable)
  *
  * spec/standalone.md 1.4.1.
  */
+CEDAR_RAM_ALWAYS
 uint32_t cedar_bb_wdt_get_status(struct cedar_phy *phy)
 {
     (void)phy;
@@ -223,6 +225,7 @@ uint32_t cedar_bb_wdt_get_status(struct cedar_phy *phy)
 }
 
 /* Acknowledge a pending watchdog interrupt.  Section 2.2. */
+CEDAR_RAM_ALWAYS
 void cedar_bb_wdt_timeout_clear(struct cedar_phy *phy)
 {
     (void)phy;
@@ -237,6 +240,7 @@ void cedar_bb_wdt_timeout_clear(struct cedar_phy *phy)
  *
  * Section 2.3.
  */
+CEDAR_RAM_ALWAYS
 static void bb_wdt_reset_enable(uint8_t on)
 {
     cedar_reg_set_field(CEDAR_REG_BB_WDT_RESET, CEDAR_BB_WDT_RESET_EN_A,
@@ -360,6 +364,7 @@ void cedar_ant_rx_cfg(struct cedar_phy *phy, bool auto_en, uint8_t ant0,
  * The unsigned subtraction keeps the comparison right when the
  * counter wraps.
  */
+CEDAR_RAM_ALWAYS
 static bool wait_bt_release(void)
 {
     uint32_t start = cedar_hal_reg_read_raw(CEDAR_REG_MAC_USEC_TIMER);
@@ -381,6 +386,7 @@ static bool wait_bt_release(void)
  * raising the start bit and polling, and the mode is left at "Wi-Fi"
  * until the release.
  */
+CEDAR_RAM_ALWAYS
 static void run_wifi_sequence(void)
 {
     cedar_reg_set_field(CEDAR_REG_SEQ_CTRL, CEDAR_SEQ_START, 0);
@@ -406,6 +412,7 @@ static void run_wifi_sequence(void)
  *
  * Section 4.1.
  */
+CEDAR_RAM_ALWAYS
 void cedar_phy_force_wifi_chan(struct cedar_phy *phy)
 {
     uint32_t key = cedar_hal_enter_critical();
@@ -430,6 +437,7 @@ void cedar_phy_force_wifi_chan(struct cedar_phy *phy)
  * "switching off": the control word is read only while the status
  * says busy.  No timeout.
  */
+CEDAR_RAM_ALWAYS
 static void wait_hw_switch_idle(void)
 {
     for (;;) {
@@ -451,6 +459,7 @@ static void wait_hw_switch_idle(void)
  *
  * Section 4.2.
  */
+CEDAR_RAM_ALWAYS
 void cedar_phy_unforce_wifi_chan(struct cedar_phy *phy)
 {
     uint32_t key = cedar_hal_enter_critical();
@@ -485,6 +494,7 @@ void cedar_phy_unforce_wifi_chan(struct cedar_phy *phy)
  *
  * Section 5.
  */
+CEDAR_RAM_ALWAYS
 uint16_t cedar_phy_get_fetx_delay(struct cedar_phy *phy)
 {
     (void)phy;
@@ -603,6 +613,7 @@ void cedar_phy_chan_filt_set(struct cedar_phy *phy, bool filt_en,
  *
  * Section 7.1.
  */
+CEDAR_RAM_ALWAYS
 void cedar_phy_wifi_enable_set(struct cedar_phy *phy, uint8_t enable)
 {
     (void)phy;

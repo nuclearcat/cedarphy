@@ -123,6 +123,7 @@ struct limits {
 /* Target power of a level.  Levels above 5 are outside spec/state.md
  * "Value ranges"; reading level 5 for them is only for memory
  * safety. */
+CEDAR_RAM_ALWAYS
 static uint8_t level_power(const uint8_t t[CEDAR_NUM_LEVELS], unsigned level)
 {
     return t[level > LOWEST_LEVEL ? LOWEST_LEVEL : level];
@@ -143,6 +144,7 @@ static uint8_t level_power(const uint8_t t[CEDAR_NUM_LEVELS], unsigned level)
  * 8-bit and wraps, as in the reference; a wrap would take a user
  * backoff larger than the lowest target.
  */
+CEDAR_RAM_ALWAYS
 static void target_per_level(struct cedar_phy *phy,
                              uint8_t t[CEDAR_NUM_LEVELS])
 {
@@ -170,6 +172,7 @@ static void target_per_level(struct cedar_phy *phy,
 /* The level the board asks for, but not more power than the ceiling
  * allows: the floor level is the highest-power level still permitted,
  * and a larger number is less power. */
+CEDAR_RAM_ALWAYS
 static uint8_t at_least_floor(const struct cedar_phy *phy, uint8_t level)
 {
     return level > phy->floor_level ? level : phy->floor_level;
@@ -181,6 +184,7 @@ static uint8_t at_least_floor(const struct cedar_phy *phy, uint8_t level)
  * modulation share it.  802.11b uses level 0, the highest, unless the
  * board enables its own level for it.
  */
+CEDAR_RAM_ALWAYS
 static void level_per_class(struct cedar_phy *phy)
 {
     /* The first 11b power index (init data byte 59); the second is
@@ -198,6 +202,7 @@ static void level_per_class(struct cedar_phy *phy)
 /* Section 4: regulatory limits                                        */
 /* ------------------------------------------------------------------ */
 
+CEDAR_RAM_ALWAYS
 static uint8_t cap_limit(uint8_t v)
 {
     return v > LIMIT_CAP ? LIMIT_CAP : v;
@@ -220,6 +225,7 @@ static uint8_t cap_limit(uint8_t v)
  *
  * Section 4.1.
  */
+CEDAR_RAM_ALWAYS
 static struct limits limits_for_channel(const struct cedar_board *b,
                                         int channel)
 {
@@ -264,6 +270,7 @@ static struct limits limits_for_channel(const struct cedar_board *b,
  *
  * Section 4.2 step 2.
  */
+CEDAR_RAM_ALWAYS
 static struct limits limits_with_primary(const struct cedar_phy *phy,
                                          int channel)
 {
@@ -300,6 +307,7 @@ static struct limits limits_with_primary(const struct cedar_phy *phy,
  *
  * Section 4.2 step 3.
  */
+CEDAR_RAM_ALWAYS
 static void limit_class(struct cedar_phy *phy, unsigned i, uint8_t lim,
                         const uint8_t t[CEDAR_NUM_LEVELS],
                         const int8_t g[CEDAR_NUM_LEVELS])
@@ -326,6 +334,7 @@ static void limit_class(struct cedar_phy *phy, unsigned i, uint8_t lim,
 /* The same for 802.11b, which always uses slot 7: the slot's gain is
  * recomputed from the limiting level (or from level 5 lowered by the
  * dB amount), keeping its 1.5 dB bonus.  Section 4.2 step 4. */
+CEDAR_RAM_ALWAYS
 static void limit_class_11b(struct cedar_phy *phy, uint8_t lim,
                             const uint8_t t[CEDAR_NUM_LEVELS],
                             const int8_t g[CEDAR_NUM_LEVELS])
@@ -349,6 +358,7 @@ static void limit_class_11b(struct cedar_phy *phy, uint8_t lim,
 
 /* Apply the board's regulatory limits for this channel to the levels,
  * target powers and slot gains.  Section 4.2. */
+CEDAR_RAM_ALWAYS
 static void apply_limits(struct cedar_phy *phy, int channel,
                          const uint8_t t[CEDAR_NUM_LEVELS],
                          const int8_t g[CEDAR_NUM_LEVELS])
@@ -381,6 +391,7 @@ static void apply_limits(struct cedar_phy *phy, int channel,
  */
 
 /* A class's level as a 4-bit slot number. */
+CEDAR_RAM_ALWAYS
 static uint32_t slot_of_class(const struct cedar_phy *phy, unsigned cls)
 {
     return phy->class_level[cls] & 0x0fu;
@@ -391,6 +402,7 @@ static uint32_t slot_of_class(const struct cedar_phy *phy, unsigned cls)
  *
  * Plain writes of whole registers, except the long-range patch.
  */
+CEDAR_RAM_ALWAYS
 void cedar_tx_slot_select_normal(struct cedar_phy *phy)
 {
     /* The hardware orders the 802.11g rates 48, 24, 12, 6, 54, 36,
@@ -442,6 +454,7 @@ void cedar_tx_slot_select_normal(struct cedar_phy *phy)
  * path: these registers keep the values init gave them.  Provided for
  * the code that turns rate-dependent selection off.
  */
+CEDAR_RAM_ALWAYS
 void cedar_tx_slot_select_fixed(void)
 {
     cedar_hal_reg_write(CEDAR_REG_RATE_SLOT_SGI(0), 0xfedcba98u);
@@ -491,6 +504,7 @@ static const int16_t pa_table_gain[PA_TABLE_LEN] = {
  * depends on the path the call came by, so each caller says what the
  * reference is on its path (off_table).
  */
+CEDAR_RAM_ALWAYS
 static int pa_reference_gain(uint16_t pa_code, int16_t off_table)
 {
     for (unsigned i = 0; i < PA_TABLE_LEN; i++)
@@ -516,6 +530,7 @@ static int pa_reference_gain(uint16_t pa_code, int16_t off_table)
  * The reference has a further branch for a baseband gain of 0x30 with
  * 2 dB extra; its condition can never be true, so it is left out.
  */
+CEDAR_RAM_ALWAYS
 int16_t cedar_tx_analog_gain_select(int16_t request, uint16_t *pa_code,
                                     uint16_t *bb_gain, bool wifi_mode,
                                     int16_t off_table)
@@ -541,6 +556,7 @@ int16_t cedar_tx_analog_gain_select(int16_t request, uint16_t *pa_code,
 
 /* Park the radio so that no frame goes out with a mixture of old and
  * new gain settings. */
+CEDAR_RAM_ALWAYS
 void cedar_txrx_park(void)
 {
     cedar_reg_set_field(CEDAR_REG_TXRX_FORCE, CEDAR_TXRX_FORCE_OFF,
@@ -552,6 +568,7 @@ void cedar_txrx_park(void)
 }
 
 /* Release it again, in the same order. */
+CEDAR_RAM_ALWAYS
 void cedar_txrx_unpark(void)
 {
     cedar_reg_set_field(CEDAR_REG_TXRX_FORCE, CEDAR_TXRX_FORCE_OFF,
@@ -563,6 +580,7 @@ void cedar_txrx_unpark(void)
 }
 
 /* Four slot gains packed one byte each, first in the low byte. */
+CEDAR_RAM_ALWAYS
 static uint32_t pack_gains(const int8_t dg[4])
 {
     return (uint32_t)(uint8_t)dg[0] | (uint32_t)(uint8_t)dg[1] << 8
@@ -584,6 +602,7 @@ static uint32_t pack_gains(const int8_t dg[4])
  *
  * spec/tx_power.md section 7.
  */
+CEDAR_RAM_ALWAYS
 void cedar_tx_apply_gain_table(struct cedar_phy *phy, int16_t off_table)
 {
     int base = phy->cal.track_power - phy->cal.track_atten;
@@ -629,6 +648,7 @@ void cedar_tx_apply_gain_table(struct cedar_phy *phy, int16_t off_table)
 /* Digital gain of each level on this channel: the calibrated
  * attenuation, interpolated between the anchor channels and negated
  * to give a gain relative to digital full scale. */
+CEDAR_RAM_ALWAYS
 static void level_gains(const struct cedar_phy *phy, int8_t channel,
                         int8_t g[CEDAR_NUM_LEVELS])
 {
@@ -651,6 +671,7 @@ static void level_gains(const struct cedar_phy *phy, int8_t channel,
  *
  * spec/tx_power.md section 3.
  */
+CEDAR_RAM_ALWAYS
 int cedar_tx_digital_gain(struct cedar_phy *phy, int8_t channel)
 {
     uint8_t t[CEDAR_NUM_LEVELS];
@@ -708,6 +729,7 @@ int cedar_tx_digital_gain(struct cedar_phy *phy, int8_t channel)
  * Power tracking is switched off, most likely because the power
  * detector is not accurate at such low output.
  */
+CEDAR_RAM_ALWAYS
 static uint16_t pa_backoff(struct cedar_phy *phy, int lowest)
 {
     /* For each PA output nibble, how far the output drops below full
@@ -749,6 +771,7 @@ static uint16_t pa_backoff(struct cedar_phy *phy, int lowest)
  * the ceiling; levels above it are simply not used, and the PA runs
  * at full output.  Returns the PA code to use.
  */
+CEDAR_RAM_ALWAYS
 static uint16_t pick_floor_level(struct cedar_phy *phy,
                                  const uint8_t t[CEDAR_NUM_LEVELS])
 {
@@ -777,6 +800,7 @@ static uint16_t pick_floor_level(struct cedar_phy *phy,
  *
  * spec/tx_power.md section 5.
  */
+CEDAR_RAM_ALWAYS
 void cedar_set_max_tx_power(struct cedar_phy *phy, int8_t power)
 {
     uint8_t t[CEDAR_NUM_LEVELS];

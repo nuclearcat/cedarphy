@@ -130,6 +130,7 @@ void cedar_set_channel_protected(struct cedar_phy *phy, uint8_t channel,
  *
  * spec/init_entry.md section 4.2.
  */
+CEDAR_RAM_WAKE
 static void freq_offset_baseband(struct cedar_phy *phy)
 {
     cedar_hal_rom62_phy_freq_correct(true, phy->freq_offset);
@@ -182,6 +183,7 @@ void cedar_apply_freq_offset(struct cedar_phy *phy, int16_t offset)
  *
  * spec/init_entry.md section 5.3.
  */
+CEDAR_RAM_ALWAYS
 static uint16_t channel_to_mhz(int8_t channel)
 {
     if (channel == 0 || channel > 14) {
@@ -208,6 +210,7 @@ static uint16_t channel_to_mhz(int8_t channel)
  *
  * spec/init_entry.md section 5.2.
  */
+CEDAR_RAM_WAKE
 static void channel_registers_restore(struct cedar_phy *phy)
 {
     int8_t c = phy->cal.channel;
@@ -249,6 +252,7 @@ static void channel_registers_restore(struct cedar_phy *phy)
 
 /* What "Wi-Fi is not used" asks for (phy_init_param_set before init):
  * the same as phy_wifi_enable_set(0). */
+CEDAR_RAM_WAKE
 static void apply_init_option(struct cedar_phy *phy)
 {
     if (phy->init_option != 0)
@@ -265,6 +269,7 @@ static void apply_init_option(struct cedar_phy *phy)
  *
  * spec/init_entry.md section 5.1.
  */
+CEDAR_RAM_WAKE
 void cedar_phy_wakeup_init(struct cedar_phy *phy)
 {
     uint32_t key = cedar_hal_enter_critical();
@@ -303,6 +308,7 @@ void cedar_phy_wakeup_init(struct cedar_phy *phy)
  *
  * spec/init_entry.md section 6.
  */
+CEDAR_RAM_ALWAYS
 void cedar_phy_close_rf(struct cedar_phy *phy)
 {
     uint32_t key = cedar_hal_enter_critical();

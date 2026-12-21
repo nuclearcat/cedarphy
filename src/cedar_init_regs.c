@@ -34,6 +34,7 @@ struct reg_step {
 #define WORD(addr, value)             { (addr), WHOLE, 0, (value) }
 #define STEPS(t) (t), (unsigned)(sizeof(t) / sizeof((t)[0]))
 
+CEDAR_RAM_WAKE
 static void run_steps(const struct reg_step *s, unsigned n)
 {
     for (unsigned i = 0; i < n; i++) {
@@ -191,6 +192,7 @@ static const struct reg_step final_steps[] = {
  *
  * spec/init_baseband.md section 7.7.
  */
+CEDAR_RAM_WAKE
 void cedar_rom71_en_pwdet(void)
 {
     cedar_reg_set_field(REG_PWDET_CTRL, 23, 23, 0);
@@ -207,6 +209,7 @@ void cedar_rom71_en_pwdet(void)
  * Detector on, then arm the background power tracking: from here on
  * the hardware samples the detector during transmissions.
  */
+CEDAR_RAM_WAKE
 void cedar_rom105_tx_pwctrl_bg_init(void)
 {
     cedar_rom71_en_pwdet();
@@ -220,6 +223,7 @@ void cedar_rom105_tx_pwctrl_bg_init(void)
  * current one.  At init that has already happened; on wake this is
  * where it happens.
  */
+CEDAR_RAM_WAKE
 void cedar_init_registers(struct cedar_phy *phy)
 {
     uint32_t v;

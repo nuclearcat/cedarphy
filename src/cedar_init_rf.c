@@ -37,6 +37,7 @@
 
 /* Poll a master's command word until it is no longer busy: at least
  * one read, no limit, as in the reference. */
+CEDAR_RAM_ALWAYS
 static void i2c_wait_idle(uint32_t master)
 {
     while (cedar_hal_reg_read(master) & CEDAR_I2C_CMD_BUSY)
@@ -50,6 +51,7 @@ static void i2c_wait_idle(uint32_t master)
  * was paused.  The start bit is cleared once more after "off" has
  * just cleared it; the reference does the same.
  */
+CEDAR_RAM_ALWAYS
 static bool sequencer_pause(struct cedar_phy *phy, uint8_t host)
 {
     if (host >= FIRST_PRIVATE_HOST || phy->initialised)
@@ -61,6 +63,7 @@ static bool sequencer_pause(struct cedar_phy *phy, uint8_t host)
 
 /* The flag is looked at again: the access may have been made from
  * inside a procedure that changed it. */
+CEDAR_RAM_ALWAYS
 static void sequencer_resume(struct cedar_phy *phy, uint8_t host)
 {
     if (host < FIRST_PRIVATE_HOST && !phy->initialised)
@@ -72,6 +75,7 @@ static void sequencer_resume(struct cedar_phy *phy, uint8_t host)
  *
  * ROM-table entry 39 (rom_chip_i2c_writeReg), replaced.  Section 2.1.
  */
+CEDAR_RAM_ALWAYS
 void cedar_rom39_chip_i2c_write_reg(struct cedar_phy *phy, uint8_t block,
                                     uint8_t host, uint8_t reg, uint8_t data)
 {
@@ -90,6 +94,7 @@ void cedar_rom39_chip_i2c_write_reg(struct cedar_phy *phy, uint8_t block,
 /* ANA_CONFIG_REG bit that gates the I2C slave of each block, 0x62 to
  * 0x6d; 0 for blocks that have none.  0x20000 and 0x4000 are the
  * public I2C_BBPLL_M and I2C_APLL_M. */
+CEDAR_RAM_ALWAYS
 static uint32_t i2c_slave_gate(uint8_t block)
 {
     static const uint32_t gate[12] = {
@@ -113,6 +118,7 @@ static uint32_t i2c_slave_gate(uint8_t block)
  *
  * ROM-table entry 37 (rom_chip_i2c_readReg), replaced.  Section 2.2.
  */
+CEDAR_RAM_ALWAYS
 uint8_t cedar_rom37_chip_i2c_read_reg(struct cedar_phy *phy, uint8_t block,
                                       uint8_t host, uint8_t reg)
 {
@@ -145,6 +151,7 @@ uint8_t cedar_rom37_chip_i2c_read_reg(struct cedar_phy *phy, uint8_t block,
  *
  * Section 2.4.
  */
+CEDAR_RAM_ALWAYS
 void cedar_i2c_burst_write(uint8_t n, const uint8_t *block,
                            const uint8_t *host, const uint8_t *reg,
                            const uint8_t *data)
@@ -170,6 +177,7 @@ void cedar_i2c_burst_write(uint8_t n, const uint8_t *block,
  *
  * Section 2.5.
  */
+CEDAR_RAM_WAKE
 void cedar_i2c_master_reset(void)
 {
     for (uint32_t h = 0; h < I2C_MASTERS; h++) {
@@ -234,6 +242,7 @@ void cedar_rom43_pbus_force_mode(bool on)
  *
  * ROM-table entry 48 (rom_pbus_debugmode), replaced.  Section 3.2.
  */
+CEDAR_RAM_ALWAYS
 void cedar_rom48_pbus_debugmode(void)
 {
     cedar_rom43_pbus_force_mode(true);
@@ -253,6 +262,7 @@ void cedar_rom48_pbus_debugmode(void)
  *
  * ROM-table entry 46 (rom_pbus_force_test), replaced.  Section 3.4.
  */
+CEDAR_RAM_ALWAYS
 void cedar_rom46_pbus_force_test(uint8_t bus, uint8_t word, uint16_t value)
 {
     uint32_t old = cedar_hal_reg_read(CEDAR_REG_PBUS_FORCE);
@@ -311,12 +321,14 @@ void cedar_rom54_pbus_xpd_tx_on(uint16_t pa, uint16_t bb)
 /* ROM-table entries 15 and 16 (rom_set_txclk_en, rom_set_rxclk_en),
  * replaced: gate the transmit and receive sample clocks.  Used by the
  * calibrations.  Section 4.1. */
+CEDAR_RAM_ALWAYS
 void cedar_rom15_set_txclk_en(bool en)
 {
     cedar_reg_set_field(CEDAR_REG_TXRX_FORCE, CEDAR_TXRX_TX_CLK_EN,
                         en ? 3u : 0u);
 }
 
+CEDAR_RAM_ALWAYS
 void cedar_rom16_set_rxclk_en(bool en)
 {
     cedar_reg_set_field(CEDAR_REG_TXRX_FORCE, CEDAR_TXRX_RX_CLK_EN,
@@ -334,6 +346,7 @@ void cedar_rom16_set_rxclk_en(bool en)
  *
  * Section 4.2.
  */
+CEDAR_RAM_ALWAYS
 void cedar_txrx_force(bool on)
 {
     if (on) {
@@ -405,6 +418,7 @@ static void bias_setup(const struct cedar_phy *phy)
 /* Seven single-field defaults in the front-end blocks.  What any of
  * them does is not known; 200 in the last has the size of a delay or
  * a count.  Section 6.3. */
+CEDAR_RAM_WAKE
 static void front_end_defaults(void)
 {
     cedar_reg_set_field(CEDAR_REG_TXRX_FORCE, CEDAR_TXRX_BIT24, 1);
@@ -450,6 +464,7 @@ void cedar_seq_defaults(void)
  *
  * Section 6.2.
  */
+CEDAR_RAM_WAKE
 void cedar_rf_power_up(bool wake)
 {
     uint32_t v;
@@ -496,6 +511,7 @@ static void synth_probe(struct cedar_phy *phy)
  * two calibrated capacitor codes as "code - 2" and "code" (a guess:
  * transmit and receive side).  Before the first RC calibration the
  * codes are 0 and "code - 2" goes out as 0xfe. */
+CEDAR_RAM_WAKE
 static void bt_filter_registers(const struct cedar_phy *phy)
 {
     uint8_t b0 = phy->cal.bt_filter_cap[0];
@@ -514,6 +530,7 @@ static void bt_filter_registers(const struct cedar_phy *phy)
 
 /* System PLL loop settings for the 26 MHz crystal: OC_LREF, OC_DCUR
  * and OC_BW of the public I2C_BBPLL header. */
+CEDAR_RAM_WAKE
 static void bbpll_trim_26mhz(void)
 {
     cedar_hal_i2c_write_mask(CEDAR_I2C_BBPLL, CEDAR_I2C_BBPLL_HOST, 2,
@@ -540,6 +557,7 @@ static void bbpll_trim_26mhz(void)
  *
  * Section 6.6.
  */
+CEDAR_RAM_WAKE
 void cedar_i2c_defaults(struct cedar_phy *phy)
 {
     /* One row per command word: batch, block, host, register, data.

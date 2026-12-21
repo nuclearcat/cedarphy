@@ -123,6 +123,7 @@ static void tx_operating_point(struct cedar_phy *phy)
  *
  * Section 4.3.
  */
+CEDAR_RAM_ALWAYS
 static void bt_level_table(struct cedar_phy *phy)
 {
     int t = phy->cal.bt_tx_atten + phy->bt_atten_offset;
@@ -169,6 +170,7 @@ static void bt_level_table(struct cedar_phy *phy)
  *
  * Section 4.4.
  */
+CEDAR_RAM_ALWAYS
 static void bt_gain_mem_write(struct cedar_phy *phy, uint8_t pa_arg,
                               uint8_t bb_arg)
 {
@@ -215,6 +217,7 @@ static void bt_gain_mem_write(struct cedar_phy *phy, uint8_t pa_arg,
  *
  * Section 4.5.
  */
+CEDAR_RAM_ALWAYS
 static void bt_atten_write(struct cedar_phy *phy, const uint8_t *atten)
 {
     uint32_t word[2] = { 0, 0 };

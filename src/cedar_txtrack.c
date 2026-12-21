@@ -33,6 +33,7 @@
 
 /* Arithmetic shift right, written out because C leaves the right
  * shift of a negative number to the implementation. */
+CEDAR_RAM_ALWAYS
 static int32_t asr(int32_t v, unsigned n)
 {
     return v >= 0 ? v >> n : ~(~v >> n);
@@ -51,6 +52,7 @@ static int32_t asr(int32_t v, unsigned n)
  * ROM-table entry 75 (rom_read_sar_dout), in the version that the
  * reference library installs over the ROM's own.  Section 9.2.
  */
+CEDAR_RAM_ALWAYS
 void cedar_rom75_read_sar_dout(uint16_t *out)
 {
     for (unsigned i = 0; i < PWDET_SAMPLES; i++)
@@ -80,6 +82,7 @@ void cedar_rom75_read_sar_dout(uint16_t *out)
  *
  * ROM-table entry 93 (rom_linear_to_db).  Section 9.3.
  */
+CEDAR_RAM_ALWAYS
 int16_t cedar_rom93_linear_to_db(int32_t x, uint8_t frac_bits)
 {
     static const uint8_t octave_fraction[16] = {
@@ -135,6 +138,7 @@ int16_t cedar_rom93_linear_to_db(int32_t x, uint8_t frac_bits)
  *
  * ROM-table entry 104 (rom_get_pwctrl_correct).  Section 9.4.
  */
+CEDAR_RAM_ALWAYS
 int8_t cedar_rom104_get_pwctrl_correct(int16_t err, int16_t *acc,
                                        uint8_t shift, uint8_t step)
 {
@@ -172,6 +176,7 @@ int8_t cedar_rom104_get_pwctrl_correct(int16_t err, int16_t *acc,
  *
  * ROM-table entry 103 (rom_get_sar_dout).  Section 9.1.
  */
+CEDAR_RAM_ALWAYS
 int16_t cedar_rom103_get_sar_dout(uint16_t offset)
 {
     uint16_t d[PWDET_SAMPLES];
@@ -208,6 +213,7 @@ int16_t cedar_rom103_get_sar_dout(uint16_t offset)
  *
  * Section 4.
  */
+CEDAR_RAM_WAKE
 void cedar_pwdet_adc_setup(void)
 {
     cedar_hal_set_xpd_sar(true);
@@ -238,6 +244,7 @@ void cedar_pwdet_adc_setup(void)
  *
  * Section 3.
  */
+CEDAR_RAM_ALWAYS
 void cedar_pwdet_arm(struct cedar_phy *phy)
 {
     cedar_pwdet_adc_setup();
@@ -259,6 +266,7 @@ void cedar_pwdet_arm(struct cedar_phy *phy)
  *
  * Section 6.
  */
+CEDAR_RAM_ALWAYS
 uint8_t cedar_temp_read(void)
 {
     uint32_t v;
@@ -288,6 +296,7 @@ uint8_t cedar_temp_read(void)
  *
  * Section 7.
  */
+CEDAR_RAM_ALWAYS
 int16_t cedar_temp_gain_step(uint8_t ref_code, uint8_t code)
 {
     int step = ((int)ref_code - (int)code) / TEMP_CODES_PER_STEP;
@@ -359,6 +368,7 @@ struct sampled_frame {
  *
  * Section 2.2.
  */
+CEDAR_RAM_ALWAYS
 static int16_t classify(const struct cedar_phy *phy, struct sampled_frame *f,
                         int16_t raw)
 {
@@ -390,6 +400,7 @@ static int16_t classify(const struct cedar_phy *phy, struct sampled_frame *f,
  * shortfalls up to 1 dB ignored; being more eager downward is the
  * safe direction.  e is the clamped error.
  */
+CEDAR_RAM_ALWAYS
 static int fast_start_step(int e)
 {
     if (e >= 1)
@@ -407,6 +418,7 @@ static int fast_start_step(int e)
  *
  * Section 2.3 E.
  */
+CEDAR_RAM_ALWAYS
 static int temperature_step(const struct cedar_phy *phy, int correction)
 {
     int t = -cedar_temp_gain_step(phy->ref_temp_code, cedar_temp_read());
@@ -435,6 +447,7 @@ static int temperature_step(const struct cedar_phy *phy, int correction)
  *
  * Section 2.3.
  */
+CEDAR_RAM_ALWAYS
 static int choose_step(struct cedar_phy *phy, int tp, int err,
                        int correction)
 {
@@ -493,6 +506,7 @@ static int choose_step(struct cedar_phy *phy, int tp, int err,
  *
  * Section 2.
  */
+CEDAR_RAM_ALWAYS
 static void measure_and_correct(struct cedar_phy *phy, bool apply,
                                 bool print)
 {
@@ -597,6 +611,7 @@ static void measure_and_correct(struct cedar_phy *phy, bool apply,
  *
  * Section 8.
  */
+CEDAR_RAM_ALWAYS
 void cedar_synth_cap_track(struct cedar_phy *phy)
 {
     /* Nested inside the caller's critical section. */
@@ -633,6 +648,7 @@ void cedar_synth_cap_track(struct cedar_phy *phy)
  * cases only while the detector's state machine is idle.  The status
  * register is read two or three times, each test on a fresh read.
  */
+CEDAR_RAM_ALWAYS
 static bool sample_ready(const struct cedar_phy *phy)
 {
     bool pending = cedar_reg_get_field(CEDAR_REG_PWDET_STATUS,
@@ -667,6 +683,7 @@ static bool sample_ready(const struct cedar_phy *phy)
  *
  * Section 1.
  */
+CEDAR_RAM_ALWAYS
 void cedar_tx_pwctrl_background(struct cedar_phy *phy, int apply, int print)
 {
     uint32_t key = cedar_hal_enter_critical();
