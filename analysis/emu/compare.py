@@ -104,6 +104,49 @@ compared call: the table install that prepares the second machine
 ours), and the functions the original imports from the firmware,
 which are the same Python functions on both sides.
 
+An install of ours (spec/standalone.md 2 and 6)
+-----------------------------------------------
+When src/ defines
+
+  void cedar_rom_table_install(struct cedar_phy *phy, void (**table)(void));
+
+the plain arrangement of EVERY case, the run-time ones included, uses
+it, and the run says so in its first line ("table: ..."). Our side
+then starts from the table as the ROM's data image has it
+(Machine.fresh_rom_table), our install is called with our state and
+that table at the start of the compared call and again where our
+initialisation asks its hardware layer for the install, and the
+original's install routine is not run on our side. The slots it must
+write are the 47 of REPLACED, no other: a slot left out or one too
+many fails the case, and so does any code of the original entered
+during the compared call (check_hooks), whatever the case. The host
+build cannot put its functions into the machine's table; it gets an
+empty table of host pointers and each slot it fills is bound in the
+machine to a call of that function with the entry's signature
+(OURS_IN_TABLE), so a function in a slot must have the ROM's
+signature and find the state by itself, as it will in firmware. With
+--xt our install writes the machine's table directly.
+
+  compare.py --seeds 8 all
+  compare.py --xt --seeds 8 all
+  compare.py --install orig --seeds 8 all      (the arrangement before)
+  CEDAR_INSTALL_LEAK=70 compare.py init_full   (negative control: must
+                                                fail, entry 70 is the
+                                                original's again)
+  CEDAR_TABLE_LOG=1 compare.py wakeup          (what the install wrote)
+
+What still runs the original on the second machine is the set-up of a
+case that starts after an initialisation (after_init and the like:
+the fixture that brings the register model to that point, before the
+compared call) and, as before, nothing inside the call.
+
+OURS_IN_TABLE has rows for all 47 replaced entries; the six that had
+no function (18, 20, 23, 31, 32, 100) are expected under the names
+given there, and have comparison cases of their own (rom18_... to
+rom100_...) beside those of the link names spec/standalone.md 1.4
+specifies. "all" leaves out a case whose function src/ does not have
+and lists it.
+
 --self puts the original on both sides, on two independent machines;
 --perturb forces register bits on the second machine only and shows
 that a difference is noticed:
@@ -379,7 +422,28 @@ OURS_IN_TABLE = {
     97: ("cedar_rom97_rfcal_pwrctrl", False, [_U8, PTR(6), _U8, _U8, PTR(6), _U16, _I8, _B], None),
     102: ("cedar_rom102_phy_get_vdd33", False, [], _U16),
     105: ("cedar_rom105_tx_pwctrl_bg_init", False, [], None),
+    # spec/standalone.md 2.3: the six replaced entries nothing on the paths
+    # of a Wi-Fi-only image calls. The names are what the harness looks for
+    # in src/; while a function is missing its slot is not ours.
+    18: ("cedar_rom18_start_tx_tone", False, [ct.c_int] * 6, None),
+    20: ("cedar_rom20_bb_bss_bw_40_en", False, [ct.c_int], None),
+    23: ("cedar_rom23_bb_tx_ht20_cen", False, [ct.c_int], None),
+    31: ("cedar_rom31_phy_get_noisefloor", False, [], _I16),
+    32: ("cedar_rom32_check_noise_floor", False, [], _I16),
+    100: ("cedar_rom100_get_rf_gain_qdb", False, [_U8], _U8),
 }
+# The entries the original's install replaces (spec/standalone.md 2.1), which
+# an install of ours has to write, all of them and no other.
+REPLACED = frozenset(OURS_IN_TABLE)
+assert len(REPLACED) == 47
+# An install of ours in src/ (spec/standalone.md 2.2 and 6):
+#     void cedar_rom_table_install(struct cedar_phy *phy, void (**table)(void));
+# When src/ has it, the plain arrangement of every case uses it: our side
+# starts from the table as the ROM has it, our install writes its slots, and
+# the original's install routine is not run on our side at all. OWN_INSTALL
+# is set in main() (--install).
+INSTALL = "cedar_rom_table_install"
+OWN_INSTALL = False
 HOOK_BASE = 0x0E000000    # fake code addresses for those table slots
 LIB_TEXT = (0x40080000, 0x400E0000)   # where the reference ELF has its code
 
@@ -523,6 +587,8 @@ class Ours:
         self.orig_code_run = set()   # table entries / addresses of the original entered on our side
         self.state_ref = None     # (bytearray, base) while run() is active
         self.hybrid = hybrid      # the original's table and calibrations, as in a hybrid firmware
+        self.own = OWN_INSTALL and not hybrid   # the table is installed by our cedar_rom_table_install
+        self.install_problem = None
         self.push = self.pull = None   # state exchange with the machine's memory while run() is active
         self.rc_mark = None       # trace length when the original's RC filter routine returned
         self.wrapped_calls = set()     # (calling function, wrapped link name) seen in the original's code
@@ -578,8 +644,12 @@ class Ours:
                     self.route_table()
                 return
             # The table of this machine was installed before the call
-            # (module docstring, 4). What the install leaves in the
-            # state is the table pointer.
+            # (module docstring, 4), by the original's routine or, when
+            # src/ has an install, by ours, which is run again here as
+            # the firmware's hardware layer will. What the install
+            # leaves in the state is the table pointer.
+            if self.own:
+                self.own_install()
             if self.state_ref:
                 state, base = self.state_ref
                 at = machine.addr["g_phyFuns"] - base
@@ -664,8 +734,96 @@ class Ours:
             ct.c_void_p.in_dll(self.lib, "glue_hook").value = ct.cast(cb, ct.c_void_p).value
         if hybrid:
             self.watch_wrapped()
-        if table_ours and machine.mem.read(machine.addr["g_phyFuns"], 4):
+        if table_ours and not self.own and machine.mem.read(machine.addr["g_phyFuns"], 4):
             self.route_table()
+
+    def watch_original(self):
+        """From now on, note any code of the original that is entered on
+        this machine (check_hooks fails the case for it)."""
+        cpu = self.m.cpu
+
+        def on_call(target, depth):
+            if LIB_TEXT[0] <= target < LIB_TEXT[1] and target not in cpu.func_hooks:
+                self.orig_code_run.add(f"{target:#x}")
+        cpu.on_call = on_call
+
+    def install_check(self, written):
+        """What an install of ours wrote, against spec/standalone.md 2.1."""
+        missing, extra = sorted(REPLACED - written), sorted(written - REPLACED)
+        if missing or extra:
+            self.install_problem = (f"{INSTALL} wrote {len(written)} slots"
+                                    + (f"; replaced entries it left to the ROM: {', '.join(map(str, missing))}"
+                                       if missing else "")
+                                    + (f"; entries it wrote that keep their ROM routine: {', '.join(map(str, extra))}"
+                                       if extra else ""))
+        if os.environ.get("CEDAR_TABLE_LOG") and not getattr(self.m, "table_logged", False):
+            self.m.table_logged = True
+            print(f"table: installed by {INSTALL}: {len(written)} slots, " + (self.install_problem or "the 47 replaced ones"))
+
+    def own_install(self):
+        """Our side without the original's install routine: the table as
+        the ROM has it, then cedar_rom_table_install(state, table). The
+        host build cannot store its functions in the machine's table, so
+        it is given an empty table of its own, and every slot it fills
+        is bound in the machine's table to a call of that function with
+        the entry's signature (OURS_IN_TABLE; the function is whatever
+        our install stored, a function that finds the state by itself)."""
+        m, L = self.m, self.lib
+        table = m.fresh_rom_table()
+        host = (ct.c_void_p * 106)()
+        fn = getattr(L, INSTALL)
+        fn.restype, fn.argtypes = None, [ct.c_void_p, ct.c_void_p]
+        fn(self.phy, host)
+        written = {k for k in range(106) if host[k]}
+        for k in sorted(written & REPLACED):
+            _, _, argtypes, restype = OURS_IN_TABLE[k]
+            f = ct.CFUNCTYPE(restype, *[ct.c_void_p if isinstance(t, PTR) else t for t in argtypes])(host[k])
+            self.keep.append(f)
+            m.cpu.func_hooks[HOOK_BASE + 4 * k] = self.slot_call(f, False, argtypes, restype)
+            m.mem.write(table + 4 * k, 4, HOOK_BASE + 4 * k)
+        self.install_check(written)
+        self.watch_original()
+        self.leak(table)
+
+    def leak(self, table):
+        """CEDAR_INSTALL_LEAK=N, a negative control: after our install
+        slot N gets the original's routine back. A case that reaches the
+        entry must then fail with "code of the original ran"."""
+        n = os.environ.get("CEDAR_INSTALL_LEAK")
+        if n:
+            m, keep = self.m, self.m.mem.raw(table, 4 * 106)
+            m.install_rom_table()
+            theirs = m.mem.read(table + 4 * int(n), 4)
+            m.mem.load(table, keep)
+            m.mem.write(table + 4 * int(n), 4, theirs)
+
+    def slot_call(self, f, takes_phy, argtypes, restype):
+        """A function for Cpu.func_hooks that calls host function f as
+        the table entry with these argument types: arguments from the
+        machine, buffers behind pointers copied in and out."""
+        m = self.m
+
+        def call(cpu_, a):
+            # arguments beyond the sixth are in the caller's frame
+            a = list(a) + [m.mem.read(cpu_.r[1] + 4 * k, 4) for k in range(len(argtypes) - 6)]
+            args, copies = [], []
+            for t, v in zip(argtypes, a):
+                if isinstance(t, PTR) and v:
+                    buf = ct.create_string_buffer(m.mem.raw(v, t.size), t.size)
+                    copies.append((v, buf))
+                    args.append(ct.addressof(buf))
+                else:
+                    args.append(None if isinstance(t, PTR) else t(v).value)
+            exchange = takes_phy and self.in_body
+            if exchange:
+                self.pull()
+            res = f(*(([ct.addressof(self.phy)] if takes_phy else []) + args))
+            if exchange:
+                self.push(HYBRID_HOOK_EXPORTS)
+            for v, buf in copies:
+                m.mem.load(v, buf.raw)
+            return None if restype is None else int(res) & M32
+        return call
 
     def field(self, name):
         """An item of our state that no export writes back (Case.carry)."""
@@ -759,28 +917,7 @@ class Ours:
             f.restype = restype
             f.argtypes = ([ct.c_void_p] if takes_phy else []) + [ct.c_void_p if isinstance(t, PTR) else t
                                                                   for t in argtypes]
-
-            def call(cpu_, a):
-                # arguments beyond the sixth are in the caller's frame
-                a = list(a) + [m.mem.read(cpu_.r[1] + 4 * k, 4) for k in range(len(argtypes) - 6)]
-                args, copies = [], []
-                for t, v in zip(argtypes, a):
-                    if isinstance(t, PTR) and v:
-                        buf = ct.create_string_buffer(m.mem.raw(v, t.size), t.size)
-                        copies.append((v, buf))
-                        args.append(ct.addressof(buf))
-                    else:
-                        args.append(None if isinstance(t, PTR) else t(v).value)
-                exchange = takes_phy and self.in_body
-                if exchange:
-                    self.pull()
-                res = f(*(([ct.addressof(self.phy)] if takes_phy else []) + args))
-                if exchange:
-                    self.push(HYBRID_HOOK_EXPORTS)
-                for v, buf in copies:
-                    m.mem.load(v, buf.raw)
-                return None if restype is None else int(res) & M32
-            return call
+            return self.slot_call(f, takes_phy, argtypes, restype)
 
         ours = [n for n, row in OURS_IN_TABLE.items() if hasattr(L, row[0])]
         for n in ours:
@@ -840,6 +977,8 @@ class Ours:
         else:
             L.cedar_phy_reset(self.phy)
             L.cedar_hybrid_import(self.phy, ptrs)
+            if self.own:
+                self.own_install()
         if name == "cedar_register_chipv7_phy" and hasattr(L, "glue_guarded_register"):
             aborted = ct.c_int(0)
             L.glue_guarded_register.restype = restype
@@ -906,6 +1045,8 @@ class OursXt(Ours):
         self.stop_hook = stop_hook
         self.table_ours = table_ours
         self.in_body = False
+        self.own = OWN_INSTALL and not hybrid
+        self.install_problem = None
         image.load(machine, flash=XT_FLASH)
         cpu, mem, sym = machine.cpu, machine.mem, image.syms
         self.phy, self.map = sym["xt_phy"], sym["xt_map"]
@@ -919,13 +1060,28 @@ class OursXt(Ours):
                 machine.install_rom_table()
                 if self.table_ours:
                     self.route_table()
+            elif self.own:
+                self.own_install()
         cpu.func_hooks[image.stubs["xt_rom_table_install"]] = table_install
         for label, fn in OURS_FUNCS.items():
             cpu.watch[sym[fn]] = label
         if hybrid:
             self.watch_wrapped()
-        if table_ours and mem.read(machine.addr["g_phyFuns"], 4):
+        if table_ours and not self.own and mem.read(machine.addr["g_phyFuns"], 4):
             self.route_table()
+
+    def own_install(self):
+        """As Ours.own_install, with our install running as code on the
+        machine's own table: the slots it writes hold the addresses of
+        our functions."""
+        m = self.m
+        table = m.fresh_rom_table()
+        before = [m.mem.read(table + 4 * k, 4) for k in range(106)]
+        self.ours(INSTALL, self.phy, table)
+        written = {k for k in range(106) if m.mem.read(table + 4 * k, 4) != before[k]}
+        self.install_check(written)
+        self.watch_original()
+        self.leak(table)
 
     def ours(self, name, *args):
         """Call a function of our image."""
@@ -1025,6 +1181,8 @@ class OursXt(Ours):
         s0 = m.snapshot()
         self.ours("cedar_phy_reset", self.phy)
         self.ours("cedar_hybrid_import", self.phy, self.map)
+        if self.own:
+            self.own_install()
         set_bytes, exports = False, ("cedar_hybrid_export", "cedar_hybrid_export_runtime",
                                      "cedar_hybrid_export_tracking") + (("cedar_hybrid_export_init",) if c.init else ())
         if self.hybrid:
@@ -1430,6 +1588,52 @@ CASES = {
     "phy_bt_power_track": ("phy_bt_power_track", "cedar_phy_bt_power_track", True, [U8], None,
                            lambda r: [r.choice((0, 1, 2, 0x55, 255))], "", "random", None, (), False, None,
                            ((0x3FFB02A4, 1, "bt_power_track_en"),)),
+    # spec/standalone.md 2.3: the six replaced table entries no specified
+    # procedure calls, by address in the reference ELF. Entry 18 ends in
+    # the ROM's entry 17; its two enables are 0 or 1 here, because the
+    # hardware layer's function for entry 17 takes them as bool and the
+    # original passes their low 8 bits on (spec/standalone.md 2.3). Entry
+    # 32 waits on bit 24 of a register the model answers by seed, and on
+    # the microsecond counter (both ends occur).
+    "rom18_start_tx_tone": (0x400D0318, "cedar_rom18_start_tx_tone", False, [INT] * 6, None,
+                            lambda r: [r.randint(0, 1), r.choice((0, 1, 5, 10, 20, 39, -1, -5, -20, 1000)),
+                                       r.randint(0, 255), r.randint(0, 1),
+                                       r.choice((0, 3, 7, 40, -3, -40, 0x7FFF)), r.randint(0, 0x1FF)]),
+    "rom20_bb_bss_bw_40_en": (0x400D0544, "cedar_rom20_bb_bss_bw_40_en", False, [INT], None,
+                              lambda r: [r.choice((0, 0, 1, 2, 0x100, -1))]),
+    "rom23_bb_tx_ht20_cen": (0x400D039C, "cedar_rom23_bb_tx_ht20_cen", False, [INT], None,
+                             lambda r: [r.choice((0, 1, 2, 3, 0x100, -1))]),
+    "rom31_phy_get_noisefloor": (0x400D03D0, "cedar_rom31_phy_get_noisefloor", False, [], ct.c_int16, None),
+    "rom32_check_noise_floor": (0x400D0450, "cedar_rom32_check_noise_floor", False, [], ct.c_int16, None),
+    "rom100_get_rf_gain_qdb": (0x40082E44, "cedar_rom100_get_rf_gain_qdb", False, [U8], U8,
+                               lambda r: [r.choice((0, 1, 2, 3, 4, 5, 6, 7, 8, 255))]),
+    # spec/standalone.md 1.4: link names the stock Wi-Fi library or CedarMAC
+    # imports that had no function of their own. The names on our side are
+    # the ones the harness looks for; a case whose function src/ does not
+    # have yet is left out of "all" and says so.
+    "ant_wifitx_cfg": ("ant_wifitx_cfg", "cedar_ant_wifitx_cfg", True, [U8, U8], None,
+                       lambda r: [r.choice((0, 1, 2, 3, 15, 0x35, 255)), r.choice((0, 1, 2, 3, 15, 0x9A, 255))]),
+    "ant_wifirx_cfg": ("ant_wifirx_cfg", "cedar_ant_wifirx_cfg", True, [BOOL, U8, U8], None,
+                       lambda r: [r.randint(0, 1), r.choice((0, 1, 2, 3, 15, 0x35)), r.choice((0, 1, 2, 3, 15, 0x9A))]),
+    "bb_wdt_get_status": ("bb_wdt_get_status", "cedar_bb_wdt_get_status", True, [], ct.c_uint32, None),
+    "phy_enable_low_rate": ("phy_enable_low_rate", "cedar_phy_enable_low_rate", True, [], None, None),
+    "phy_chan_dump_cfg": ("phy_chan_dump_cfg", "cedar_phy_chan_dump_cfg", True, [BOOL, U8, BOOL, BOOL, BOOL], None,
+                          lambda r: [r.randint(0, 1), r.choice((0, 1, 5, 15, 16, 0xA7, 255)), r.randint(0, 1),
+                                     r.randint(0, 1), r.randint(0, 1)]),
+    "phy_chan_filt_set": ("phy_chan_filt_set", "cedar_phy_chan_filt_set", True, [BOOL, BOOL], None,
+                          lambda r: [r.randint(0, 1), r.randint(0, 1)]),
+    "phy_change_channel_nomac": ("phy_change_channel_nomac", "cedar_phy_change_channel_nomac", True,
+                                 [ct.c_uint16, BOOL, BOOL, I8], INT,
+                                 lambda r: [r.choice([2412 + 5 * k for k in range(13)] + [2484]), r.randint(0, 1),
+                                            r.randint(0, 1), r.choice(BW)]),
+    # two link names of the stock Wi-Fi library that are procedures src/ has
+    # under another name: the per-channel settings (spec/channel_change.md 7)
+    # and the init data parse (spec/init_data.md), whose result is not compared
+    # (ours returns nothing; spec/standalone.md 1.4 says what the link name returns)
+    "set_chan_misc": ("chip_v7_set_chan_misc", "cedar_channel_settings", True, [I8], None,
+                      lambda r: [r.randint(1, 14)]),
+    "init_param": ("register_chipv7_phy_init_param", "cedar_parse_init_data", True, [INIT], None, None,
+                   INIT_MODEL, "boot", after_init, IGNORE_INIT, True),
 }
 CASES = {name: Case(*row) for name, row in CASES.items()}
 # CALIBRATING: the cases that calibrate to the end besides init_badsum.
@@ -1563,6 +1767,9 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
     content = [t.fill(seed, model) for t in bufs]
 
     def prepare(ours=False, perturb=()):
+        # own: our side installs the table itself (Ours.own_install, at the
+        # start of the compared call); the original's routine is not run
+        own = ours and OWN_INSTALL and not hybrid
         m = Machine(seed=seed, **model_options(model))
         m.cpu.max_steps = MAX_STEPS
         for addr, mask, value in perturb:
@@ -1570,7 +1777,10 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
         if c.state == "random":
             m.randomise_state(seed)
             constrain(m, seed)
-            m.install_rom_table()
+            if own:
+                m.fresh_rom_table()
+            else:
+                m.install_rom_table()
             # "Synthesiser data prepared": set on three seeds of four, so that
             # the ROM retune path used before that point is exercised too.
             flags = m.mem.read(flags_addr, 4)
@@ -1580,7 +1790,10 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
         if ours and not hybrid and c.state == "boot" and not m.mem.read(m.addr["g_phyFuns"], 4):
             # the HAL needs the table (module docstring, 4); the install
             # leaves the library's variables as they are apart from the pointer
-            m.install_rom_table()
+            if own:
+                m.fresh_rom_table()
+            else:
+                m.install_rom_table()
         for t, data in zip(bufs, content):
             m.poke(t.addr, data)
         m.per.clear_trace()
@@ -1636,6 +1849,7 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
         vals = iter(args)
         full = [None if isinstance(t, Buf) else next(vals) for t in c.argtypes]
         interpreted = isinstance(lib, xt.Image)
+        own = OWN_INSTALL and not hybrid
         ours = (OursXt if interpreted else Ours)(lib, b, table_ours=TABLE_OURS if hybrid else c.init,
                                                  stop_hook=c.stop and c.stop[1], hybrid=hybrid)
         if TIMING:
@@ -1663,7 +1877,7 @@ def one_seed(lib, case, args, seed, verbose, model=None, self_check=False, pertu
             spans_b = [(label, at(s0), at(s1)) for label, s0, s1 in spans_b]
         run_b = Run(result, trace_b, state, out, b.per.model_state(), stamps_b, spans_b)
         names = ("original", "hybrid" if hybrid else "ours")
-        if c.init and not hybrid:
+        if (c.init or own) and not hybrid:
             hooks_ok = check_hooks(seed, c, ours)
     ok = differences(seed, case, args, run_a, run_b, base, names, verbose) and hooks_ok
     if TIMING:
@@ -1725,6 +1939,9 @@ def check_hooks(seed, c, ours):
     if ours.orig_code_run:
         ok = False
         print(f"seed {seed}: code of the original ran on our side: " + ", ".join(sorted(ours.orig_code_run)))
+    if ours.install_problem:
+        ok = False
+        print(f"seed {seed}: {ours.install_problem}")
     if os.environ.get("CEDAR_HOOK_LOG"):
         print(f"seed {seed}: hooks: " + ", ".join(f"{name}@{n}" for name, n in ours.hook_log))
     return ok
@@ -1792,11 +2009,15 @@ def main():
     ap.add_argument("--temperature", type=lambda s: int(s, 0), default=Machine.temperature, metavar="N",
                     help="what the firmware's temperature sensor read answers on both sides "
                     f"(default {Machine.temperature})")
+    ap.add_argument("--install", choices=("auto", "orig"), default="auto",
+                    help=f"who installs the ROM table on our side in the plain arrangement: auto (default) is "
+                    f"{INSTALL} of src/ when it exists, else the original's routine; orig is the original's "
+                    "routine even then, followed by our slots (the arrangement before an install existed)")
     args = ap.parse_args()
     Machine.temperature = args.temperature
     set_stale(args.stale, args.residue)
     set_clock(args.clock)
-    global STALE_LOG, XT_FLASH, TIMING, TABLE_OURS, MODEL_ADD
+    global STALE_LOG, XT_FLASH, TIMING, TABLE_OURS, MODEL_ADD, OWN_INSTALL
     STALE_LOG = args.stale_log
     MODEL_ADD = ",".join(CAL_MODEL if name == "cal" else name for name in args.model_add.split(",") if name)
     model_options(MODEL_ADD)             # unknown names end the run here
@@ -1833,13 +2054,38 @@ def main():
         for name, c in list(CASES.items()):
             CASES[name] = c._replace(stop=None, ours=c.ours if c.init and c.ours in HYBRID_WRAPPER else None)
 
+    lib = None if args.self_check else xt.build(SRC, defines, "-" + args.xt_opt.lstrip("-")) if args.xt else build(defines)
+    if lib is None:
+        have = lambda name: True
+    elif args.xt:
+        have = lambda name: name in lib.syms
+    else:
+        host = ct.CDLL(lib)
+        have = lambda name: hasattr(host, name)
     if args.case == "all":
         cases = [c for c in sorted(CASES) if (args.self_check or CASES[c].ours) and c not in NOT_IN_ALL]
+        missing = [c for c in cases if not have(CASES[c].ours)]
+        if missing:
+            print("not in src/ yet, left out: " + ", ".join(f"{c} ({CASES[c].ours})" for c in missing))
+        cases = [c for c in cases if c not in missing]
     else:
         cases = [args.case]
         if not args.self_check and not CASES[args.case].ours:
             sys.exit(f"{args.case}: no implementation to compare yet; --self runs the original against itself")
-    lib = None if args.self_check else xt.build(SRC, defines, "-" + args.xt_opt.lstrip("-")) if args.xt else build(defines)
+        if not have(CASES[args.case].ours):
+            sys.exit(f"{args.case}: src/ has no {CASES[args.case].ours} yet; --self runs the original against itself")
+    if not (args.self_check or args.hybrid):
+        slots = sorted(k for k, row in OURS_IN_TABLE.items() if have(row[0]))
+        rest = sorted(REPLACED - set(slots))
+        OWN_INSTALL = args.install == "auto" and have(INSTALL)
+        if OWN_INSTALL:
+            print(f"table: {INSTALL} of src/ installs the table on our side of every case; the original's install "
+                  "routine is not run there, and any code of the original entered during a compared call fails the case")
+        else:
+            print(f"table: {'--install orig' if have(INSTALL) else 'src/ has no ' + INSTALL}: the original's install "
+                  f"routine prepares our side; {len(slots)} of the 47 replaced slots are then pointed at src/"
+                  + (f" (not {', '.join(map(str, rest))}: no function)" if rest else "")
+                  + " in the initialisation cases")
     failed = 0
     for case in cases:
         passed = 0
@@ -1856,7 +2102,7 @@ def main():
                 and case in CALIBRATING + ("init_badsum",):
             # check_hooks() has held for every seed
             print(f"{case}: calibrated to the end with no hook reached and no code of the original entered "
-                  "on our side (our code and the ROM only)")
+                  "on our side (our code and the ROM only" + (", the table installed by ours)" if OWN_INSTALL else ")"))
         failed += passed != args.seeds
     sys.exit(1 if failed else 0)
 

@@ -4,6 +4,10 @@ and print the trace of peripheral accesses.
 
   analysis/emu/trace_orig.py [--seed N] [--random-state] FUNCTION [ARG...]
 
+FUNCTION is an exported link name, a ROM name, or the start address of
+a routine in the reference ELF (0x...), for routines that are reached
+only through the ROM table.
+
 R/W: register read/write (address, value). IR/IW: internal I2C
 (block.host.register, value). D: delay in microseconds.
 
@@ -158,11 +162,16 @@ def main():
 
     failed = False
     for fn, fn_args in calls:
-        if fn not in m.cpu.symbols:
+        if fn.lower().startswith("0x"):
+            # a routine nothing names: by its address in the reference ELF
+            fn = int(fn, 16)
+            if m.function_range(fn) is None or m.function_range(fn)[0] != fn:
+                raise SystemExit(f"{fn:#x} is not the start of a function in the reference ELF or the ROM")
+        elif fn not in m.cpu.symbols:
             raise SystemExit(f"no function '{fn}' in the reference ELF or the ROM")
         start, steps, began = len(m.per.trace), m.cpu.steps, m.now()
         if len(calls) > 1 and not args.no_trace:
-            print(f"# {fn}")
+            print(f"# {fn:#x}" if isinstance(fn, int) else f"# {fn}")
         try:
             result = m.call(fn, *fn_args)
             note = f"result {result:#x}"
@@ -180,7 +189,8 @@ def main():
             note += f", {m.now() - began:.1f} us estimated"
         if lines and not args.no_trace:
             print("\n".join(lines))
-        print(f"# {fn}: {note}, {len(m.per.trace) - start} accesses, {m.cpu.steps - steps} instructions, "
+        print(f"# {fn:#x}: " if isinstance(fn, int) else f"# {fn}: ", end="", file=sys.stderr)
+        print(f"{note}, {len(m.per.trace) - start} accesses, {m.cpu.steps - steps} instructions, "
               f"calibration-done flags {m.mem.read(FLAGS, 4):#010x}", file=sys.stderr)
         if args.stale_log:
             for line in m.stale_report():

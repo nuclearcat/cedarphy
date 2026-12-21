@@ -47,6 +47,8 @@ MMIO = ((0x3FF00000, 0x3FF80000), (0x60000000, 0x60040000))
 ROM_DATA = (0x3FFAE000, 0x3FFB0000)  # the ROM's own variables
 STACK = (0x3FFE0000, 0x3FFE8100)     # where the interpreter's stack is (Cpu.call)
 ROM_PHY = (0x40002F00, 0x40006800)   # PHY code in ROM
+ROM_TABLE_PTR = 0x3FFAE0C0           # rom_phyFuns, followed by the table g_phyFuns_instance (esp32.rom.ld)
+ROM_TABLE_SLOTS = 106
 FSW, MRD, MWR, FST = 0x3FF4E0C4, 0x3FF4E0C0, 0x3FF4E148, 0x3FF4E168
 USEC = 0x60033C00                    # free-running microsecond counter (MAC block)
 MC, MD = 0x3FF45034, 0x3FF45038      # gain memory control and data (spec/glossary.md)
@@ -726,6 +728,7 @@ class Machine:
         root = os.environ.get("IDF_TOOLS_PATH") or os.path.expanduser("~/.espressif")
         rom = sorted(glob.glob(os.path.join(root, "tools", "esp-rom-elfs", "*", f"{target}_rev{rom_rev}_rom.elf")))[-1]
         load_elf(self.mem, rom)
+        self.rom_table_image = self.mem.raw(ROM_TABLE_PTR, 4 + 4 * ROM_TABLE_SLOTS)
         self.cpu.load_disassembly(env.run(target, "objdump", "-d", rom,
                                           f"--start-address={ROM_PHY[0]:#x}", f"--stop-address={ROM_PHY[1]:#x}"))
         rom_syms = dict(self.cpu.symbols)
@@ -916,6 +919,17 @@ class Machine:
             inv = json.load(f)
         best = max(inv, key=lambda e: len(e["table_stores"]))
         self.cpu.call(best["addr"])
+
+    def fresh_rom_table(self):
+        """Put the ROM function table back as the ROM's data image has
+        it (the 106 pointers and the ROM's pointer to them), make the
+        library's g_phyFuns point at it, and return its address: the
+        table as it is before anybody's install. The address is what
+        the ROM's phy_get_romfuncs returns."""
+        self.mem.load(ROM_TABLE_PTR, self.rom_table_image)
+        table = self.cpu.call("phy_get_romfuncs")
+        self.mem.write(self.addr["g_phyFuns"], 4, table)
+        return table
 
     def call(self, name, *args):
         return self.cpu.call(name, *args)

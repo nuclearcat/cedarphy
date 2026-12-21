@@ -243,7 +243,7 @@ Run from the repository root. Each step reads the previous step's output.
      case is the emulator's equivalent of a build without the
      original library, apart from the ROM. Every calibration runs in
      `src/`; every replaced ROM-table slot `src/` has a function for
-     holds it (41 of 47, `OURS_IN_TABLE` in `compare.py`), so ROM
+     holds it (41 of 47 at this writing, `OURS_IN_TABLE` in `compare.py`), so ROM
      code that calls a replaced entry reaches ours: the ROM's TX DC
      driver (entry 69) our search (70), the ROM's RX IQ measurement
      (entry 89) our estimator entries (81, 82). The harness defines
@@ -259,6 +259,20 @@ Run from the repository root. Each step reads the previous step's output.
 
      Still the original's, outside the compared call: the table
      install that prepares the second machine.
+   - the table install. While `src/` has no `cedar_rom_table_install`
+     (`spec/standalone.md` 2.5), our side is prepared by the
+     original's install routine as just described. Once it exists the
+     harness uses it in the plain arrangement of every case, run-time
+     cases included: our machine starts from the ROM's own table,
+     our install must write exactly the 47 replaced slots, and any
+     code of the original entered during a compared call fails the
+     case. The first line of every run ("table: ...") says which of
+     the two is in force. `--install orig` forces the earlier
+     arrangement; `CEDAR_INSTALL_LEAK=N` puts the original's routine
+     back into slot N as a negative control; `CEDAR_TABLE_LOG=1`
+     prints what was installed. `all` leaves out, and lists, the
+     cases whose function `src/` does not have yet (the six table
+     entries and seven link names of `spec/standalone.md`).
    - `--hybrid` runs our side of an initialisation case as a hybrid
      firmware does (`spec/hybrid_link.md`): the calibrations behind
      hooks run in the original on the second machine, so the
@@ -405,6 +419,10 @@ Run from the repository root. Each step reads the previous step's output.
      `compare.py`, which is how mutation checks are made: a scratch
      copy of `src/` with one line changed must differ.
 
+   - FUNCTION of `trace_orig.py` (step 7) may be the start address
+     of a routine in the reference ELF (`0x400d0450`) for routines
+     without a link name.
+
 9. `analysis/uninit.py [--rom] [--all]`
    - walks every function of the reference disassembly (or of the PHY
      part of the ROM) and reports registers that are read on some path
@@ -415,6 +433,38 @@ Run from the repository root. Each step reads the previous step's output.
      function. A report can be a path the values make impossible;
      `--stale-log` of steps 7 and 8 shows the reads that really
      happen.
+
+10. `analysis/trial_link.py <build dir> [--without LIB] [--map]`
+   - repeats the final link of an ESP-IDF build directory (the
+     command is taken from its `build.ninja`) with `libphy.a` left
+     out and unresolved symbols allowed, and lists what stays
+     undefined with the object that refers to it: what that firmware
+     needs from the PHY library after section garbage collection
+     (`spec/standalone.md` 1). Output goes to `build/trial_link/`.
+
+11. `analysis/placement.py [--names]`
+   - reads the section headers and symbols of the archive members
+     and lists, per kind of input section (`.iram1`, `.phyiram`,
+     `.text`, `.rodata`, `.data`, `.bss`, common), the functions and
+     variables in it by address in the reference ELF: which code the
+     original keeps in RAM (`spec/standalone.md` 4). `--names` adds
+     the symbol names, for reading only.
+
+12. `analysis/rom_callers.py [--rev N] [--entries LIST] [--by-caller]`
+   - disassembles the ROM ELF of ESP-IDF, follows every load of the
+     ROM's table pointer to the indirect calls made through it, and
+     lists per table entry the ROM functions that call it (or per ROM
+     function the entries it calls). Three call sites keep the
+     pointer where the tracker loses it and are listed in
+     `spec/standalone.md` 2.4.
+
+13. `analysis/iram_check.py ELF --roots NAMES [--placed] [--skip NAMES]`
+   - in a linked firmware, follows the calls of RAM-resident code
+     from the named functions and prints every place that leaves
+     RAM: a call or pointer to flash code, a literal into flash
+     data. For checking that our code is placed as the original's
+     (`spec/standalone.md` 4.4); on a firmware with the original it
+     shows where the original itself leaves RAM.
 
 Interactive inspection uses the same ELF: `xtensa-esp32-elf-gdb
 build/ref/esp32/libphy.elf` with `info functions`, `ptype /o struct
