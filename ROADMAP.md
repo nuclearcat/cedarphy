@@ -427,9 +427,23 @@ hook is reached any more.
   as steady when our init calls the original's own TX IQ routine
   through the hook. So the difference is not in our TX IQ code but in
   something before or around it that the comparison of register
-  accesses does not show. The TX capacitor values show the same
-  pattern more weakly. Being looked into; role `initdump` has a delay
-  trace (`-DDELAY_TRACE=ON`) for it.
+  accesses does not show.
+  **It is not our code.** A build with the original PHY alone, in
+  which the only change is that calls of `ets_delay_us` from outside
+  the ROM pass through a wrapper that does nothing but forward
+  (`initdump` with `-DDELAY_TRACE=ON -DDELAY_TRACE_FWD=ON`), gives the
+  steady values too: 16 of 16 boots at -3 (one word -2 twice), against
+  16 interleaved boots of the unchanged original that all scattered.
+  So the original's TX IQ result on this board has two regimes, and a
+  change as small as one more call level around its delays (a fraction
+  of a microsecond per delay, or the shift in code layout; not told
+  apart) moves it from one to the other. The emulator finds no
+  uninitialised memory or register behind it, and the state at every
+  calibration boundary is the same. The hybrid build and ours land in
+  the steady regime. Which regime is nearer the true IQ error cannot
+  be told without an instrument (image rejection or EVM). The TX
+  capacitor code varies between 6 and 7 by session in every build and
+  is not part of this.
 
 M3 is complete as far as these two boards and no instruments can show.
 Not done: proof that light sleep is entered, and anything about
