@@ -120,11 +120,11 @@ int32_t cedar_hal_rom11_get_data_sat(int32_t value, int32_t upper,
                                                            lower);
 }
 
-void cedar_hal_rom17_start_tx_tone_step(bool en1, int16_t step1,
-                                        uint8_t att1, bool en2,
+void cedar_hal_rom17_start_tx_tone_step(uint8_t en1, int16_t step1,
+                                        uint8_t att1, uint8_t en2,
                                         int16_t step2, uint8_t att2)
 {
-    ROM(void (*)(bool, int16_t, uint8_t, bool, int16_t, uint8_t), 17)
+    ROM(void (*)(uint8_t, int16_t, uint8_t, uint8_t, int16_t, uint8_t), 17)
         (en1, step1, att1, en2, step2, att2);
 }
 
