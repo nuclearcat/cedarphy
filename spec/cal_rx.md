@@ -461,6 +461,14 @@ Oddities, as observed:
 - The two thresholds differ by one (44 for stepping, 45 for
   accepting).
 - `nb` matters in `mode` 1 only.
+- The `e0` form of the replacement in step 3 (`abs(e0.i) > 49`)
+  never reaches a store. In `mode` 1 `e0` is (0, 0, 0). In the other
+  modes `thr` is 1, `mul` 1 and `sh` 0, so `da` is 0 only when `i`
+  is 0, and step 6 uses `da` only when `abs(i) > 1`; the same for
+  `db`. The constant 49 can therefore not be told from 50 by any
+  trace (checked: an implementation with 50, or with `>=`, gives
+  the same accesses in every run of section 7, direct calls
+  included).
 - Bits 9 and above of a starting value outside 0..511 reach entry 46
   in the first round (it masks its fields,
   `spec/init_defaults.md` 3.4: the bits spill into the word-number
@@ -903,7 +911,18 @@ Notes:
   finds in one pass is its starting point in the next.
 - A change of `pa` or `att` made by the second probe is not probed
   again; the measurement of step 5.6 uses it as it is.
-- `att` can only be 0, 24 or 48, so the limit of 120 never acts.
+- `att` can only be 0, 24, 48 or 72, so the limit of 120 never acts.
+  It starts at 24 and each of the two probes can add 24 once. The
+  first probe adds only when `pa` is 0 at that point, which is the
+  pass `i` = 3 alone (`PA[3]` is 0; in the other passes a first probe
+  that reads "too strong" takes the next PA code instead). So 72 is
+  the fourth word's measurement with both probes reading "too
+  strong", 48 a single addition, and 0 follows a probe that read
+  "too weak" as the second probe or in the pass `i` = 0. Observed in
+  the original:
+  with `ESTP` held above the window, entry 89 is called with 48, 48,
+  48 and 72 for `i` = 0..3 (section 7, "The implementation
+  compared").
 - The original takes the register number of step 7 from its loop
   counter, which is 4 at that point. As observed; the access is the
   same as in step 2.
@@ -1008,11 +1027,13 @@ progress" (0x3ffb02a5) in the runs made.
 
 ### 5.3 RX IQ: where a hook is needed
 
-The RX IQ calibration has no hook, because so far the whole driver
-runs in the original. An implementation of the driver of section 3.5
-that does not yet implement section 4.7 needs one **at step 5 of the
-Wi-Fi form**: between the entry 52 of step 4 and the `IQC` write of
-step 6. Proposed:
+When this section was written the whole driver ran in the original
+and the RX IQ calibration had no hook. A build that runs our driver
+of section 3.5 and leaves section 4.7 to the original needs one **at
+step 5 of the Wi-Fi form**: between the entry 52 of step 4 and the
+`IQC` write of step 6. It exists now as proposed here
+(`src/cedar_hooks.h`, used when `CEDAR_USE_HOOK_RX_IQ` is defined
+and `CEDAR_USE_HOOK_RX_DC` is not; `spec/hybrid_link.md` (d)):
 
     void cedar_hook_rx_iq_cal(struct cedar_phy *phy);
 
@@ -1170,8 +1191,28 @@ replayed (280 captures):
 | partial, from the data of the plain full runs, radio | 0..9 | 20 | identical |
 
 A capture of the Bluetooth form is 1012 to 21404 accesses, one of the
-Wi-Fi form 7032 to 62164 (1012 and 7032 with the plain model when the
-constants let every step end in its first round). In mode none the
+Wi-Fi form 7032 to 62164 (1012 and 7032 with the plain model, where
+the estimator reads constants, on the seeds where the retune takes
+its shortest path).
+
+What those two figures contain, since a count of the driver's own
+accesses comes out lower: they are whole captures, with the hooked
+I2C accessors (one trace entry per I2C read or write), and they
+include the retunes proper (`spec/channel_change.md` 4), which this
+file does not specify. On the seeds that give 1012 and 7032 every
+retune takes its short path, 35 accesses: two in the Bluetooth form
+(70) and fifteen in the Wi-Fi form (525). Without them the Bluetooth
+form is **942** accesses and the Wi-Fi form 6507, and that is what a
+replay with a retune that makes no access must give. With constant
+estimator readings a step of mode 0 or 2 is 74 accesses (it ends in
+its first round: the two readings it subtracts are equal) and a step
+of mode 1 is 260 (all eight rounds: the constant reading was not
+within tolerance), on all six seeds measured. On other seeds the
+retune takes a longer path (67 or 286 accesses each) and the same
+captures are 1076 or 1514 and 7512 or 10797; with the I2C master
+modelled the shortest are 1055 and 7068. Measured again with
+`analysis/emu` (`forced,fold`, seeds 0..5), the driver and the
+retune timed as spans. In mode none the
 driver is not called (3 runs).
 
 **Direct calls.** After a full initialisation (and with "initialised"
@@ -1213,6 +1254,54 @@ gave traces the model reproduced equally.
 93, literals included, are equal in `esp32_rev0_rom.elf` and
 `esp32_rev300_rom.elf`.
 
+**The implementation compared.** `src/cedar_cal_est.c` (entries 81
+to 84 and the quietest estimate), `src/cedar_cal_rxdc.c` (3.1 to
+3.5) and `src/cedar_cal_rxiq.c` (4.7), written from this file, were
+run beside the original with the committed tools. All comparisons
+are of every access in order, the final variables, the calibration
+data and the model's state; `--stale real`; the model is that of the
+initialisation cases (`forced,fold,i2c`), alone ("stock") or with
+`--model-add cal` (`dcc,det,pbus,estloop`), without which every
+estimate reads the same constants.
+
+| What | How | Result |
+|------|-----|--------|
+| every calibration ours, no hook, our table: `compare.py --seeds 8 all` (48 cases, among them `init_full`, its four variants, `init_partial`, `init_badsum`, and `rx_gain_rerun`, `rx_gain_rerun_all`, `rx_gain_level`, which rerun the Wi-Fi form after init, the second with the Bluetooth form and 4.7 as well) | stock and `cal`, as host code and as Xtensa code (`--xt`) | 384 of 384 seed runs identical in each of the four; in the calibrating cases no code of the original was entered on our side |
+| hybrid, the original's table: our driver with the original's 4.7 behind `cedar_hook_rx_iq_cal` (`--hybrid --ours rxdc`); driver and 4.7 ours, the rest the original's (`--ours rxdc,rxiq`); these with our Bluetooth TX power calibration; everything ours but 4.7; everything ours; nothing ours; everything ours with `--table ours` | 17 cases, 8 seeds, the same two models and two modes | 136 of 136 identical in every one of the 32 |
+| single routines, the original at its address against ours as Xtensa code: `analysis/emu/direct.py --seeds 1..24 --calls 90` | random state, arguments and bus words; four models by seed; one call in eight with `ESTP` held high or at 0 | 2160 of 2160 calls identical (7.5 million accesses): entry 81 64, 82 62, 83 134, 2.4 172, entry 84 223, 3.1 65, 3.2 377, 3.4 187, 3.3 183, 3.5 173, 4.7 189 |
+| one-line changes to scratch copies of the three files (`CEDAR_SRC`), 47 of them: thresholds, round counts, shifts, table values, masks, the order of two tests | `init_full`, 8 seeds, stock and `cal`; then `direct.py` | shown by the stock model: 18; by `cal`: 39; by one of the two: 40; of the other seven three were shown by direct calls (`QUIET_TRIES` 9 for 10, the accept power 44 for 45, the 9-bit mask of mode 2's baseband force) and four change no access on any path (49 against 50 and `>=` against `>` in the `e0` replacement, see 3.2; `>=` against `>` in the proportional step when the residual equals `thr`, which step 6 then does not apply; `sh2` for `nb` = 2, which is 6 either way) |
+
+What the comparison settled that the steps alone had left open:
+
+- the attenuation of 4.7 reaches 72 (the note there was wrong, the
+  steps right): `direct.py --att72` holds `ESTP` above the window
+  and records what entry 89 is called with, 48, 48, 48, 72 on both
+  sides; in `init_full` with the stock model the fourth word is
+  measured at 72 on four of eight seeds (an implementation limited
+  to 48 differs there);
+- nothing else: no difference between the implementation and these
+  steps was found.
+
+One difference appeared and was the emulator's, not the
+implementation's. As Xtensa code the Bluetooth TX power calibration
+chose another PA code than the original when it started from PA code
+0x00. The interpreter went back to the start of a zero-overhead loop
+when a taken jump landed on the loop's end address; on the chip only
+falling into the end address goes back, and the compiler leaves a
+counted loop early by exactly such a jump, with the loop's registers
+already reused. The original's own code has one such jump (the same
+table search, `spec/tx_power.md` 9), where going round again repeats
+the same match, so no trace of the original changed: 30 traces
+(full initialisations and channel and power-limit calls) had the
+same accesses before and after the correction in
+`analysis/emu/xtensa.py`; only instruction counts fell. The `--xt`
+runs above were made after the correction.
+
+What these runs do not show: anything about a board (section 9); the
+branches of section 8; modes 3 and above of 3.3, which the
+implementation leaves out; 4.7 with prints (the prints of ROM code
+have no model).
+
 ## 8. Branches not reached
 
 None of these can be taken with the values the code itself produces;
@@ -1223,7 +1312,7 @@ they are listed so that nobody looks for them in a trace.
 | 2.4 | first estimate neither lower than 100 nor first | the first estimate is always taken; a power figure is at most 87 |
 | 3.2 | the flag already non-zero when the rounds run out | it is set to 1 only on the way out |
 | 4.6 | lower limits of step 6 acting (two places) | the inputs are already limited by entry 87; the upper limits are met with equality only |
-| 4.7 | `att` above 120 (three places) | `att` is 0, 24 or 48 |
+| 4.7 | `att` above 120 (three places) | `att` is 0, 24, 48 or 72 |
 | 4.7 | `att + 24` negative | the same |
 
 Reached by direct calls only, never from the init path: every

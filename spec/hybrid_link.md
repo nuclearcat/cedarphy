@@ -406,7 +406,7 @@ Shim functions, declarations for the target layer's header:
 | `cedar_hook_bt_tx_iq_cal(phy)` | `cedar_shim_bt_tx_iq_cal()` | 0x400d1654..0x400d1666: tests flag bit 11 and calls 0x400d0650 | `S[146..151]` (the Bluetooth TX IQ words), flag bit 11 (**Known**, `spec/cal_tx_dc_iq.md` 10.4) |
 | `cedar_hook_bt_tx_power_cal(phy)` | `cedar_shim_bt_tx_power_cal()` | 0x400d87e0..0x400d89d5 | `S[138]`, `S[140..143]`, `S[144..145]`, flag bit 15, 0x3ffb0004, channel data image (`spec/cal_bt_tx.md` 2.5; the stock detector model gives the same result on every channel, so `S[140..143]` stay 0 there) |
 | `cedar_hook_rx_dc_cal(phy, bt, rf, n_total, codes, n_rf)` | `cedar_shim_rx_dc_cal(bt, rf, n_rf)` | 0x400d1330..0x400d155f | RF DC and baseband DC words, `S[81]` (14, by its retunes; it is 14 already after step B6), channel data image; the Wi-Fi run also the RX IQ words and flag bit 10, and it reads `S16[76]` (`spec/cal_rx.md` 5) |
-| `cedar_hook_rx_iq_cal(phy)` (not in `src/cedar_hooks.h` yet; `spec/cal_rx.md` 5.3) | `cedar_shim_rx_iq_cal()` | 0x400d08ec..0x400d0c2e with (0, 128, address of the original's `S[56]`, 0) | `S[56..63]` (the RX IQ words); reads `S16[76]` |
+| `cedar_hook_rx_iq_cal(phy)` (`spec/cal_rx.md` 5.3; reached only from our RX DC driver, see "RX IQ" below) | `cedar_shim_rx_iq_cal()` | 0x400d08ec..0x400d0c2e with (0, 128, address of the original's `S[56]`, 0) | `S[56..63]` (the RX IQ words); reads `S16[76]` |
 | `cedar_hook_cal_compare(phy, ref)` | `return cedar_shim_cal_compare(ref)` | 0x400d37d0..0x400d3ac6 with (null, `ref`, 1) | nothing |
 | `cedar_hook_cal_export(phy, cal_data)` | `cedar_shim_cal_export(cal_data)` | 0x400d33e0..0x400d3554 with (`cal_data`) | `K` only |
 
@@ -440,16 +440,27 @@ Notes on single rows:
   table is not looked at), so `n_total` and `codes` of the hook are
   not passed on; the shim gives the address of the original's flags
   word, 0 and a null pointer. `rf` is only read.
-- **RX IQ.** For an implementation of the RX DC driver
-  (`spec/cal_rx.md` 3.5) that does not have the RX IQ calibration
-  yet. The hook stands at step 5 of the driver's Wi-Fi form, is
-  called only while flag bit 10 is clear, and the caller sets the bit
-  afterwards: the original's routine neither tests nor sets it. The
-  shim function takes no argument: mode 0 (Wi-Fi), tone step 128, the
-  original's own `S[56]` as the place for the four words and no
-  prints are what the original's driver passes. While the whole
+- **RX IQ.** For a build that runs our RX DC driver
+  (`spec/cal_rx.md` 3.5) and leaves the RX IQ calibration inside its
+  Wi-Fi form to the original: `CEDAR_USE_HOOK_RX_IQ` without
+  `CEDAR_USE_HOOK_RX_DC`. The hook stands at step 5 of the driver's
+  Wi-Fi form, is called only while flag bit 10 is clear, and the
+  caller sets the bit afterwards: the original's routine neither
+  tests nor sets it. The shim function takes no argument: mode 0
+  (Wi-Fi), tone step 128, the original's own `S[56]` as the place
+  for the four words and no prints are what the original's driver
+  passes. The hook exports and imports like every other one; the
+  routine reads `S16[76]` and writes the four words, makes no retune,
+  and returns with the loopback off and both sample clocks gated
+  off, which the driver's next steps do not depend on
+  (`spec/cal_rx.md` 5.3). It is the fourteenth hook; the target
+  layer counts its calls at index 13 of the hook statistics (the
+  thirteen earlier hooks keep indexes 0 to 12). While the whole
   driver runs in the original through `cedar_hook_rx_dc_cal` this
-  hook is not reached.
+  hook is not reached, and defining `CEDAR_USE_HOOK_RX_IQ` as well
+  changes nothing: the original's driver calls its own RX IQ
+  calibration. So "RX IQ ours, RX DC the original's" is not an
+  arrangement that exists.
 - **Compare.** The original's routine compares the reference copy it
   is given with its own saved block, which step 1 of the hook has
   just made equal to ours. Its first argument (the calibration data)
@@ -499,6 +510,68 @@ body then runs the ROM's driver around the original's search; our
 own search is used where our code calls it directly (the Bluetooth
 TX DC driver and the loopback TX IQ calibration). The accesses are
 the same either way.
+
+**Every calibration has a body of ours (end of M4).** The last three
+are the RX DC calibration in both forms, the RX IQ calibration
+(`spec/cal_rx.md`) and the Bluetooth TX power calibration
+(`spec/cal_bt_tx.md` 2), with the macros `CEDAR_USE_HOOK_RX_DC`,
+`CEDAR_USE_HOOK_RX_IQ` and `CEDAR_USE_HOOK_BT_TX_POWER`. With no
+macro defined, which is the default, **no hook is reached** in any
+mode: a hybrid init is then our code from the first step to the last,
+with the original supplying only the ROM table install (part (c)),
+the replaced table entries ROM code calls, and its variables, which
+the wrapper's import and export keep in step. In a full calibration
+in the emulator the entries of the original that are entered are 15,
+16, 37, 39, 43, 46, 48, 54, 56, 57, 59, 60, 68, 70, 75, 76, 81 and
+82, each from ROM code or from another entry of this list (37 and 39
+under each I2C access; 43, 46, 48 and 54 under the parallel bus
+entries and the ROM's TX DC driver, entry 69, which also calls 68
+and 70; 56, 57, 59 and 60 under ROM entry 63; 15 and 16 under entry
+10; 75 and 76 under entries 77 and 94; 81 and 82 under the ROM's RX
+IQ measurement, entry 89), and no other code of the original.
+Nothing is exchanged in between, so the original's variables hold
+the state from before the call until the wrapper's export; part (b)
+is why the two flag bytes are written first.
+
+The arrangements a build can choose are every subset of the fourteen
+macros, with the one dependence named under "RX IQ" above:
+
+| Macros defined | What runs where |
+|----------------|-----------------|
+| none (default) | every calibration ours; no hook, no shim call except the table install |
+| any macro other than `CEDAR_USE_HOOK_RX_IQ` | that calibration in the original between an export and an import; `CEDAR_USE_HOOK_RX_DC` takes both forms and, in the Wi-Fi form, the RX IQ calibration with them |
+| `CEDAR_USE_HOOK_RX_IQ` alone | our RX DC driver, the original's RX IQ calibration inside its Wi-Fi form through `cedar_hook_rx_iq_cal` |
+| `CEDAR_USE_HOOK_RX_IQ` with `CEDAR_USE_HOOK_RX_DC` | as `CEDAR_USE_HOOK_RX_DC` alone |
+| all fourteen | every calibration the original's (the M3 arrangement); the RX IQ hook is not reached |
+
+What the three new bodies need from the map, beyond what the earlier
+ones use:
+
+- the Bluetooth PA code (0x3ffb0004, `bt_pa_code`): our Bluetooth TX
+  power calibration may choose another code
+  (`spec/cal_bt_tx.md` 2.1 step 4.6), and the original's Bluetooth
+  run-time code builds its levels from the variable. It is imported
+  as before and now **written back by `cedar_hybrid_export_init`**,
+  so it crosses with the wrapper's export and with step 1 of every
+  hook. Without that a calibrating boot that changes the code would
+  leave the original with 0x7a and an attenuation measured with
+  another code;
+- "Bluetooth TX power tracking enabled" (0x3ffb02a4,
+  `bt_power_track_en`): import only. Its one writer is the exported
+  function `phy_bt_power_track` (`spec/cal_bt_tx.md` 3.3), which is
+  not wrapped, so the original's function and the original's byte
+  are the ones in use and our state only follows. No export writes
+  it;
+- the RX DC and RX IQ results (`RFDC`, `BBDC`, `S16[56..62]`,
+  flag bits 8, 10, 17) and the Bluetooth power results (`S[138]`,
+  `S[140..143]`, `S16[144]`, flag bit 15) are in the saved block
+  and the DC words, which the map exchanged already.
+
+The three exported functions of `spec/cal_bt_tx.md` 3
+(`rx_gain_level`, the rerun it calls, `phy_bt_power_track`) have
+bodies of ours in `src/` as well, but are not in the wrap list: in a
+hybrid firmware their callers (the Bluetooth controller and the RF
+test libraries) reach the original's.
 
 ### (e) What `--wrap` redirects, and nested entry
 
@@ -569,9 +642,12 @@ ESP-IDF's default mode is partial (0); it passes full (2) when it has
 no stored calibration data. In both, and in the fallback from a bad
 checksum, the hybrid runs like this: our entry point makes every
 decision of `spec/init_entry.md` 1.2 and runs phases 0 to 12; in
-phase 7 every calibration body runs in the original through its hook,
-on the original's variables; phase 8 compares and exports through the
-original and our code stamps the result.
+phase 7 each calibration runs in our code, or, where the build
+defines its macro (part (d)), in the original through its hook, on
+the original's variables; phase 8 compares and exports the same way
+and our code stamps the result. When this part was written every
+body was the original's; the expectations below hold for every
+arrangement of part (d).
 
 Expected result, from the emulator (`init_full`, `init_partial`,
 `init_badsum` with `--hybrid`, seeds 1 to 10): the same accesses in
@@ -626,6 +702,8 @@ all of `.data` and `.bss`, output buffers, model state.
 | the thirteen cases above plus full calibration with "Wi-Fi channels only", with the 26 MHz crystal, with the corner parameters at 75 and 150, and over a stored structure with one compared item moved by 3 to 6; six arrangements each: all four M4 bodies ours, each one alone ours, none | 1..8 (the moved item: 1..16) | identical in every arrangement; nothing removed when the RC measurement is ours, the 30 accesses otherwise |
 | the calibrating cases and `init_none` again in the six arrangements, with the model option `volatile` (capacitor code, second result, "search finished" and RC result read differently every time) | 1..8 | identical |
 | all seventeen hybrid cases with eleven calibrations in `src/` (`--ours`: the seven before, `txdc`, `txiq`, `bttxdc`, `bttxiq`); seven arrangements: all eleven ours, the four TX DC and TX IQ bodies ours and the rest the original's, each of the four alone ours, and all ours with `--table ours` (every replaced table slot `src/` has a function for is ours; RX DC and Bluetooth TX power, still the original's, call ours through the table); each as host code and as Xtensa code (`--xt`), with the stock model and with the calibration models (`--model-add cal`), `--stale real` | 1..8 | identical in every arrangement and mode; the 30 accesses removed where the RC measurement is the original's |
+| all seventeen hybrid cases with every calibration in `src/` (`--ours` adds `rxdc`, `rxiq`, `bttxpower`); eight arrangements: our RX DC driver around the original's RX IQ calibration through `cedar_hook_rx_iq_cal` (`--ours rxdc`); RX DC and RX IQ ours; Bluetooth TX power ours; the three together; everything ours but the RX IQ calibration; everything ours (no hook reached; the only code of the original entered is the 18 replaced table entries ROM code calls); everything ours with `--table ours` (none entered after the install); nothing ours; each as host code and as Xtensa code, with the stock model and with `--model-add cal`, `--stale real` | 1..8 | identical in every arrangement and mode (136 of 136 seed runs each); the 30 accesses removed where the RC measurement is the original's, nothing removed otherwise |
+| the plain arrangement, which is not a hybrid: every calibration ours and our table (41 of the 47 replaced slots; 18, 20, 23, 31, 32 and 100 stay the original's and are not entered), 48 cases with the calibrating ones run to the end | 1..8 | identical, as host code and as Xtensa code, stock and `cal`; no hook reached and no code of the original entered on our side |
 | `init_none`, `wakeup` with `CEDAR_HYBRID_BYTES=0` (the two bytes of part (b) not written) | 1, 2 | differ, at the first I2C access to host 0 or 1: 288 and 168 extra accesses |
 
 Which calls are redirected was read from the hybrid test firmware
@@ -633,7 +711,10 @@ linked earlier (call targets in the image) and from the symbol tables
 of the original's object files (which wrapped names are undefined in
 which object). The shim was compiled with the ESP32 toolchain and
 partially linked against the pinned library: every symbol it names
-resolves, all functions as global symbols.
+resolves, all functions as global symbols. Repeated with the map
+field for 0x3ffb02a4 added: 71 names, all resolved as globals after
+the one file-local variable is made global; the map has 56 fields and
+the shim fills 56.
 
 Not checkable without a board: the windows of part (b) against real
 interrupt activity, the wrapper's critical section nesting, and the

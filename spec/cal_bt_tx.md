@@ -820,6 +820,42 @@ converges on a board, only that the steps are those of the original.
 In particular the stock detector model does not react to the PA code,
 so in whole-init runs the second search ends where the first did.
 
+**The implementation compared.** `src/cedar_cal_bttx.c` (sections
+2.1 to 2.4) and the three functions of section 3
+(`cedar_rx_gain_rerun`, `cedar_rx_gain_level`,
+`cedar_phy_bt_power_track`), written from this file, were run beside
+the original with the committed tools (`analysis/README.md`, step 8).
+Every access in order, the final variables, the calibration data and
+the model's state must be equal; `--stale real`; models "stock"
+(`forced,fold,i2c`) and "cal" (`--model-add cal`: the detector
+follows the tone attenuation and the bus read-back shows the forced
+words).
+
+| What | How | Result |
+|------|-----|--------|
+| section 2 inside whole initialisations, every calibration ours, no hook, our table: `compare.py --seeds 8 all` (48 cases; `init_full` and its four variants, `init_partial`, `init_badsum` run it) | stock and cal, as host code and as Xtensa code (`--xt`) | 384 of 384 seed runs identical in each of the four |
+| hybrid, the original's table: only this calibration ours (`--hybrid --ours bttxpower`); with our RX DC and RX IQ calibrations (`--ours rxdc,rxiq,bttxpower`); everything ours; everything ours with `--table ours` | 17 cases, 8 seeds, the same models and modes | 136 of 136 identical in each |
+| section 3: cases `rx_gain_rerun` (3.1, the original called at 0x400d2820, `k` 0..11), `rx_gain_rerun_all` (the same with flags bits 8 and 10 cleared first, so that both RX DC forms and the RX IQ calibration run), `rx_gain_level` (3.2, 0 and 1), each after an initialisation from stored data; `phy_bt_power_track` (3.3; arguments 0, 1, 2, 0x55, 255) on a random state | part of `all` above | identical |
+| section 2 alone: `analysis/emu/direct.py`, the original at 0x400d87e0 against ours as Xtensa code, 266 calls on 24 seeds with random state: Bluetooth PA code from table codes and others (0x5e, 0x79, 0x17a, 0xff, random 16-bit values), Wi-Fi pair with and without bit 8, both detector offsets, random TX DC rows and capacitor values, flags bit 15 set in a tenth | four models by seed | 266 of 266 identical; section 2.3 with indexes 0, 1, 2, 3, 7, 0xffff: 65 of 65 |
+| one-line changes to scratch copies of the sources (`CEDAR_SRC`): eleven in section 2 (window limits 16 and 24, the aim 20, the off-table reference, the two starts, target, base, a third pass, a channel, the copy into `S[143]`) and four in section 3 | `init_full`, or the case of the function, 8 seeds, stock and cal; then `direct.py` | section 3: all four shown by both models (a `k` of 1 for level 0, bit 17 not cleared, bit 10 cleared too, the byte reduced to 0 or 1). Section 2: 6 shown by the stock model, 8 by cal; the other three by direct calls only: the upper limit 23 for 24, the lower limit 17 for 16, and the off-table reference 0 for 8, which whole initialisations cannot show because the code is 0x7a there |
+
+So the off-table reference of section 2.4 is confirmed from the
+implementation's side as well: with 0 instead of 8 direct calls with
+an off-table code differ from the original on four seeds of four.
+
+The byte of section 3.3 is in the hybrid map for import only
+(`spec/hybrid_link.md` (d)), so no export carries it; the comparison
+takes it from the implementation's state.
+
+Found on the way and corrected in the emulator, not in the
+implementation: started from PA code 0x00 (a table code, last
+entry), our routine as Xtensa code chose another code than the
+original. The interpreter of `analysis/emu` went back into a
+zero-overhead loop when a taken jump landed on the loop's end
+address, which the chip does not do and which compiled code relies
+on to leave a search loop early (`spec/cal_rx.md` 7 has the
+details). The original's traces did not change with the correction.
+
 ## 7. Open points
 
 To be checked on hardware:
