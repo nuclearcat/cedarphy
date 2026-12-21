@@ -1,0 +1,15 @@
+# Memory placement of cedarphy, as ESP-IDF's own fragment places the
+# original PHY library (components/esp_phy/linker.lf, [mapping:phy]):
+# all data in RAM, constants included, and the sections of the
+# wake-from-sleep class (.phyiram.*) in RAM or flash by
+# CONFIG_ESP_WIFI_SLP_IRAM_OPT. The scheme phy_iram is declared by
+# esp_phy's fragment. Code in .iram1.* sections needs no entry: it
+# goes to RAM in every build.
+#
+# The archive name is that of this component.
+
+[mapping:cedarphy_standalone]
+archive: libcedarphy_standalone.a
+entries:
+    * (noflash_data)
+    * (phy_iram)
