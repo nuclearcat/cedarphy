@@ -5,10 +5,10 @@ Addresses in "Observed at" are in the reference ELF; ROM addresses are
 in the ESP32 ROM ELF (rev 0). Conventions and labels as in
 `spec/glossary.md`.
 
-Status: **investigation report, not a specification.** Nothing here is
-normative and nothing here has been tried on hardware. Every statement
-is labelled:
+This **investigation report** is non-normative. Sections 8a and 8b
+include hardware results. The following labels describe the evidence.
 
+- **Measured** applies to observations on the stated boards and setup.
 - **Known**: read directly in the reference ELF, the ROM, an open
   source or a public header, or exact arithmetic; where it says
   "emulator" it was also reproduced with `analysis/emu/trace_orig.py`.
@@ -25,17 +25,13 @@ only the configurations of `spec/bandwidth.md`.
 - The original library contains **no** narrow-channel mode, no hidden
   bandwidth value, and no divider that it switches between 20 and
   40 MHz other than one 2-bit field (**Known**, sections 1 and 4).
-- There is **no evidence of a designed-in 10 or 5 MHz mode**. There
-  are, however, four mechanisms that could produce one, none of them
-  exercised by the original, all needing hardware to decide (**Guess**
-  for each outcome):
-  1. the two unused values (2 and 3) of the digital width field
-     `BBCFG[3:2]`;
-  2. slowing the clock the digital baseband runs on (the APB clock),
-     which is how half- and quarter-rate 802.11 is normally made;
-  3. the baseband PLL and its ADC and DAC divider fields;
-  4. a sample-rate ratio in the transmit front end (two 20-bit
-     numbers, normally both 1 000 000).
+- There is **no evidence of a designed-in 10 or 5 MHz mode**.
+  On the pair in section 8b, raw width codes 2 and 3 left legacy
+  6 Mbit/s timing unchanged. The TX ratio narrowed the spectrum to half
+  or quarter width while the RF burst kept roughly its original length.
+  Neither setting carried a complete time-scaled frame (**Measured**).
+  The APB clock, converter dividers and PLL scaling remain untested
+  candidates (**Guess**).
 - The **analogue filters can be narrowed** by register writes, with
   certainty about the mechanism and uncertainty only about how far:
   the capacitor codes are 7 bits and the working codes sit near the
@@ -97,7 +93,7 @@ reading 0x00 it writes 0x51, 0x5e and 0x04.
 - `BBCFG[3:2]` is a 2-bit field of which half the code space is
   unused (**Known**). Whether 2 or 3 select a third rate, repeat 0 or
   1, or do something else cannot be told from software (**Guess**).
-  It is the cheapest thing to try (experiment B).
+  For legacy TX measurements see experiment B in section 8b.
 - The test-tone generator's step is 1/4096 (or 1/1024) of 160 MHz per
   MHz of tone frequency (**Known** arithmetic in `rom_start_tx_tone`,
   0x400036b4, and its replacement at 0x400d0318: step =
@@ -226,7 +222,8 @@ reading 0x00 it writes 0x51, 0x5e and 0x04.
   principle it can express 1:2. Whether the converter was built for
   anything but ratios within a few hundred ppm of 1 is unknown; the
   receive side has only a few hundred ppm of range, so this could at
-  best narrow the transmitter. Low odds, trivial to try (experiment F).
+  best narrow the transmitter. See experiment F in section 8b for
+  measured limits of this approach.
 
 ### 1.5 ROM versions that write somewhere else
 
@@ -587,7 +584,9 @@ No file-local variable is involved.
 ## 8. Experiments, ranked
 
 Ranked by information gained per unit of effort and risk. "SA" is a
-spectrum analyser; "board B" a second, unmodified board. A has been run (section 8a); the others have not. Register writes use the ROM's internal-I2C accessors
+spectrum analyser and "board B" a second, unmodified board. Results
+for A are in section 8a and for B and F in section 8b.
+Register writes use the ROM's internal-I2C accessors
 (`rom_i2c_writeReg_Mask(block, host, register, msb, lsb, value)`,
 also public as `esp_rom_regi2c_write_mask`) or plain stores. All of
 them are undone by a reset; none writes flash or eFuse.
@@ -810,10 +809,24 @@ Synthesiser, word 0 [7:0] of the 85 records (2400..2484 MHz):
   `spec/synthesiser.md` 3 has it. Address 255, after the last record,
   holds a different arbitrary word on each board and boot.
 
-What this changes in the plan: B, D and F are worth running as
-written. For C, the interesting sweep is the Wi-Fi TX and RX codes up
-to 127 (expected about 5.3 MHz); the Bluetooth configuration has only
-its nominal setting to offer.
+For C, the interesting sweep is the Wi-Fi TX and RX codes up to 127
+(expected about 5.3 MHz). The Bluetooth configuration has only its
+nominal setting to offer.
+
+## 8b. Experiments B and F on an isolated pair
+
+**Measured, 2026-12-22.** On two ESP32-PICO-V3-02 revision 3.1 boards,
+raw `BBCFG[3:2]` codes 2 and 3 retained 3.2 µs useful-symbol timing at
+legacy 6 Mbit/s. With bit 30 of `0x3ff450d0` clear, the transmit
+spectrum narrowed approximately in proportion to
+`0x3ff450c8[19:0] / 0x3ff450c4[19:0]`. The half-rate setting reduced
+the central 90% power span from 14.96 to 7.46 MHz. The 48-byte bursts
+still lasted about 96 µs, half the time needed for a complete
+half-speed frame. Setting bit 30 restored the original timing and width.
+
+See [RESEARCH.md](../RESEARCH.md) for the register controls, spectrum,
+frame lengths and checksum results. The [two-board test](../tests/ofdm/README.md)
+describes how to repeat both experiments.
 
 ## 9. What is and is not possible
 
@@ -836,23 +849,16 @@ Stated plainly, with the confidence each part deserves.
   20 MHz signal harder.
 - **A genuine 10 MHz or 5 MHz OFDM channel needs the digital sample
   clock slowed**, and whether the chip allows that is **not known**.
-  There are four candidate ways (width field values 2 and 3; APB from
-  the crystal; converter dividers; PLL scaling). My judgement, not a
-  finding (**Guess**): it is more likely than not that at least one
-  of them yields a slowed, working modem between two ESP32s, because
-  the baseband is ordinary synchronous logic and the carrier is
-  generated independently of it. It is unlikely that values 2 and 3
-  of the width field are a ready-made half-rate mode: a designed mode
-  would have left a trace in the ROM or the library, and none was
-  found.
+  The raw width codes and TX ratio alone failed this test on the pair
+  in section 8b. The APB, converter dividers and PLL remain open.
 - **If it works it will be ESP32-to-ESP32 only**, or to equipment
   that implements 802.11j/p style half- and quarter-clocking on
   2.4 GHz. Standard Wi-Fi devices will not see it. All timing
   (symbol, guard interval, slot, SIFS) stretches by the same factor;
   the data rates halve or quarter; the sensitivity improves by about
   3 dB per halving (**Known** from the standards and arithmetic).
-- **Arbitrary ratios** (13.3 MHz, 16 MHz and so on) are conceivable
-  only through the PLL (**Guess**).
+- **Other ratios** are possible for the TX spectrum (section 8b).
+  Scaling the entire modem and its timing remains an open question.
 - **Centre frequency**: any, to within 458 Hz, inside the VCO's range
   (**Known** arithmetic; **Likely** in practice). A 5 MHz or 2.5 MHz
   raster for narrow channels is not a constraint. Outside

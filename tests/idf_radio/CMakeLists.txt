@@ -1,12 +1,12 @@
 # Radio acceptance test: one board transmits beacons on a cycle of
 # channels, a second board with stock firmware counts them.
 #
-#   -D ROLE=tx|rx            which firmware to build
+#   -D ROLE=tx|rx|ofdm            which firmware to build
 #   -D WITH_CEDARPHY=ON      link cedarphy beside the original PHY library
 #   -D CEDARPHY_STANDALONE=ON  link cedarphy instead of the original PHY library
 #   -D CEDARMAC_DIR=<path>   use CedarMAC from that checkout instead of the stock Wi-Fi library
 cmake_minimum_required(VERSION 3.22)
-set(ROLE "tx" CACHE STRING "tx or rx")
+set(ROLE "tx" CACHE STRING "Radio test source in main/ (tx, rx, ofdm, etc.)")
 option(WITH_CEDARPHY "Link cedarphy (hybrid)" OFF)
 option(CEDARPHY_STANDALONE "Link cedarphy instead of the original PHY library" OFF)
 set(CEDARMAC_DIR "" CACHE PATH "CedarMAC checkout")

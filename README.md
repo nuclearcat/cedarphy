@@ -108,14 +108,17 @@ set for tools that expect the original's form of the line.
   `build/` and is never committed. [`analysis/README.md`](analysis/README.md)
   describes the procedure so that it can be repeated.
 - [`tests/`](tests/) has the host tests and two small firmwares.
+  The [two-board OFDM test](tests/ofdm/README.md) measures spectrum,
+  symbol timing and frame checksums using an independent I/Q receiver.
 - [`idf/cedarphy/`](idf/cedarphy/) is the ESP-IDF component for the
   hybrid build.
 
-Side results that may interest radio people:
-[`spec/narrowband.md`](spec/narrowband.md) looks at whether the chip
-can run channels narrower than 20 MHz, and
-[`spec/cal_data.md`](spec/cal_data.md) documents the calibration data
-ESP-IDF stores in NVS.
+[RESEARCH.md](RESEARCH.md) reports what happened when we changed the
+ESP32 transmit sample-rate ratio. Halving the ratio halved the measured
+spectrum width while frame duration stayed almost constant. See
+[`spec/narrowband.md`](spec/narrowband.md) for the register analysis and
+[`spec/cal_data.md`](spec/cal_data.md) for the calibration data ESP-IDF
+stores in NVS.
 
 ## Clean-room rules
 
